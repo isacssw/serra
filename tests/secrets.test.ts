@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { loadConfig, type Profile } from '../src/config.ts';
 import { runCli } from '../src/manage.ts';
 import {
-  checkSecret, readSecretsFile, resolveConfiguredSecretSync, scrub, SECRETS_FILE, secretStatus, setSecret, slackWorkspace,
+  CHAT_SECRETS_FILE, checkSecret, readSecretsFile, resolveConfiguredSecretSync, scrub, SECRETS_FILE, secretStatus, separateChatSecrets, setSecret, slackWorkspace,
   type SecretTools, type SlackVerify,
 } from '../src/secrets.ts';
 import { createProfile } from '../src/setup.ts';
@@ -244,4 +244,55 @@ test('pnpm bot secrets lists sources and sets a 1Password reference without prin
   assert.equal(await cli('secrets', 'set', 'NOPE', '--env'), 1);
   assert.match(errors.join('\n'), /exactly one of[\s\S]*Unknown token: NOPE/);
   assert.doesNotMatch(lines.join('\n') + errors.join('\n'), /fixturevalue/);
+});
+
+const TELEGRAM = '7000000001:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const raw = (dir: string, name: string): { sources: Record<string, unknown>; checks: Record<string, unknown> } & Record<string, unknown> =>
+  JSON.parse(readFileSync(join(dir, name), 'utf8')) as { sources: Record<string, unknown>; checks: Record<string, unknown> };
+
+test('a chat’s token source and checks are kept out of secrets.json, which older releases read strictly', async (t) => {
+  const f = fixture(t);
+  await setSecret(f.dir, 'SLACK_BOT_TOKEN', { kind: 'keychain', service: 'dev.serra.friday', account: 'bot' }, BOT, { tools: f.tools });
+  await setSecret(f.dir, 'TELEGRAM_BOT_TOKEN', { kind: 'keychain', service: 'dev.serra.friday', account: 'telegram' }, TELEGRAM, { tools: f.tools });
+  await checkSecret(f.dir, 'TELEGRAM_BOT_TOKEN', { tools: f.tools, verify: async () => ({}) });
+  assert.deepEqual(Object.keys(raw(f.dir, SECRETS_FILE).sources), ['SLACK_BOT_TOKEN']);
+  assert.deepEqual(Object.keys(raw(f.dir, SECRETS_FILE).checks), []);
+  assert.deepEqual(Object.keys(raw(f.dir, CHAT_SECRETS_FILE).checks), ['TELEGRAM_BOT_TOKEN']);
+  assert.equal(statSync(join(f.dir, CHAT_SECRETS_FILE)).mode & 0o777, 0o600);
+  assert.equal(resolveConfiguredSecretSync(f.dir, 'TELEGRAM_BOT_TOKEN', { security: f.tools.security!, op: f.tools.op!, timeoutMs: 5_000 }), TELEGRAM);
+  await setSecret(f.dir, 'TELEGRAM_BOT_TOKEN', { kind: 'env' }, undefined, { tools: f.tools });
+  assert.equal(readSecretsFile(f.dir).sources.TELEGRAM_BOT_TOKEN, undefined);
+  assert.equal(existsSync(join(f.dir, CHAT_SECRETS_FILE)), false);
+});
+
+test('a chat source an earlier build wrote into secrets.json still works, moves over, and never overrides a newer one', (t) => {
+  const f = fixture(t);
+  const old = { kind: 'keychain', service: 'dev.serra.friday', account: 'old' };
+  writeFileSync(join(f.dir, SECRETS_FILE), JSON.stringify({ version: 1, sources: { TELEGRAM_BOT_TOKEN: old }, checks: {} }));
+  assert.deepEqual(readSecretsFile(f.dir).sources.TELEGRAM_BOT_TOKEN, old);
+  separateChatSecrets(f.dir);
+  assert.deepEqual(raw(f.dir, SECRETS_FILE).sources, {});
+  assert.deepEqual(raw(f.dir, CHAT_SECRETS_FILE).sources, { TELEGRAM_BOT_TOKEN: old });
+  // A quit between the two writes leaves the entry in both: the chats' file is the newer one.
+  writeFileSync(join(f.dir, SECRETS_FILE), JSON.stringify({ version: 1, sources: { TELEGRAM_BOT_TOKEN: { ...old, account: 'stale' } }, checks: {} }));
+  assert.deepEqual(readSecretsFile(f.dir).sources.TELEGRAM_BOT_TOKEN, old);
+});
+
+test('a token a newer release added is read past and kept where it was', async (t) => {
+  const f = fixture(t);
+  const future = { kind: 'keychain', service: 'dev.serra.friday', account: 'matrix' };
+  writeFileSync(join(f.dir, SECRETS_FILE), JSON.stringify({ version: 1, sources: {}, checks: {}, later: true }));
+  writeFileSync(join(f.dir, CHAT_SECRETS_FILE), JSON.stringify({ version: 1, sources: { MATRIX_BOT_TOKEN: future }, checks: {} }));
+  assert.deepEqual(readSecretsFile(f.dir).sources, {});
+  await checkSecret(f.dir, 'SLACK_BOT_TOKEN', { tools: f.tools, verify: passing });
+  assert.deepEqual(raw(f.dir, CHAT_SECRETS_FILE).sources, { MATRIX_BOT_TOKEN: future });
+  assert.equal(raw(f.dir, SECRETS_FILE).later, true);
+  assert.equal(raw(f.dir, SECRETS_FILE).sources.MATRIX_BOT_TOKEN, undefined);
+});
+
+test('a chat a newer release connected doesn’t stop the bot from loading its profile', (t) => {
+  const f = fixture(t);
+  const path = join(f.dir, 'profile.json');
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), channels: { matrix: { room: '!a' } } }));
+  assert.equal(loadConfig({ profileDir: f.dir, env: {} }).botToken, BOT);
 });

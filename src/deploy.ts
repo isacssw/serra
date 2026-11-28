@@ -8,7 +8,9 @@ import {
   isArrayOf, isBoolean, isNonEmptyString, isOneOf, isOptional, isRecord, isString, readJsonFile, readJsonOrNull,
 } from './lib/guards.ts';
 import { acquireLock, processAlive } from './lock.ts';
-import { serviceHost, type ServiceDriver, type ServiceHost } from './service.ts';
+import { rollbackPauses } from './older-release.ts';
+import { separateChatSecrets } from './secrets.ts';
+import { logSize, serviceHost, type ServiceDriver, type ServiceHost } from './service.ts';
 import { run } from './t3.ts';
 
 const writeJson = (path: string, value: unknown): void => {
@@ -315,6 +317,10 @@ export const activationPhase = (directory: string): Activation['phase'] | null =
   return readJsonOrNull(join(resolve(directory), 'activation.json'), isActivation)?.phase ?? null;
 };
 
+/** The release a rollback would go back to, or null. */
+export const previousRelease = (directory: string): string | null =>
+  readJsonOrNull(join(resolve(directory), 'activation.json'), isActivation)?.previousActive?.release ?? null;
+
 /**
  * Whether rollback has something to do: an interrupted cutover, or an activation with an earlier release to go back
  * to. Undoing the first activation would leave no bot running, so it doesn't count.
@@ -326,8 +332,8 @@ export const canRollBack = (directory: string): boolean => {
 };
 
 /**
- * A failed cutover. `restored` says whether the previous installation is back. When it isn't, the owner has to run
- * rollback once the cause is fixed.
+ * A failed cutover. `restored` says whether the previous installation is back and connected. When it isn't, either its
+ * files didn't go back (rollback finishes that) or they did and it hasn't connected (nothing left to roll back).
  */
 export class CutoverError extends Error {
   readonly restored: boolean;
@@ -372,12 +378,9 @@ export const activate = async (directory: string, options: DeployOptions = {}): 
       await driver.stop(plan.label);
       transaction.profileIsAuthoritative = true;
       writeJson(join(directory, 'activation.json'), transaction);
-      rmSync(join(directory, 'ready.json'), { force: true });
       copyPrivate(join(plan.release, host.releaseFile), plist);
       log(`Starting ${plan.release}`);
-      await driver.start(plist);
-      log('Waiting for the bot to connect');
-      await driver.ready(directory);
+      await startAndConnect(directory, plist, driver, log);
       writeJson(activePath, plan);
       transaction.phase = 'active';
       writeJson(join(directory, 'activation.json'), transaction);
@@ -389,17 +392,42 @@ export const activate = async (directory: string, options: DeployOptions = {}): 
     } catch (error) {
       log(`Cutover failed: ${String(error)}`);
       log('Restoring the previous installation');
-      try { await restore(directory, transaction, driver, log); }
+      let notConnected: string | null;
+      try { notConnected = await restore(directory, transaction, driver, log, transaction.wasLoaded && transaction.hadPlist); }
       catch (rollbackError) {
         log(`Automatic rollback failed: ${String(rollbackError)}`);
         throw new CutoverError(`Cutover failed: ${String(error)}. Automatic rollback also failed: ${String(rollbackError)}. Run rollback after resolving the error.`, false);
       }
+      settle(directory, transaction, 'rolled-back');
+      if (notConnected !== null) throw new CutoverError(`Cutover failed: ${String(error)}. The previous installation is back but hasn't connected. ${notConnected}`, false);
+      log('Previous installation restored.');
       throw new CutoverError(`Cutover failed; previous installation restored. ${String(error)}`, true);
     }
   } finally { unlock(); }
 };
 
-const restore = async (directory: string, transaction: Activation, driver: ServiceDriver, log: DeployLog): Promise<void> => {
+const settle = (directory: string, transaction: Activation, phase: Activation['phase']): void => {
+  transaction.phase = phase;
+  writeJson(join(directory, 'activation.json'), transaction);
+};
+
+/** Starts the installed service file and waits until the bot is connected. Throws why it isn't. */
+const startAndConnect = async (directory: string, plist: string, driver: ServiceDriver, log: DeployLog): Promise<void> => {
+  rmSync(join(directory, 'ready.json'), { force: true });
+  // A chat's tokens out of `secrets.json` first: an older release refuses the ones it doesn't know.
+  separateChatSecrets(directory);
+  const logFrom = logSize(join(directory, 'logs/bot.log'));
+  await driver.start(plist);
+  log('Waiting for the bot to connect');
+  await driver.ready(directory, logFrom);
+};
+
+/**
+ * Puts the earlier installation's files back and, with `start`, starts it and waits until it is connected. Returns why
+ * it isn't connected, or null. Throws when the files couldn't go back. `activation.json` is the caller's to settle,
+ * so a quit while waiting still reads as interrupted.
+ */
+const restore = async (directory: string, transaction: Activation, driver: ServiceDriver, log: DeployLog, start: boolean): Promise<string | null> => {
   log(`Stopping ${transaction.prepared.label}`);
   await driver.stop(transaction.prepared.label);
   if (transaction.hadPlist) copyPrivate(join(transaction.backup, 'service.plist'), transaction.plist);
@@ -408,10 +436,21 @@ const restore = async (directory: string, transaction: Activation, driver: Servi
   if (transaction.previousActive) writeJson(activePath, transaction.previousActive);
   else rmSync(activePath, { force: true });
   rmSync(join(directory, 'ready.json'), { force: true });
-  if (transaction.wasLoaded) { log(`Starting the previous installation${transaction.previousActive ? ` ${transaction.previousActive.release}` : ''}`); await driver.start(transaction.plist); }
-  transaction.phase = 'rolled-back';
-  writeJson(join(directory, 'activation.json'), transaction);
-  log('Previous installation restored.');
+  separateChatSecrets(directory);
+  if (!start) return null;
+  log(`Starting the previous installation${transaction.previousActive ? ` ${transaction.previousActive.release}` : ''}`);
+  try { await startAndConnect(directory, transaction.plist, driver, log); return null; }
+  catch (error) { return error instanceof Error ? error.message : String(error); }
+};
+
+/** Puts the newer build back after the earlier one didn't connect. Returns why it isn't connected either, or null. */
+const reinstate = async (directory: string, transaction: Activation, host: ServiceHost, driver: ServiceDriver, log: DeployLog): Promise<string | null> => {
+  log('The earlier bot didn\'t connect. Putting the current one back.');
+  await driver.stop(transaction.prepared.label);
+  copyPrivate(join(transaction.prepared.release, host.releaseFile), transaction.plist);
+  writeJson(join(directory, 'active.json'), transaction.prepared);
+  try { await startAndConnect(directory, transaction.plist, driver, log); return null; }
+  catch (error) { return error instanceof Error ? error.message : String(error); }
 };
 
 /** Beside a release folder while prepare is still building it: `<id>.building`, holding prepare's PID. */
@@ -464,7 +503,12 @@ export const pruneReleases = (directory: string): string[] => {
   return removed;
 };
 
-export const rollback = async (directory: string, options: DeployOptions = {}): Promise<void> => {
+/**
+ * Switches back to the installation before the last activation. Succeeds only once that bot is connected (or, when no
+ * bot was running, once it is installed: `stopped`). When it doesn't connect and a working build was running, that one
+ * is put back.
+ */
+export const rollback = async (directory: string, options: DeployOptions = {}): Promise<{ stopped: boolean }> => {
   directory = resolve(directory);
   const unlock = acquireLock(join(directory, 'deployment.lock'));
   try {
@@ -475,7 +519,31 @@ export const rollback = async (directory: string, options: DeployOptions = {}): 
     if (transaction.phase === 'rolled-back') throw new Error('Already rolled back');
     // Undoing the first activation would stop the bot and remove its service, leaving nothing running.
     if (transaction.phase === 'active' && !transaction.previousActive) throw new Error('Nothing to roll back to: this is the first release installed for this profile');
-    const { driver, log } = defaults(options);
-    await restore(directory, transaction, driver, log);
+    const { host, driver, log } = defaults(options);
+    // Checked before anything stops: without the old service file there is nothing to go back to.
+    if (transaction.hadPlist && !existsSync(join(transaction.backup, 'service.plist'))) throw new Error(`The earlier service file is missing from ${transaction.backup}. Nothing was changed.`);
+    const running = await driver.loaded(transaction.prepared.label);
+    // Undoing a build that works starts the earlier one only if a bot runs now: a stopped bot stays stopped.
+    const working = transaction.phase === 'active';
+    const start = transaction.hadPlist && (running || (!working && transaction.wasLoaded));
+    if (start && transaction.previousActive) for (const line of rollbackPauses(directory, transaction.previousActive.release)) log(line);
+    // Remembered, so an Undo that was itself interrupted still starts the bot.
+    if (working) transaction.wasLoaded = running;
+    settle(directory, transaction, 'switching');
+    const notConnected = await restore(directory, transaction, driver, log, start);
+    if (notConnected === null) {
+      settle(directory, transaction, 'rolled-back');
+      log(start || !transaction.hadPlist ? 'Previous installation restored.' : 'Previous installation restored. The bot stays stopped.');
+      return { stopped: !start };
+    }
+    if (!working) {
+      settle(directory, transaction, 'rolled-back');
+      throw new Error(`The earlier bot is installed but hasn't connected. ${notConnected}`);
+    }
+    const again = await reinstate(directory, transaction, host, driver, log);
+    settle(directory, transaction, 'active');
+    throw new Error(again === null
+      ? `The earlier bot didn't connect, so the current one is running again. ${notConnected}`
+      : `Neither bot has connected; the current one is installed. ${notConnected}`);
   } finally { unlock(); }
 };

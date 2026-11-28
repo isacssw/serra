@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { codeRoot } from '../src/config.ts';
 import { createProfile } from '../src/setup.ts';
 import { activate, canRollBack, defaultNode, PACKAGED_SOURCE, pruneReleases, RELEASE_INFO, pnpmCommand, prepareRelease, releaseSourceRoot, rollback } from '../src/deploy.ts';
-import { servicePlist, serviceHost, startupError, type ServiceDriver } from '../src/service.ts';
+import { logSize, servicePlist, serviceHost, startupError, type ServiceDriver } from '../src/service.ts';
 import { activateRelease, activationPreflight, findNode, nvmNodes, prepareNextRelease, releaseStatus, rollbackRelease, supportedNode } from '../src/releases.ts';
 
 /** This computer's service files (launchd's on macOS, systemd's on Linux); the driver is always a fake. */
@@ -31,15 +31,20 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
   mkdirSync(join(plan.release, 'node_modules/@slack/bolt'), { recursive: true });
   const label = plan.label;
   const events: string[] = []; let readyError = false;
+  /** Which start is up: its service file is the prepared release's (`new`) or the one put back (`old`). */
+  let started = 'start-new';
+  /** Overrides whether a start connects: given the start's kind and how many starts came before. */
+  const connects: { rule: ((kind: string) => boolean) | null } = { rule: null };
   const prepared = (): string => readFileSync(join(JSON.parse(readFileSync(join(directory, 'prepared.json'), 'utf8')).release, host.releaseFile), 'utf8');
   const driver: ServiceDriver = {
     loaded: async (name) => existsSync(join(agents, host.fileName(name))),
     stop: async () => { events.push('stop'); },
-    start: async (path) => { events.push(readFileSync(path, 'utf8') === prepared() ? 'start-new' : 'start-old'); },
-    ready: async () => { events.push('ready'); if (readyError) throw new Error('bad app token'); },
+    start: async (path) => { started = readFileSync(path, 'utf8') === prepared() ? 'start-new' : 'start-old'; events.push(started); },
+    // `failReady` breaks the new release only: the one before it was working.
+    ready: async () => { events.push('ready'); if (connects.rule ? !connects.rule(started) : readyError && started === 'start-new') throw new Error('bad app token'); },
   };
   const opts = { driver, launchAgentsDir: agents, preflight: async () => { events.push('preflight'); } };
-  return { root, directory, agents, label, plan, events, driver, opts, failReady: () => { readyError = true; } };
+  return { root, directory, agents, label, plan, events, driver, opts, connects, failReady: () => { readyError = true; } };
 };
 
 /** Activates the fixture's release, then prepares a newer one, so a previous installation is running. */
@@ -90,7 +95,7 @@ test('startup failure automatically restores the previous release and restarts i
   const f = await fixture(t);
   const { previous } = await upgrade(f); f.failReady();
   await assert.rejects(activate(f.directory, f.opts), /previous installation restored/);
-  assert.deepEqual(f.events, ['preflight', 'stop', 'start-new', 'ready', 'stop', 'start-old']);
+  assert.deepEqual(f.events, ['preflight', 'stop', 'start-new', 'ready', 'stop', 'start-old', 'ready']);
   assert.equal(JSON.parse(readFileSync(join(f.directory, 'active.json'), 'utf8')).release, previous);
   assert.equal(JSON.parse(readFileSync(join(f.directory, 'activation.json'), 'utf8')).phase, 'rolled-back');
 });
@@ -117,7 +122,7 @@ test('failure to stop the old bot never starts the new release', async (t) => {
   f.driver.stop = async () => { f.events.push('stop'); if (calls++ === 0) throw new Error('stop failed'); };
   await assert.rejects(activate(f.directory, f.opts), /previous installation restored/);
   assert.equal(f.events.includes('start-new'), false);
-  assert.equal(f.events.at(-1), 'start-old');
+  assert.deepEqual(f.events.slice(-2), ['start-old', 'ready']);
   assert.equal(JSON.parse(readFileSync(join(f.directory, 'active.json'), 'utf8')).release, previous);
 });
 
@@ -132,6 +137,115 @@ test('future upgrades keep the external state and roll back only code', async (t
   await rollback(f.directory, f.opts);
   assert.equal(JSON.parse(readFileSync(join(f.directory, 'active.json'), 'utf8')).release, previous);
   assert.match(readFileSync(join(f.directory, 'state.json'), 'utf8'), /run-new/);
+});
+
+/** Activates a release, then a newer one, so rollback has an earlier one to go back to. */
+const updated = async (f: Awaited<ReturnType<typeof fixture>>) => {
+  const { previous, next } = await upgrade(f);
+  await activate(f.directory, f.opts);
+  f.events.length = 0;
+  // The earlier release's service file differs from the newer one's, which the fake driver goes by.
+  return { previous, next };
+};
+const json = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+const activeRelease = (directory: string) => json(join(directory, 'active.json')).release;
+const phase = (directory: string) => json(join(directory, 'activation.json')).phase;
+
+test('rollback succeeds only once the earlier bot has connected, and reads as interrupted until then', async (t) => {
+  const f = await fixture(t);
+  const { previous } = await updated(f);
+  const during: unknown[] = [];
+  f.connects.rule = () => { during.push(phase(f.directory)); return true; };
+  assert.deepEqual(await rollbackRelease(f.directory, f.opts), { ok: true, release: previous });
+  assert.deepEqual(f.events, ['stop', 'start-old', 'ready']);
+  assert.deepEqual(during, ['switching'], 'a quit while waiting still offers Undo');
+  assert.equal(phase(f.directory), 'rolled-back');
+});
+
+test('rollback to a bot that doesn’t connect puts the current one back and fails', async (t) => {
+  const f = await fixture(t);
+  const { next } = await updated(f);
+  f.connects.rule = (kind) => kind === 'start-new';
+  const outcome = await rollbackRelease(f.directory, f.opts);
+  assert.equal(outcome.ok, false);
+  assert.match(!outcome.ok ? outcome.error : '', /^The earlier bot didn't connect, so the current one is running again\. bad app token$/);
+  assert.deepEqual(f.events, ['stop', 'start-old', 'ready', 'stop', 'start-new', 'ready']);
+  assert.equal(activeRelease(f.directory), next.release);
+  assert.equal(phase(f.directory), 'active');
+  assert.equal(canRollBack(f.directory), true);
+});
+
+test('rollback says so when neither bot connects', async (t) => {
+  const f = await fixture(t);
+  const { next } = await updated(f);
+  f.connects.rule = () => false;
+  await assert.rejects(rollback(f.directory, f.opts), /^Error: Neither bot has connected; the current one is installed\. bad app token$/);
+  assert.equal(activeRelease(f.directory), next.release);
+});
+
+test('rollback leaves a bot the owner stopped stopped, and says so', async (t) => {
+  const f = await fixture(t);
+  const { previous } = await updated(f);
+  f.driver.loaded = async () => false;
+  assert.deepEqual(await rollbackRelease(f.directory, f.opts), { ok: true, release: previous, stopped: true });
+  assert.deepEqual(f.events, ['stop']);
+});
+
+test('rollback starts the earlier bot when one runs now, even if it was stopped before the update', async (t) => {
+  const f = await fixture(t);
+  const { previous } = await upgrade(f);
+  const loaded = f.driver.loaded;
+  // Stopped by the owner, then updated with Update now: the activation records that nothing was running.
+  f.driver.loaded = async () => false;
+  await activate(f.directory, f.opts);
+  f.driver.loaded = loaded;
+  f.events.length = 0;
+  assert.deepEqual(await rollbackRelease(f.directory, f.opts), { ok: true, release: previous });
+  assert.deepEqual(f.events, ['stop', 'start-old', 'ready']);
+});
+
+test('a failed update whose previous bot doesn’t connect either says so, offers no rollback, and can be tried again', async (t) => {
+  const f = await fixture(t);
+  await upgrade(f);
+  f.connects.rule = () => false;
+  const outcome = await activateRelease(f.directory, f.opts);
+  assert.ok(!outcome.ok && !outcome.restored && !outcome.rollbackAvailable);
+  assert.match(!outcome.ok ? outcome.error : '', /previous installation is back but hasn't connected\. bad app token/);
+  assert.equal(canRollBack(f.directory), false);
+  f.connects.rule = null;
+  assert.equal((await activateRelease(f.directory, f.opts)).ok, true);
+});
+
+test('an interrupted switch rolls back only to a bot that connects', async (t) => {
+  const f = await fixture(t);
+  const { previous } = await updated(f);
+  const path = join(f.directory, 'activation.json');
+  writeFileSync(path, JSON.stringify({ ...json(path), phase: 'switching' }));
+  f.connects.rule = () => false;
+  await assert.rejects(rollback(f.directory, f.opts), /^Error: The earlier bot is installed but hasn't connected\. bad app token$/);
+  assert.deepEqual(f.events, ['stop', 'start-old', 'ready'], 'nothing better to put back');
+  assert.equal(activeRelease(f.directory), previous);
+});
+
+test('rollback to a release without Telegram leaves only tokens it knows in secrets.json, and says Telegram pauses', async (t) => {
+  const f = await fixture(t);
+  const { previous } = await updated(f);
+  rmSync(join(previous, 'src/telegram'), { recursive: true });
+  const profile = join(f.directory, 'profile.json');
+  writeFileSync(profile, JSON.stringify({ ...json(profile), channels: { telegram: { bot: { id: '7000000001', username: 'friday_qa_bot' }, ownerId: '42' } } }));
+  const source = { kind: 'keychain', service: 'dev.serra.friday', account: 'TELEGRAM_BOT_TOKEN' };
+  // As a build from before chat-secrets.json wrote it.
+  writeFileSync(join(f.directory, 'secrets.json'), JSON.stringify({ version: 1, sources: { TELEGRAM_BOT_TOKEN: source }, checks: {} }));
+  assert.deepEqual((await releaseStatus(f.directory)).rollbackPauses, ['Telegram pauses until the bot is updated again.']);
+  // alpha.9 refuses any token it doesn't know in secrets.json: what it would read when it starts.
+  const read: string[][] = [];
+  f.connects.rule = () => { read.push(Object.keys(json(join(f.directory, 'secrets.json')).sources as object)); return true; };
+  const lines: string[] = [];
+  assert.equal((await rollbackRelease(f.directory, { ...f.opts, log: (line) => lines.push(line) })).ok, true);
+  assert.deepEqual(read, [[]]);
+  assert.ok(lines.includes('Telegram pauses until the bot is updated again.'));
+  assert.deepEqual(json(join(f.directory, 'chat-secrets.json')).sources, { TELEGRAM_BOT_TOKEN: source }, 'the token is still configured for the next update');
+  assert.deepEqual((json(profile).channels as { telegram: { ownerId: string } }).telegram.ownerId, '42', 'and paired');
 });
 
 test('plist generation escapes paths and names without shell interpolation', () => {
@@ -431,6 +545,19 @@ test('startupError reports the error the daemon logged during this start, ignori
   written(`${now} [ERROR] bolt-app A line it never reads\n`, since - 60_000);
   assert.equal(startupError(log, since), undefined);
   assert.equal(startupError(join(dir, 'missing.log'), since), undefined);
+});
+
+test('startupError also says why a bot died before its logger, and only from this start', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bots-uncaught-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, 'bot.log');
+  writeFileSync(log, 'Error: an older crash\n');
+  const from = logSize(log);
+  assert.equal(startupError(log, Date.now(), from), undefined);
+  appendFileSync(log, '    throw new Error(x)\n          ^\n\nError: secrets.json has an unknown token: TELEGRAM_BOT_TOKEN\n    at readSecretsFile (secrets.ts:97)\n\nNode.js v24\n');
+  assert.equal(startupError(log, Date.now(), from), 'Error: secrets.json has an unknown token: TELEGRAM_BOT_TOKEN');
+  assert.equal(startupError(log, Date.now()), undefined, 'without knowing where this start began, an undated line could be old');
+  appendFileSync(log, 'TypeError: bad token xoxb-1111-2222-fixturevalue\n');
+  assert.equal(startupError(log, Date.now(), from), 'TypeError: bad token [hidden]');
 });
 
 // ---------------------------------------------------------------------------------------------------------------

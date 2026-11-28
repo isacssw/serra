@@ -9,7 +9,7 @@ import { serra } from '../../bridge.ts';
 import { useBotStatus } from '../../shell/live.ts';
 import { useSetup } from '../../setup/SetupState.tsx';
 import { Badge, BrandMark, Button, Dialog, Input, Page, useToast } from '../../ui/index.ts';
-import { discordRow, discordTokenProblem, slackRow, spacedCode, telegramRow, tokenProblem, type RowState } from './channels.logic.ts';
+import { channelDetail, discordRow, discordTokenProblem, slackRow, spacedCode, telegramRow, tokenProblem, type RowState } from './channels.logic.ts';
 
 type Chat = 'telegram' | 'discord';
 const CHAT_NAMES: Record<Chat, string> = { telegram: 'Telegram', discord: 'Discord' };
@@ -133,22 +133,25 @@ export const Channels = () => {
   }, []);
   useEffect(() => { void load(); }, [load]);
   // While it waits for the owner, look again now and then: pairing happens in the chat.
-  const pairing = view?.telegram.state === 'pairing' || view?.discord.state === 'pairing';
+  const telegram = view?.telegram ?? null;
+  const discord = view?.discord ?? null;
+  // A paused chat (the bot is older) has nothing to pair or restart until the bot is updated.
+  const telegramPaused = telegram !== null && telegram.state !== 'off' && telegram.paused === true;
+  const discordPaused = discord !== null && discord.state !== 'off' && discord.paused === true;
+  const pairing = (telegram?.state === 'pairing' && !telegramPaused) || (discord?.state === 'pairing' && !discordPaused);
   useEffect(() => {
     if (!pairing) return;
     const timer = setInterval(() => { void load(); }, 3_000);
     return () => clearInterval(timer);
   }, [pairing, load]);
 
-  const telegram = view?.telegram ?? null;
-  const discord = view?.discord ?? null;
   const disconnect = async (which: Chat): Promise<void> => {
     const bridge = serra();
     if (!bridge) return;
     setConfirming(null);
     try {
       setView(await (which === 'telegram' ? bridge.channels.disconnectTelegram() : bridge.channels.disconnectDiscord()));
-      await apply();
+      if (!(which === 'telegram' ? telegramPaused : discordPaused)) await apply();
       toast({ message: `${CHAT_NAMES[which]} disconnected.`, tone: 'success' });
     } catch (error) { toast({ message: errorText(error), tone: 'error' }); }
   };
@@ -166,35 +169,35 @@ export const Channels = () => {
         <Row
           icon={<BrandMark brand="telegram" />}
           name="Telegram"
-          detail={telegram && telegram.state !== 'off' ? `@${telegram.username}` : 'Message your bot from your phone.'}
+          detail={telegram && telegram.state !== 'off' ? channelDetail(`@${telegram.username}`, telegram.paused) : 'Message your bot from your phone.'}
           state={telegramRow(telegram, status)}
         >
           {telegram?.state === 'off' && <Button variant="primary" size="sm" onClick={() => setConnecting('telegram')}>Connect</Button>}
-          {telegram?.state === 'pairing' && (
+          {telegram?.state === 'pairing' && !telegramPaused && (
             <Button variant="primary" size="sm" icon={<Send size={13} aria-hidden />} onClick={() => { void serra()?.app.openExternal(telegram.link); }}>Open in Telegram</Button>
           )}
-          {telegram?.state === 'paired' && <Button variant="ghost" size="sm" onClick={() => setConfirming('telegram')}>Disconnect</Button>}
+          {(telegram?.state === 'paired' || telegramPaused) && <Button variant="ghost" size="sm" onClick={() => setConfirming('telegram')}>Disconnect</Button>}
         </Row>
         <Row
           icon={<BrandMark brand="discord" />}
           name="Discord"
-          detail={discord && discord.state !== 'off' ? discord.username : 'Mentions, DMs and threads in your server.'}
+          detail={discord && discord.state !== 'off' ? channelDetail(discord.username, discord.paused) : 'Mentions, DMs and threads in your server.'}
           state={discordRow(discord, status)}
         >
           {discord?.state === 'off' && <Button variant="primary" size="sm" onClick={() => setConnecting('discord')}>Connect</Button>}
-          {discord?.state === 'pairing' && (
+          {discord?.state === 'pairing' && !discordPaused && (
             <Button variant="primary" size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => { void serra()?.app.openExternal(discord.invite); }}>Add to server</Button>
           )}
-          {discord?.state === 'paired' && <Button variant="ghost" size="sm" onClick={() => setConfirming('discord')}>Disconnect</Button>}
+          {(discord?.state === 'paired' || discordPaused) && <Button variant="ghost" size="sm" onClick={() => setConfirming('discord')}>Disconnect</Button>}
         </Row>
       </ul>
-      {telegram?.state === 'pairing' && (
+      {telegram?.state === 'pairing' && !telegramPaused && (
         <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
           Open your bot in Telegram and tap Start. That makes it yours.
           <Button variant="ghost" size="sm" onClick={() => setConfirming('telegram')}>Disconnect</Button>
         </p>
       )}
-      {discord?.state === 'pairing' && (
+      {discord?.state === 'pairing' && !discordPaused && (
         <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
           <span>Add your bot to a server, then DM it this code. That makes it yours.</span>
           <button

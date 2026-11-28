@@ -164,7 +164,7 @@ Most settings are in the app. Each bot has one private profile folder, `~/.local
 | File | What it holds |
 |---|---|
 | `profile.json` | Bot name and ID, owner, repositories, allowed people, worker, alert triggers |
-| `secrets.json`, `.env` | Where each Slack (and Telegram, Discord) token comes from (Keychain, 1Password), or the tokens themselves in `.env` |
+| `secrets.json`, `chat-secrets.json`, `.env` | Where each Slack (and Telegram, Discord) token comes from (Keychain, 1Password), or the tokens themselves in `.env` |
 | `brief.md`, `policy.md` | The instructions every job gets, and your own rules |
 | `knowledge/` | Knowledge pages and pending proposals |
 | `agent-backend.json`, `agent-runs/` | The backend you picked, models, custom agents, and each ACP run's transcript |

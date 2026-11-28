@@ -330,12 +330,16 @@ export const activateDialog = (prepared: Labelled | null, runningJobs: number): 
       : `${runningJobs} jobs are running. The bot restarts on this build; the jobs continue after the restart.`,
 });
 
-/** The text of the Undo last switch dialog. It restarts the bot too, so it names the running jobs the same way. */
-export const rollbackDialog = (runningJobs: number, what: 'build' | 'version' = 'build'): { title: string; body: string } => ({
+/**
+ * The text of the Undo last switch dialog. It restarts the bot too, so it names the running jobs the same way.
+ * `pauses`: what the earlier build can't run (`ReleaseOverview.rollbackPauses`).
+ */
+export const rollbackDialog = (runningJobs: number, what: 'build' | 'version' = 'build', pauses: readonly string[] = []): { title: string; body: string } => ({
   title: 'Undo the last switch?',
-  body: runningJobs === 0
+  body: [runningJobs === 0
     ? `No jobs are running. The bot restarts on the ${what} it ran before the last switch.`
     : `${plural(runningJobs, 'job is', 'jobs are')} running. The bot restarts on the ${what} it ran before the last switch; ${runningJobs === 1 ? 'the job continues' : 'the jobs continue'} after the restart.`,
+  ...pauses].join(' '),
 });
 
 export interface Notice {
@@ -353,6 +357,8 @@ export const activationNotice = (outcome: ActivationOutcome, active: Labelled | 
   if (outcome.ok) return { tone: 'success', message: `The bot runs ${labelOf(outcome.release, active)} now.`, offerRollback: false };
   if (outcome.stage === 'checks') return { tone: 'error', message: `The bot wasn't restarted; nothing changed. ${outcome.error}`, offerRollback: false };
   if (outcome.restored) return { tone: 'error', message: `The new build didn't start, so the previous one is running again. ${outcome.error}`, offerRollback: false };
+  // The previous one's files are back, so there is nothing left to undo.
+  if (!outcome.rollbackAvailable) return { tone: 'error', message: `The new build didn't start, and the previous one hasn't connected. ${outcome.error}`, offerRollback: false };
   return {
     tone: 'error',
     message: `The new build didn't start and the previous one couldn't be restored automatically. Fix the cause, then undo the switch. ${outcome.error}`,
@@ -362,5 +368,9 @@ export const activationNotice = (outcome: ActivationOutcome, active: Labelled | 
 
 /** What to tell the owner after Undo. `active` is the status reread afterwards, for the release's commit. */
 export const rollbackNotice = (outcome: RollbackOutcome, active: Labelled | null = null): Notice => outcome.ok
-  ? { tone: 'success', message: outcome.release ? `The bot runs ${labelOf(outcome.release, active)} again.` : 'Undone. No bot is installed now.', offerRollback: false }
+  ? {
+    tone: 'success', offerRollback: false,
+    message: !outcome.release ? 'Undone. No bot is installed now.'
+      : outcome.stopped ? 'Undone. The bot stays stopped.' : `The bot runs ${labelOf(outcome.release, active)} again.`,
+  }
   : { tone: 'error', message: `Couldn't undo the switch. ${outcome.error}`, offerRollback: false };

@@ -1,6 +1,6 @@
 # Bot profiles
 
-A profile connects one bot to Slack, and optionally to Telegram and Discord. The Slack-specific fields below (member IDs, channel IDs, tokens) are Slack's settings. Telegram's are under `channels.telegram` (the bot's ID and username, and your Telegram user ID once you paired), set from **Settings › Channels**; its token is `TELEGRAM_BOT_TOKEN` in `secrets.json`'s sources like the Slack ones. See [telegram.md](telegram.md). Discord's are under `channels.discord` (the bot's ID, name and application ID, and your Discord user ID once you paired), with its token as `DISCORD_BOT_TOKEN`; see [discord.md](discord.md).
+A profile connects one bot to Slack, and optionally to Telegram and Discord. The Slack-specific fields below (member IDs, channel IDs, tokens) are Slack's settings. Telegram's are under `channels.telegram` (the bot's ID and username, and your Telegram user ID once you paired), set from **Settings › Channels**; its token is `TELEGRAM_BOT_TOKEN`, with a source like the Slack ones kept in `chat-secrets.json`. See [telegram.md](telegram.md). Discord's are under `channels.discord` (the bot's ID, name and application ID, and your Discord user ID once you paired), with its token as `DISCORD_BOT_TOKEN`; see [discord.md](discord.md).
 
 Use one private profile per bot, outside the code checkout. `pnpm run setup` creates it. Select it with `--profile /absolute/folder` or `BOT_PROFILE=/absolute/folder`. The bot and doctor refuse to start without one; there are no built-in owner defaults.
 
@@ -10,7 +10,8 @@ Use one private profile per bot, outside the code checkout. `pnpm run setup` cre
 |---|---|
 | profile.json | Identity, ownership, repositories, allowlist, optional review posting and message triggers |
 | .env | SLACK_APP_TOKEN and SLACK_BOT_TOKEN |
-| secrets.json | Where each token comes from (Keychain or 1Password), when Slack last accepted it, and the Slack workspace URL. Never a token value |
+| secrets.json | Where each Slack token comes from (Keychain or 1Password), when Slack last accepted it, and the Slack workspace URL. Never a token value |
+| chat-secrets.json | The same for the Telegram and Discord tokens, apart from `secrets.json` so a bot rolled back to a release without those chats still starts. Never a token value |
 | brief.md | Worker instructions, generated from the shared template for new profiles |
 | policy.md | Owner's confirmed workflow choices, read by the generic brief |
 | proposed/ | Brief and policy rewrites waiting for the owner: one folder each, with a brief.md and/or policy.md. The app's Settings › Brief & policy screen compares and applies them |
@@ -92,7 +93,7 @@ Each Slack token (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) has a source:
 - **1Password**: a secret reference like `op://vault/item/field`, read with the 1Password CLI (`op read`). Turn on the 1Password app's CLI integration so `op` can unlock.
 - **.env**: the profile's `.env`, the fallback when no source is set.
 
-A token is read from, in order: the process environment, its source in `secrets.json`, then the profile's `.env`. It never comes from a checkout's `.env`. A token with a Keychain or 1Password source doesn't fall back to `.env` when the source fails: the daemon refuses to start and names the source. `security` and `op` run as child processes with a 30-second timeout, and only when a token is used, so `pnpm bot stop` and `pnpm bot status` never open 1Password.
+A token is read from, in order: the process environment, its source in `secrets.json` (or `chat-secrets.json`), then the profile's `.env`. It never comes from a checkout's `.env`. A token with a Keychain or 1Password source doesn't fall back to `.env` when the source fails: the daemon refuses to start and names the source. `security` and `op` run as child processes with a 30-second timeout, and only when a token is used, so `pnpm bot stop` and `pnpm bot status` never open 1Password.
 
 ```sh
 pnpm bot secrets --profile /absolute/profile                      # each token's source and last check

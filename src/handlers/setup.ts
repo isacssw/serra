@@ -138,10 +138,10 @@ export const setupHandlers = (context: CoreContext, deps: SetupDeps = {}): Handl
    * and status change, and each read would run `security` once per token.
    */
   let cached: { key: string; at: number; present: Partial<Record<SecretName, boolean>> | undefined } | null = null;
-  /** Saving or checking a token rewrites secrets.json (or .env), so the cache follows those files' change times. */
+  /** Saving or checking a token rewrites secrets.json, chat-secrets.json or .env, so the cache follows those files' change times. */
   const stamp = (file: string): number => { try { return statSync(file).mtimeMs; } catch { return 0; } };
   const presence = async (directory: string): Promise<Partial<Record<SecretName, boolean>> | undefined> => {
-    const key = `${directory}:${stamp(join(directory, 'secrets.json'))}:${stamp(join(directory, '.env'))}`;
+    const key = `${directory}:${stamp(join(directory, 'secrets.json'))}:${stamp(join(directory, 'chat-secrets.json'))}:${stamp(join(directory, '.env'))}`;
     if (cached && cached.key === key && Date.now() - cached.at < (deps.presenceCacheMs ?? 3_000)) return cached.present;
     let present: Partial<Record<SecretName, boolean>> | undefined;
     try { present = certainPresence(await secretStatus(directory, deps.secrets)); } catch { /* the files' view stands */ }

@@ -194,7 +194,7 @@ export const validateProfile = (value: unknown): Profile => {
   }
   if (value.channels !== undefined) {
     const channels = object('channels');
-    for (const key of Object.keys(channels)) if (key !== 'telegram' && key !== 'discord') throw new Error(`Unknown channel: ${key}`);
+    // A chat this release doesn't know (a newer one connected it) is kept and left alone, so a rollback still starts.
     if (channels.telegram !== undefined) {
       const telegram = channels.telegram;
       if (!record(telegram) || !record(telegram.bot)) throw new Error('channels.telegram needs its bot');
@@ -275,7 +275,7 @@ export const loadConfig = ({ profileDir = profileArgument(), env = process.env }
 } = {}): Config => {
   if (!profileDir) throw new Error('Select a bot profile with --profile /absolute/profile/folder or BOT_PROFILE. Run pnpm run setup to create one.');
   const directory = resolve(profileDir);
-  // Tokens come from the profile (secrets.json sources or its .env), never from a checkout's .env.
+  // Tokens come from the profile (secrets.json and chat-secrets.json sources, or its .env), never from a checkout's .env.
   const values = { ...readEnv(join(directory, '.env')), ...env };
   const required = (key: string): string => {
     const value = values[key]?.trim();

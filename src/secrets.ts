@@ -7,10 +7,12 @@
  * `loadConfig`, and never part of an error message: every message from a tool is scrubbed before it is thrown.
  *
  * `secrets.json` in the profile holds only non-secret data: each token's source, when Slack last accepted it, the
- * last error, and the Slack workspace the bot token belongs to (its URL builds thread links).
+ * last error, and the Slack workspace the bot token belongs to (its URL builds thread links). A chat added after
+ * Slack keeps the same about its token in `chat-secrets.json`: a release from before that chat refuses a token it
+ * doesn't know in `secrets.json`, and wouldn't start after a rollback. It never reads the other file.
  */
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { Profile, SecretName, SecretSource, SecretStatus } from './contracts.ts';
 import { findExecutable } from './exec.ts';
@@ -18,6 +20,7 @@ import { writeFileAtomic } from './lib/atomic.ts';
 import { readEnv } from './lib/env.ts';
 
 export const SECRETS_FILE = 'secrets.json';
+export const CHAT_SECRETS_FILE = 'chat-secrets.json';
 export const SECRET_NAMES: readonly SecretName[] = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'TELEGRAM_BOT_TOKEN', 'DISCORD_BOT_TOKEN'];
 /** Slack's tokens, which every bot needs. A channel's token is listed once the channel is connected or has a source. */
 const SLACK_SECRET_NAMES: readonly SecretName[] = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN'];
@@ -83,40 +86,89 @@ export const validateSecretSource = (source: unknown): SecretSource => {
 
 const emptyFile = (): SecretsFile => ({ version: 1, sources: {}, checks: {} });
 
-/** Read `secrets.json`. A profile without one uses `.env` for both tokens. */
-export const readSecretsFile = (profileDir: string): SecretsFile => {
-  const path = join(resolve(profileDir), SECRETS_FILE);
-  if (!existsSync(path)) return emptyFile();
+/** A token kept in `chat-secrets.json`: any chat's but Slack's. */
+const isChatSecret = (name: SecretName): boolean => !SLACK_SECRET_NAMES.includes(name);
+
+/** One of the two files as written, or null when there is none. */
+const readRaw = (profileDir: string, name: string): Record<string, unknown> | null => {
+  const path = join(resolve(profileDir), name);
+  if (!existsSync(path)) return null;
   let value: unknown;
   try { value = JSON.parse(readFileSync(path, 'utf8')); }
-  catch { throw new Error(`${SECRETS_FILE} isn't valid JSON`); }
-  if (!record(value) || value.version !== 1) throw new Error(`${SECRETS_FILE} needs version: 1`);
+  catch { throw new Error(`${name} isn't valid JSON`); }
+  if (!record(value) || value.version !== 1) throw new Error(`${name} needs version: 1`);
+  return value;
+};
+
+const entries = (value: unknown): [string, unknown][] => (record(value) ? Object.entries(value) : []);
+
+/** Adds what one file says to `file`. A token this release doesn't know (a newer one wrote it) is left alone. */
+const readInto = (file: SecretsFile, value: Record<string, unknown>): void => {
+  for (const [name, source] of entries(value.sources)) {
+    if (!isSecretName(name)) continue;
+    const valid = validateSecretSource(source);
+    if (valid.kind !== 'env') file.sources[name] = valid;
+  }
+  for (const [name, check] of entries(value.checks)) {
+    if (!isSecretName(name) || !record(check)) continue;
+    file.checks[name] = {
+      verifiedAt: typeof check.verifiedAt === 'string' ? check.verifiedAt : null,
+      error: typeof check.error === 'string' ? check.error : null,
+    };
+  }
+};
+
+/** Read `secrets.json` and `chat-secrets.json`, which wins. A profile without them uses `.env` for every token. */
+export const readSecretsFile = (profileDir: string): SecretsFile => {
   const file = emptyFile();
-  if (record(value.sources)) {
-    for (const [name, source] of Object.entries(value.sources)) {
-      if (!isSecretName(name)) throw new Error(`${SECRETS_FILE} has an unknown token: ${name}`);
-      const valid = validateSecretSource(source);
-      if (valid.kind !== 'env') file.sources[name] = valid;
+  const main = readRaw(profileDir, SECRETS_FILE);
+  if (main) {
+    readInto(file, main);
+    const slack = main.slack;
+    if (record(slack) && typeof slack.url === 'string' && /^https:\/\/[\w.-]+\/?$/.test(slack.url) && typeof slack.checkedAt === 'string') {
+      file.slack = { url: slack.url, checkedAt: slack.checkedAt, ...(typeof slack.team === 'string' ? { team: slack.team } : {}) };
     }
   }
-  if (record(value.checks)) {
-    for (const [name, check] of Object.entries(value.checks)) {
-      if (!isSecretName(name) || !record(check)) continue;
-      file.checks[name] = {
-        verifiedAt: typeof check.verifiedAt === 'string' ? check.verifiedAt : null,
-        error: typeof check.error === 'string' ? check.error : null,
-      };
-    }
-  }
-  const slack = value.slack;
-  if (record(slack) && typeof slack.url === 'string' && /^https:\/\/[\w.-]+\/?$/.test(slack.url) && typeof slack.checkedAt === 'string') {
-    file.slack = { url: slack.url, checkedAt: slack.checkedAt, ...(typeof slack.team === 'string' ? { team: slack.team } : {}) };
-  }
+  const chats = readRaw(profileDir, CHAT_SECRETS_FILE);
+  if (chats) readInto(file, chats);
   return file;
 };
 
-const writeSecretsFile = (profileDir: string, file: SecretsFile): void =>
-  writeFileAtomic(join(resolve(profileDir), SECRETS_FILE), JSON.stringify(file, null, 2) + '\n', { mode: 0o600 });
+/** A file's new text: the entries for its own tokens, keeping whatever a newer release put there. */
+const merged = (old: Record<string, unknown> | null, file: SecretsFile, mine: (name: SecretName) => boolean) => {
+  const kept = (value: unknown): Record<string, unknown> => Object.fromEntries(entries(value).filter(([name]) => !isSecretName(name)));
+  const own = <T>(map: Partial<Record<SecretName, T>>): [string, T][] => Object.entries(map).filter(([name]) => mine(name as SecretName)) as [string, T][];
+  return {
+    ...old,
+    version: 1,
+    sources: { ...kept(old?.sources), ...Object.fromEntries(own(file.sources)) },
+    checks: { ...kept(old?.checks), ...Object.fromEntries(own(file.checks)) },
+  };
+};
+
+const writeJsonPrivate = (profileDir: string, name: string, value: unknown): void =>
+  writeFileAtomic(join(resolve(profileDir), name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+
+const writeSecretsFile = (profileDir: string, file: SecretsFile): void => {
+  // The chats' file first: a quit between the two writes leaves an entry in both, never in neither.
+  const chats = merged(readRaw(profileDir, CHAT_SECRETS_FILE), file, isChatSecret);
+  if (Object.keys(chats.sources).length || Object.keys(chats.checks).length) writeJsonPrivate(profileDir, CHAT_SECRETS_FILE, chats);
+  else rmSync(join(resolve(profileDir), CHAT_SECRETS_FILE), { force: true });
+  const main = merged(readRaw(profileDir, SECRETS_FILE), file, (name) => !isChatSecret(name));
+  writeJsonPrivate(profileDir, SECRETS_FILE, { ...main, ...(file.slack ? { slack: file.slack } : {}) });
+};
+
+/**
+ * Moves a chat's entries out of `secrets.json`, where builds before `chat-secrets.json` wrote them. Run before a
+ * release starts, so an older one can read the profile. A file that can't be read is left for the daemon to report.
+ */
+export const separateChatSecrets = (profileDir: string): void => {
+  try {
+    const main = readRaw(profileDir, SECRETS_FILE);
+    const theirs = [...entries(main?.sources), ...entries(main?.checks)].some(([name]) => isSecretName(name) && isChatSecret(name));
+    if (theirs) writeSecretsFile(profileDir, readSecretsFile(profileDir));
+  } catch { /* unreadable: nothing moved */ }
+};
 
 /** Each token's source. Tokens without a configured source read `.env`. */
 export const secretSource = (profileDir: string, name: SecretName): SecretSource =>
