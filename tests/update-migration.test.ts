@@ -319,5 +319,5 @@ test('a bot still on a release from before Telegram and Discord is never handed 
   assert.ok(view.telegram.state === 'pairing' && view.telegram.paused && view.discord.state === 'pairing' && view.discord.paused);
   assert.deepEqual(telegramRow(view.telegram, { state: 'stopped' }), { tone: 'neutral', label: 'Paused' });
   assert.deepEqual(discordRow(view.discord, null), { tone: 'neutral', label: 'Paused' });
-  assert.equal(channelDetail('@friday_bot', true), '@friday_bot · Comes back when the bot is updated');
+  assert.equal(channelDetail('@friday_bot', true), '@friday_bot · Back after update');
 });

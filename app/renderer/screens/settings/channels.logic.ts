@@ -34,7 +34,7 @@ const channelRow = (kind: 'telegram' | 'discord', view: TelegramView | DiscordVi
 };
 
 /** The line under a connected chat's name: who it is, and for a paused one when it comes back. */
-export const channelDetail = (name: string, paused: boolean | undefined): string => (paused ? `${name} · Comes back when the bot is updated` : name);
+export const channelDetail = (name: string, paused: boolean | undefined): string => (paused ? `${name} · Back after update` : name);
 
 export const telegramRow = (view: TelegramView | null, status: BotStatus | null): RowState => channelRow('telegram', view, status);
 export const discordRow = (view: DiscordView | null, status: BotStatus | null): RowState => channelRow('discord', view, status);

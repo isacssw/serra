@@ -536,14 +536,15 @@ export const rollback = async (directory: string, options: DeployOptions = {}): 
       log(start || !transaction.hadPlist ? 'Previous installation restored.' : 'Previous installation restored. The bot stays stopped.');
       return { stopped: !start };
     }
+    // The reason goes in the log (Show details); the error is the one sentence the screen shows.
+    log(notConnected);
     if (!working) {
       settle(directory, transaction, 'rolled-back');
-      throw new Error(`The earlier bot is installed but hasn't connected. ${notConnected}`);
+      throw new Error('The earlier bot is installed but hasn’t connected.');
     }
     const again = await reinstate(directory, transaction, host, driver, log);
     settle(directory, transaction, 'active');
-    throw new Error(again === null
-      ? `The earlier bot didn't connect, so the current one is running again. ${notConnected}`
-      : `Neither bot has connected; the current one is installed. ${notConnected}`);
+    if (again !== null) log(again);
+    throw new Error(again === null ? 'The earlier bot didn’t connect, so the current one is running again.' : 'Neither bot has connected. The current one is installed.');
   } finally { unlock(); }
 };

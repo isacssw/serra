@@ -166,9 +166,10 @@ test('rollback to a bot that doesn’t connect puts the current one back and fai
   const f = await fixture(t);
   const { next } = await updated(f);
   f.connects.rule = (kind) => kind === 'start-new';
-  const outcome = await rollbackRelease(f.directory, f.opts);
-  assert.equal(outcome.ok, false);
-  assert.match(!outcome.ok ? outcome.error : '', /^The earlier bot didn't connect, so the current one is running again\. bad app token$/);
+  const lines: string[] = [];
+  const outcome = await rollbackRelease(f.directory, { ...f.opts, log: (line) => lines.push(line) });
+  assert.deepEqual(outcome, { ok: false, error: 'The earlier bot didn’t connect, so the current one is running again.' });
+  assert.ok(lines.includes('bad app token'), 'the reason is in the details');
   assert.deepEqual(f.events, ['stop', 'start-old', 'ready', 'stop', 'start-new', 'ready']);
   assert.equal(activeRelease(f.directory), next.release);
   assert.equal(phase(f.directory), 'active');
@@ -179,7 +180,7 @@ test('rollback says so when neither bot connects', async (t) => {
   const f = await fixture(t);
   const { next } = await updated(f);
   f.connects.rule = () => false;
-  await assert.rejects(rollback(f.directory, f.opts), /^Error: Neither bot has connected; the current one is installed\. bad app token$/);
+  await assert.rejects(rollback(f.directory, f.opts), /^Error: Neither bot has connected\. The current one is installed\.$/);
   assert.equal(activeRelease(f.directory), next.release);
 });
 
@@ -222,7 +223,7 @@ test('an interrupted switch rolls back only to a bot that connects', async (t) =
   const path = join(f.directory, 'activation.json');
   writeFileSync(path, JSON.stringify({ ...json(path), phase: 'switching' }));
   f.connects.rule = () => false;
-  await assert.rejects(rollback(f.directory, f.opts), /^Error: The earlier bot is installed but hasn't connected\. bad app token$/);
+  await assert.rejects(rollback(f.directory, f.opts), /^Error: The earlier bot is installed but hasn’t connected\.$/);
   assert.deepEqual(f.events, ['stop', 'start-old', 'ready'], 'nothing better to put back');
   assert.equal(activeRelease(f.directory), previous);
 });
