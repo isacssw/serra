@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { isRecord, readJsonOrNull } from './lib/guards.ts';
 import { processAlive } from './lock.ts';
+import { scrub } from './secrets.ts';
 import { run as runCommand } from './t3.ts';
 
 /** Runs a command and returns its stdout, rejecting with its output when it exits non-zero. */
@@ -21,8 +22,11 @@ export interface ServiceDriver {
   stop(label: string): Promise<void>;
   /** Loads the installed service file at `path` and starts it. */
   start(path: string): Promise<void>;
-  /** Waits until the daemon in `directory` reports ready. */
-  ready(directory: string): Promise<void>;
+  /**
+   * Waits until the daemon in `directory` reports ready. `logFrom`: its log's size from before this start, so a crash
+   * that never reached the logger can still say why.
+   */
+  ready(directory: string, logFrom?: number): Promise<void>;
   /** Forgets a service file that was just removed (systemd: disable it). Absent when removing the file is enough. */
   forget?(path: string): Promise<void>;
 }
@@ -53,8 +57,30 @@ const isReady = (value: unknown): value is { pid: number } => isRecord(value) &&
  */
 const STARTUP_SLACK_MS = 1000;
 
-/** The last error the daemon logged while it was starting, so a failed start says why. Older lines are ignored. */
-export const startupError = (logPath: string, since: number): string | undefined => {
+/** How Node prints an error nothing caught: `Error: …`, `TypeError: …`, `Error [ERR_…]: …`, at the start of a line. */
+const UNCAUGHT = /^(?:[A-Z]\w*)?Error(?: \[\w+\])?: .+/;
+
+/** The log's size, or 0 before there is one. */
+export const logSize = (logPath: string): number => {
+  try { return statSync(logPath).size; } catch { return 0; }
+};
+
+/** The last uncaught error after byte `from`: the daemon died before its logger (a profile or token it can't read). */
+const uncaughtError = (logPath: string, from: number): string | undefined => {
+  try {
+    const line = readFileSync(logPath).subarray(from).toString('utf8').split('\n').findLast((each) => UNCAUGHT.test(each));
+    return line ? scrub(line.trim()).slice(0, 300) : undefined;
+  } catch { return undefined; }
+};
+
+/**
+ * The last error the daemon logged while it was starting, so a failed start says why. Older lines are ignored. An
+ * uncaught error has no time, so it counts only when `from` says where this start's lines begin.
+ */
+export const startupError = (logPath: string, since: number, from?: number): string | undefined =>
+  loggedError(logPath, since) ?? (from === undefined ? undefined : uncaughtError(logPath, from));
+
+const loggedError = (logPath: string, since: number): string | undefined => {
   try {
     if (statSync(logPath).mtimeMs < since - STARTUP_SLACK_MS) return undefined;
     const line = readFileSync(logPath, 'utf8').trimEnd().split('\n').slice(-50).findLast((l) => l.includes('[ERROR]'));
@@ -64,7 +90,7 @@ export const startupError = (logPath: string, since: number): string | undefined
 };
 
 /** Waits for the daemon's `ready.json` with a live PID, as both drivers do. */
-const waitReady = async (directory: string, timeoutMs = 25_000): Promise<void> => {
+const waitReady = async (directory: string, logFrom?: number, timeoutMs = 25_000): Promise<void> => {
   const started = Date.now();
   const deadline = started + timeoutMs;
   do {
@@ -73,7 +99,7 @@ const waitReady = async (directory: string, timeoutMs = 25_000): Promise<void> =
     if (ready && processAlive(ready.pid)) return;
     await delay(250);
   } while (Date.now() < deadline);
-  const reason = startupError(join(directory, 'logs/bot.log'), started);
+  const reason = startupError(join(directory, 'logs/bot.log'), started, logFrom);
   throw new Error(`Bot did not become ready${reason ? `: ${reason}` : ''}. Check ${join(directory, 'logs/bot.log')}`);
 };
 
@@ -126,7 +152,7 @@ const launchdDriver = (run: Run = runCommand): ServiceDriver => {
       await waitGone(pid);
     },
     async start(plist) { await run('launchctl', ['bootstrap', domain(), plist]); },
-    ready: (directory) => waitReady(directory),
+    ready: (directory, logFrom) => waitReady(directory, logFrom),
   };
 };
 
@@ -244,7 +270,7 @@ export const systemdDriver = ({ run = runCommand, systemctl = 'systemctl' }: { r
       await user(['enable', unit]);
       await user(['start', unit], 90_000);
     },
-    ready: (directory) => waitReady(directory),
+    ready: (directory, logFrom) => waitReady(directory, logFrom),
     async forget(path) {
       try { await user(['disable', basename(path)]); } catch { /* never enabled */ }
       await user(['daemon-reload']);

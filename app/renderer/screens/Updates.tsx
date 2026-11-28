@@ -349,7 +349,7 @@ export const Updates = () => {
   const dialog = confirm?.action === 'follow' ? followDialog(status.appVersion)
     : confirm?.action === 'activate'
     ? activateDialog(releases?.prepared ?? null, confirm.jobs)
-    : confirm?.action === 'rollback' ? rollbackDialog(confirm.jobs, developer ? 'build' : 'version')
+    : confirm?.action === 'rollback' ? rollbackDialog(confirm.jobs, developer ? 'build' : 'version', releases?.rollbackPauses)
     : confirm ? syncDialog(syncTarget, confirm.jobs, {
       stopped: status.bot.state === 'stopped' || (status.bot.state === 'failed' && status.bot.stopped),
       // A move back to an older version says so, whatever state offered it.

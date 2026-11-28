@@ -310,4 +310,14 @@ test('a bot still on a release from before Telegram and Discord is never handed 
   mkdirSync(join(release, 'src/discord'));
   assert.equal((await handlers.connectTelegram('op://Private/Telegram bot/token')).telegram.state, 'pairing');
   assert.equal((await handlers.connectDiscord('op://Private/Discord bot/token')).discord.state, 'pairing');
+
+  // Rolled back to the release without them: both wait, and Channels says so instead of offering to pair.
+  rmSync(join(release, 'src/telegram'), { recursive: true });
+  rmSync(join(release, 'src/discord'), { recursive: true });
+  const view = await handlers.status();
+  const { channelDetail, discordRow, telegramRow } = await import('../app/renderer/screens/settings/channels.logic.ts');
+  assert.ok(view.telegram.state === 'pairing' && view.telegram.paused && view.discord.state === 'pairing' && view.discord.paused);
+  assert.deepEqual(telegramRow(view.telegram, { state: 'stopped' }), { tone: 'neutral', label: 'Paused' });
+  assert.deepEqual(discordRow(view.discord, null), { tone: 'neutral', label: 'Paused' });
+  assert.equal(channelDetail('@friday_bot', true), '@friday_bot · Back after update');
 });

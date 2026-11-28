@@ -23,7 +23,8 @@ Picked **Discord** on setup's first screen? Setup walks you through the same ste
 
 Connecting restarts the bot when it's running. Right after Serra updates, the bot may still run the older version
 for a while (it updates once no job is running): Connect then asks you to update the bot first, in **Settings ›
-Updates**. **Disconnect** forgets the bot and its owner; the Keychain item stays
+Updates**. If you roll the bot back to a version without Discord, Discord shows **Paused** and comes back, still
+connected, when the bot is updated. **Disconnect** forgets the bot and its owner; the Keychain item stays
 until you connect again. To revoke the token itself, **Reset Token** in the portal.
 
 ## Using it

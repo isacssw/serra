@@ -87,6 +87,11 @@ test('after a restart: success, refused, restored, and undo offered when the res
   assert.match(restored.message, /previous one is running again/);
   assert.equal(activationNotice({ ok: false, stage: 'cutover', error: 'bootout hung', restored: false, rollbackAvailable: true }).offerRollback, true);
   assert.deepEqual(rollbackNotice({ ok: true, release: prepared.release }, prepared), { tone: 'success', message: 'The bot runs a1b2c3d again.', offerRollback: false });
+  assert.equal(rollbackNotice({ ok: true, release: prepared.release, stopped: true }, prepared).message, 'Undone. The bot stays stopped.');
+  // The previous one's files are back but it hasn't connected: nothing is left to undo.
+  const dead = activationNotice({ ok: false, stage: 'cutover', error: 'bad app token', restored: false, rollbackAvailable: false });
+  assert.deepEqual(dead, { tone: 'error', message: "The new build didn't start, and the previous one hasn't connected. bad app token", offerRollback: false });
+  assert.match(rollbackDialog(0, 'version', ['Telegram pauses until the bot is updated again.']).body, /before the last switch\. Telegram pauses until the bot is updated again\.$/);
   assert.equal(rollbackNotice({ ok: false, error: 'Already rolled back' }).message, "Couldn't undo the switch. Already rolled back");
 });
 
@@ -346,6 +351,9 @@ test('activate and rollback run with the daemon stopped, one at a time, and repo
   assert.deepEqual(await handlers.rollback(), { ok: false, error: 'Nothing to roll back to: this is the first release installed for this profile' });
   assert.deepEqual(f.events, [], 'nothing was stopped');
 
+  // The bot installed above runs now, so rollback starts the earlier one again.
+  f.driver.loaded = async () => true;
+  f.driver.ready = async () => { f.events.push('ready'); };
   const next = await handlers.prepare();
   mkdirSync(join(next.release, 'node_modules/@slack/bolt'), { recursive: true });
   assert.deepEqual(await handlers.activate(), { ok: true, release: next.release });

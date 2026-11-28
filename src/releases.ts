@@ -12,9 +12,10 @@ import { basename, delimiter, join, resolve } from 'node:path';
 import { codeRoot, readProfileFile } from './config.ts';
 import type { ReleaseStatus } from './contracts.ts';
 import {
-  activate, activationPhase, canRollBack, CutoverError, DEFAULT_UPDATES_REF, preparedProblems, prepareRelease, readPrepared, rollback,
+  activate, activationPhase, canRollBack, CutoverError, DEFAULT_UPDATES_REF, preparedProblems, prepareRelease, previousRelease, readPrepared, rollback,
   type DeployOptions, type Prepared, type PrepareOptions,
 } from './deploy.ts';
+import { rollbackPauses } from './older-release.ts';
 import { createStore } from './state.ts';
 import { run } from './t3.ts';
 
@@ -44,6 +45,8 @@ export interface ReleaseOverview extends ReleaseStatus {
   activation: 'switching' | 'active' | 'rolled-back' | null;
   /** Rollback can run: the last cutover was interrupted, or is active with an earlier release to go back to. */
   canRollback: boolean;
+  /** What stops working after a rollback, one sentence each (`rollbackPauses`). Empty when nothing does. */
+  rollbackPauses: string[];
   /** Why the prepared release can't be activated right now. Empty when it can. */
   activateProblems: string[];
 }
@@ -146,6 +149,7 @@ export const releaseStatus = async (directory: string, options: StatusOptions = 
   return {
     mode, active, prepared, activation,
     canRollback: canRollBack(directory),
+    rollbackPauses: canRollBack(directory) ? rollbackPauses(directory, previousRelease(directory) ?? '') : [],
     activateProblems,
     ...commits,
   };
@@ -286,17 +290,18 @@ export const activateRelease = async (directory: string, options: DeployOptions 
     return {
       ok: false, stage: cutover ? 'cutover' : 'checks', error: errorText(error),
       restored: cutover ? error.restored : true,
-      rollbackAvailable: phase === 'switching' || (cutover && !error.restored),
+      rollbackAvailable: phase === 'switching',
     };
   }
 };
 
-export type RollbackOutcome = { ok: true; release: string | null } | { ok: false; error: string };
+export type RollbackOutcome = { ok: true; release: string | null; stopped?: true } | { ok: false; error: string };
 
 /** Switch back to the installation before the last activation. `release` is the one now active, or null for none. */
 export const rollbackRelease = async (directory: string, options: DeployOptions = {}): Promise<RollbackOutcome> => {
   try {
-    await rollback(directory, options);
-    return { ok: true, release: readRelease(join(resolve(directory), 'active.json'))?.release ?? null };
+    const { stopped } = await rollback(directory, options);
+    const release = readRelease(join(resolve(directory), 'active.json'))?.release ?? null;
+    return { ok: true, release, ...(stopped && release ? { stopped } : {}) };
   } catch (error) { return { ok: false, error: errorText(error) }; }
 };

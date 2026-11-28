@@ -42,6 +42,8 @@ Rules a tool checks are left out here; `pnpm check` and CI tell you. Humans: [CO
 - Test what a user or caller sees, not the source text. A rule about the repo itself goes in `scripts/lint-repo.ts`.
 - Use only the placeholders the tests already use: `U0123456789`, `xoxb-1111-2222-fixturevalue`, `/Users/you/…`,
   `acme/project`. Tokens and home folders are checked; Slack IDs and names are on you.
+- A rolled-back bot reads today's profile. Data an older release would refuse goes in a new file (as
+  `chat-secrets.json`), never as a new entry in a file it reads strictly.
 - A change a user would notice updates `README.md` or `docs/` (the `title` check enforces the `CHANGELOG.md` line).
 
 ## PRs

@@ -6,8 +6,8 @@ const command: Command = {
   usage: ['pnpm bot rollback --profile /absolute/profile'],
   service: true,
   async run({ profileDir, log }) {
+    // Says itself whether the earlier bot is back and connected, or stays stopped; fails when it isn't.
     await rollback(profileDir, { log });
-    log('Previous installation restored with the latest job state.');
   },
 };
 export default command;

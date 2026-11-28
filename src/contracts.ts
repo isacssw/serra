@@ -213,12 +213,13 @@ export interface SecretStatus {
 /**
  * Telegram as Settings › Channels shows it. `pairing`: the bot is connected, and waits for the owner to open it with
  * `link` (`https://t.me/<bot>?start=<code>`), which makes them its owner. Whether the running bot is reaching
- * Telegram now is in `BotStatus.chats`.
+ * Telegram now is in `BotStatus.chats`. `paused`: the installed bot is from before this chat (after a rollback), so
+ * it waits until the bot is updated.
  */
 export type TelegramView =
   | { state: 'off' }
-  | { state: 'pairing'; username: string; link: string }
-  | { state: 'paired'; username: string };
+  | { state: 'pairing'; username: string; link: string; paused?: true }
+  | { state: 'paired'; username: string; paused?: true };
 
 /**
  * Discord as Settings › Channels shows it. `invite` adds the bot to a server (the owner's, so they can DM it).
@@ -226,8 +227,8 @@ export type TelegramView =
  */
 export type DiscordView =
   | { state: 'off' }
-  | { state: 'pairing'; username: string; invite: string; code: string }
-  | { state: 'paired'; username: string; invite: string };
+  | { state: 'pairing'; username: string; invite: string; code: string; paused?: true }
+  | { state: 'paired'; username: string; invite: string; paused?: true };
 
 export interface ChannelsView { telegram: TelegramView; discord: DiscordView }
 

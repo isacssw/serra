@@ -24,6 +24,7 @@ export const slackRow = (status: BotStatus | null, onSlack = true): RowState => 
 const channelRow = (kind: 'telegram' | 'discord', view: TelegramView | DiscordView | null, status: BotStatus | null): RowState => {
   if (view === null) return { tone: 'neutral', label: 'Checking…' };
   if (view.state === 'off') return { tone: 'neutral', label: 'Not connected' };
+  if (view.paused) return { tone: 'neutral', label: 'Paused' };
   if (view.state === 'pairing') return { tone: 'warn', label: 'Waiting for you' };
   if (status?.state !== 'up') return { tone: 'neutral', label: 'Bot stopped' };
   const now = reached(status, kind);
@@ -31,6 +32,9 @@ const channelRow = (kind: 'telegram' | 'discord', view: TelegramView | DiscordVi
   if (now === null) return { tone: 'warn', label: 'Restart to start' };
   return now ? { tone: 'up', label: 'Connected' } : { tone: 'down', label: 'Not reachable' };
 };
+
+/** The line under a connected chat's name: who it is, and for a paused one when it comes back. */
+export const channelDetail = (name: string, paused: boolean | undefined): string => (paused ? `${name} · Back after update` : name);
 
 export const telegramRow = (view: TelegramView | null, status: BotStatus | null): RowState => channelRow('telegram', view, status);
 export const discordRow = (view: DiscordView | null, status: BotStatus | null): RowState => channelRow('discord', view, status);
