@@ -133,13 +133,23 @@ export interface LocalMoveDeps {
 export interface SecretPort {
   read(profileDir: string): Promise<MoveSecret[]>;
   write(profileDir: string, secrets: MoveSecret[]): Promise<void>;
+  /** The Keychain items writing `secrets` would create: none of them is there now. Empty without a Keychain. */
+  missing(profileDir: string, secrets: MoveSecret[]): Promise<KeychainItem[]>;
+  remove(item: KeychainItem): Promise<void>;
 }
+
+/** A Keychain item's names. Never its value. */
+interface KeychainItem { service: string; account: string }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Records
 // ---------------------------------------------------------------------------------------------------------------
 
-interface Incoming { moveId: string; profile: string; files: DataFile[]; createdAt: string; replace?: boolean; carried?: string[] }
+interface Incoming {
+  moveId: string; profile: string; files: DataFile[]; createdAt: string; replace?: boolean; carried?: string[];
+  /** Keychain items this arrival created, so `fail` takes back exactly those. */
+  created?: KeychainItem[];
+}
 
 const isDataFile: Guard<DataFile> = (value): value is DataFile =>
   isRecord(value) && isString(value.path) && isDataPath(value.path) && isNumber(value.size) && isString(value.sha256) && /^[0-9a-f]{64}$/.test(value.sha256);
@@ -440,6 +450,10 @@ export const localMoveHost = (deps: LocalMoveDeps): MoveHost => {
           renameSync(data, dir);
         }
         fixPaths(dir, mapped);
+        // Recorded before anything is written, so a quit here leaves no item `fail` doesn't know of. A commit run
+        // again keeps what the first run recorded: those items are there by now.
+        const created = [...(meta.created ?? []), ...await deps.secrets.missing(dir, secrets)];
+        writeIncoming({ ...meta, created: [...new Map(created.map((item) => [`${item.service}\n${item.account}`, item])).values()] });
         await deps.secrets.write(dir, secrets);
         await deps.install(dir);
         // Up. The arrival's record stays until the move ends (`discard`): if this answer is lost, `fail` still knows
@@ -491,8 +505,13 @@ export const localMoveHost = (deps: LocalMoveDeps): MoveHost => {
           const file = serviceFileOf(dir);
           if (existsSync(file)) { rmSync(file, { force: true }); await driver.forget?.(file); }
         } catch { /* no service to remove */ }
-        // Set aside, never deleted: whatever it did in its few seconds stays readable. Its tokens don't stay (E12).
+        // Set aside, never deleted: whatever it did in its few seconds stays readable. Its tokens don't stay (E12):
+        // not the `.env`, and not the Keychain items it created. Items that were there before it stay.
         rmSync(join(dir, '.env'), { force: true });
+        for (const item of meta.created ?? []) {
+          // A Keychain that won't delete never keeps the source from running again.
+          try { await deps.secrets.remove(item); } catch { /* left: a later move back writes over it */ }
+        }
         mkdirSync(join(root, 'backups'), { recursive: true, mode: 0o700 });
         renameSync(dir, freeAside(join(root, 'backups'), `${profile}@${new Date(now()).toISOString().slice(0, 10)}-failed-move`));
         rmSync(staging, { recursive: true, force: true });

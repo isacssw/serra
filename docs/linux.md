@@ -89,7 +89,9 @@ In the Mac app, a profile's page in **Settings › Profiles** has **Move to t480
 
 The folders the bot works in (its project and repositories) must be on the server too, at the same path or the same
 place under your home folder. Locks, the bot's code (`releases/`) and `.env` never travel; the server builds the bot
-again from its own checkout. If anything fails before step 5 the bot runs again where it was, unchanged. While a
+again from its own checkout. If anything fails before step 5 the bot runs again where it was, unchanged. A bot that
+doesn't start in step 5 is set aside and the source runs again; on a Mac, the Keychain items the move added are
+deleted, and items that were there before it stay. While a
 move is paused, `moves/hold-<profile>.json` beside the profiles keeps the bot from starting; if the Mac goes away
 for 10 minutes before step 5, the server starts it again by itself.
 

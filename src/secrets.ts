@@ -244,6 +244,10 @@ const keychainHas = async (source: SecretSource & { kind: 'keychain' }, tools: S
   }
 };
 
+/** Whether a Keychain item is there, without reading its value. */
+export const hasKeychainItem = (service: string, account: string, options: { tools?: Partial<SecretTools> } = {}): Promise<boolean> =>
+  keychainHas({ kind: 'keychain', service, account }, { ...DEFAULT_SECRET_TOOLS, ...options.tools });
+
 /**
  * Adds or replaces a Keychain item. The value goes on `security -i`'s stdin, never in argv, where any process
  * could read it.
