@@ -296,6 +296,36 @@ test('eve on Vercel: Settings connects only after a passing Check, disconnects w
   assert.equal(readAgentBackend(dir).agent, 'opencode', 'disconnecting eve keeps an agent that wasn’t eve');
 });
 
+test('eve on Vercel: a bot still on a release from before it is never connected to it or switched to it, so its jobs keep running', async (t) => {
+  const f = fixture(t);
+  const dir = f.profile('ada');
+  const keychain = fakeKeychain();
+  // The installed bot's release, as alpha.9 left it: no eve on Vercel code, so every job on it would fail.
+  const release = join(dir, 'releases/alpha-9');
+  mkdirSync(join(release, 'src/agent'), { recursive: true });
+  writeFileSync(join(dir, 'active.json'), JSON.stringify({ version: 1, release, label: 'dev.serra.ada', appVersion: '0.1.0-alpha.9' }));
+  const handlers = meetingsHandlers(engineContext(f.context(dir)), { searchPath: async () => process.env.PATH ?? '', eve: { store: keychain.store, readSecret: keychain.readSecret, makeAcp: f.makeAcp({ FAKE_ACP_VERSION: '1.5.0' }), now: () => new Date('2026-11-28T12:00:00Z') } });
+  const refusal = /^Error: Update the bot first: it runs an older Serra without eve on Vercel\. It updates once no job is running, or press Update now in Settings › Updates\.$/;
+
+  await assert.rejects(async () => handlers.connectEve({ url: URL_, secret: BYPASS, accept: HOST }), refusal);
+  assert.equal(f.read('start-1'), null, 'nothing started or sent');
+  assert.equal(existsSync(join(dir, 'agent-backend.json')), false, 'nothing saved');
+  assert.equal(keychain.items.size, 0, 'no secret kept');
+
+  // Once the bot runs a release with eve on Vercel, connecting works.
+  const code = join(release, 'src/agent/eve-cloud.ts');
+  writeFileSync(code, '');
+  assert.equal((await handlers.connectEve({ url: URL_, accept: HOST })).agent, EVE_AGENT_ID);
+
+  // Rolled back with eve saved: another agent can be picked, eve can't be picked again until the bot is updated.
+  rmSync(code);
+  assert.equal((await handlers.setAgentBackend({ backend: 't3' })).backend, 't3');
+  await assert.rejects(async () => handlers.setAgentBackend({ backend: 'acp', agent: EVE_AGENT_ID }), refusal);
+  assert.equal(readAgentBackend(dir).backend, 't3');
+  writeFileSync(code, '');
+  assert.equal((await handlers.setAgentBackend({ backend: 'acp', agent: EVE_AGENT_ID })).agent, EVE_AGENT_ID);
+});
+
 test('eve on Vercel: Add… › Profile makes a cloud profile (marked with its host) only with the notice accepted for that host, and Remove deletes its Keychain item; profiles on this Mac are unchanged', async (t) => {
   const f = fixture(t);
   const saitama = f.profile('saitama');

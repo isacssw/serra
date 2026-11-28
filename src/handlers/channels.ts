@@ -6,7 +6,6 @@
 // Discord the same way: the token is checked with Discord (`/users/@me`, and `/applications/@me` for the Message
 // Content intent, which must be on), kept like Telegram's, and `channels.discord` names the bot. The owner adds the bot
 // to a server with the invite link and DMs it the one-time code (`src/chat/pairing.ts`).
-import { join } from 'node:path';
 import { readProfileFile } from '../config.ts';
 import type { ChannelsView, DiscordView, SecretName, SecretSource } from '../contracts.ts';
 import type { Handlers } from '../api.ts';
@@ -16,8 +15,8 @@ import {
 } from '../secrets.ts';
 import { chatPairingCode, clearChatPairing, updateChannel } from '../chat/pairing.ts';
 import { clearPairing, pairingCode, updateTelegramChannel } from '../telegram/pairing.ts';
-import { isRecord, isString, readJsonOrNull } from '../lib/guards.ts';
-import { releaseLacks } from '../older-release.ts';
+import { isRecord } from '../lib/guards.ts';
+import { installedRelease, needsNewerBot, releaseLacks } from '../older-release.ts';
 import type { CoreContext } from './context.ts';
 
 const TOKEN = 'TELEGRAM_BOT_TOKEN';
@@ -39,15 +38,9 @@ export interface ChannelsHandlerOptions extends SecretOptions {
   whoAmI?: (token: string) => Promise<DiscordBot>;
 }
 
-/** The installed bot's release, from `active.json`, or null when nothing is installed. */
-const installed = (profileDir: string): string | null => {
-  const release = readJsonOrNull(join(profileDir, 'active.json'), isRecord)?.release;
-  return isString(release) ? release : null;
-};
-
 export const channelsView = (profileDir: string, now = Date.now()): ChannelsView => {
   const { telegram, discord } = readProfileFile(profileDir).channels ?? {};
-  const release = installed(profileDir);
+  const release = installedRelease(profileDir);
   const paused = (chat: 'telegram' | 'discord'): { paused?: true } => (release !== null && releaseLacks(release, chat) ? { paused: true } : {});
   const discordView = ((): DiscordView => {
     if (!discord) return { state: 'off' };
@@ -60,18 +53,6 @@ export const channelsView = (profileDir: string, now = Date.now()): ChannelsView
   const { username } = telegram.bot;
   if (telegram.ownerId) return { telegram: { state: 'paired', username, ...paused('telegram') }, discord: discordView };
   return { telegram: { state: 'pairing', username, link: `https://t.me/${username}?start=${pairingCode(profileDir, now)}`, ...paused('telegram') }, discord: discordView };
-};
-
-/**
- * Refuses a chat the installed bot can't run: its active release has no code for it. A bot from before Telegram and
- * Discord (alpha.9) refuses a profile that names one, so connecting it while that bot still runs (the bot updates once
- * no job is running) would stop the bot at its next start. Nothing installed yet, or a release gone: nothing to protect.
- */
-const needsNewerBot = (dir: string, chat: 'telegram' | 'discord'): void => {
-  const release = installed(dir);
-  if (release === null || !releaseLacks(release, chat)) return;
-  const name = chat === 'telegram' ? 'Telegram' : 'Discord';
-  throw new Error(`Update the bot first: it runs an older Serra without ${name}. It updates once no job is running, or press Update now in Settings › Updates.`);
 };
 
 /** Discord's answer as the owner reads it: a refused token says so, anything else is a failed check. */

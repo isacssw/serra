@@ -13,12 +13,14 @@ import { MEETING_NOTICE, readMeetingSettings, writeMeetingSettings } from '../me
 import { createMeetingRuns, meetingRunner, runnerIdentity } from '../meeting-runs.ts';
 import { saveSourceTest, sourceStatuses } from '../meeting-source-tests.ts';
 import { PROVIDER_IDS, type MeetingProvider } from '../meeting-sources.ts';
+import { needsNewerBot } from '../older-release.ts';
 import { readT3Providers } from '../t3-providers.ts';
 import {
   addCustomAcpAgent, agentBackendConfigError, agentBackendPath, agentChoices, ensureAgentBackendFile,
   eveView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AgentBackendView,
 } from '../agent/acp-agents.ts';
 import { checkEve, connectEve, disconnectEve, eveInput, type EveDeps } from '../agent/eve-connect.ts';
+import { EVE_AGENT_ID } from '../agent/eve-cloud.ts';
 import { acpRunner, chosenAcpAgent, chosenBackend } from '../agent/select.ts';
 import { toolSearchPath } from '../shell-path.ts';
 import type { Handlers } from '../api.ts';
@@ -117,6 +119,7 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
       if (!isRecord(choice) || (choice.backend !== 't3' && choice.backend !== 'acp')) throw new Error('Pick T3 or an ACP agent.');
       const agent = choice.backend === 'acp' ? id(choice.agent, 'ACP agent') : null;
       const profileDir = context.profileDir();
+      if (agent === EVE_AGENT_ID) needsNewerBot(profileDir, 'eve');
       const path = await searchPath();
       const current = readAgentBackend(profileDir);
       if (agent && !agentChoices(current, path).some((entry) => entry.id === agent && entry.installed)) throw new Error('That ACP agent isn’t installed on this Mac.');
@@ -159,6 +162,7 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
     checkEve: async (input) => checkEve(context.profileDirOrNull(), eveInput(input), options.eve),
     connectEve: async (input): Promise<AgentBackendView> => {
       const profileDir = context.profileDir();
+      needsNewerBot(profileDir, 'eve');
       await connectEve(profileDir, eveInput(input), options.eve);
       agentChanged();
       return backendView(profileDir);

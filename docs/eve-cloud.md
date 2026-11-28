@@ -26,6 +26,9 @@ the connection (it starts eve and opens a session, with no prompt, so no model c
 Changing to another host asks again. Serra refuses to start eve for a host you haven't said yes to, whatever the
 profile's files say.
 
+Right after Serra updates, the bot may still run the older version until its jobs finish. Connecting says so: update the
+bot first (**Update now** in **Settings › Updates**).
+
 ## What leaves this Mac
 
 - Sent to the deployment: each request (the job's brief), its follow-ups, and your answers to the agent's questions
