@@ -24,6 +24,7 @@ import { secretPort } from '../src/moves/secret-port.ts';
 import { backupProfile, listBackups } from '../src/profile-backup.ts';
 import { createProfile } from '../src/setup.ts';
 import { startTask } from '../src/tasks.ts';
+import { fakeKeychain } from './fakes/keychain.ts';
 import type { ServiceDriver, ServiceHost } from '../src/service.ts';
 import { startDaemon } from '../src/daemon.ts';
 import { loadConfig } from '../src/config.ts';
@@ -66,7 +67,7 @@ const fakeService = (dir: string) => {
 type Fake = ReturnType<typeof fakeService>;
 
 /** One computer: its profiles folder, its fake service manager, and its side of a move. */
-const computer = (t: TestContext, name: string, options: { installFails?: boolean } = {}) => {
+const computer = (t: TestContext, name: string, options: { installFails?: boolean; keychain?: ReturnType<typeof fakeKeychain> } = {}) => {
   const root = folder(t, `serra-${name.replace(/\s/g, '')}-`);
   const service = fakeService(join(root, '..', `${basename(root)}-services`));
   t.after(() => rmSync(service.dir, { recursive: true, force: true }));
@@ -74,7 +75,7 @@ const computer = (t: TestContext, name: string, options: { installFails?: boolea
   const host = localMoveHost({
     root, name,
     service: { host: service.host, driver: service.driver, dir: service.dir },
-    secrets: secretPort({ keychain: false }),
+    secrets: secretPort({ keychain: options.keychain !== undefined, options: { tools: options.keychain?.tools } }),
     trash: async (path) => {
       const to = join(root, '.test-trash', `${basename(path)}-${trashed.length}`);
       mkdirSync(join(root, '.test-trash'), { recursive: true });
@@ -317,6 +318,63 @@ test('a target that doesn’t start sets its copy aside without tokens, and the 
   const aside = readdirSync(join(t480.root, 'backups')).filter((name) => name.endsWith('-failed-move'));
   assert.equal(aside.length, 1);
   assert.doesNotMatch(allText(join(t480.root, 'backups')), /fixturevalue/, 'no token stays on the target');
+});
+
+/** A move back: the profile runs on the server (tokens in its .env) and arrives on a Mac with a Keychain. */
+const moveBack = async (t: TestContext, options: { installFails?: boolean } = {}) => {
+  const keychain = fakeKeychain(t);
+  const mac = computer(t, 'this Mac', { ...options, keychain });
+  const t480 = await server(t);
+  await runningProfile(t480.root, t480.service, folder(t, 'serra-project-'));
+  const back = () => move(mac.root, t480.remote, mac.host, { from: 's_test01', to: 'local', fromName: 't480', toName: 'this Mac' }).done;
+  return { keychain, mac, t480, back };
+};
+
+const BOT_ITEM = 'dev.serra.friday/SLACK_BOT_TOKEN';
+const APP_ITEM = 'dev.serra.friday/SLACK_APP_TOKEN';
+
+test('a failed move back leaves no token in this Mac’s Keychain, and the server runs on', async (t) => {
+  const { keychain, mac, t480, back } = await moveBack(t, { installFails: true });
+  const ended = await back();
+  assert.equal(ended.state, 'stopped');
+  assert.deepEqual(keychain.items(), {});
+  assert.ok(t480.service.loaded.has('dev.serra.friday'));
+  assert.equal(existsSync(join(mac.root, 'friday')), false);
+});
+
+test('a failed move back keeps the Keychain items that were there before it', async (t) => {
+  const { keychain, back } = await moveBack(t, { installFails: true });
+  keychain.put(BOT_ITEM, 'xoxb-1111-2222-earlier');
+  assert.equal((await back()).state, 'stopped');
+  assert.deepEqual(Object.keys(keychain.items()), [BOT_ITEM]);
+  // Looking for what is there never reads a value out of the Keychain.
+  assert.doesNotMatch(keychain.calls().split('add-generic-password')[0]!, /-w/);
+});
+
+test('a move back that succeeds keeps its tokens in the Keychain', async (t) => {
+  const { keychain, back } = await moveBack(t);
+  assert.equal((await back()).state, 'done');
+  assert.deepEqual(keychain.items(), { [BOT_ITEM]: BOT, [APP_ITEM]: APP });
+});
+
+test('a commit run again after an interruption still removes the items the first run created', async (t) => {
+  const { keychain, mac, t480 } = await moveBack(t);
+  const journal = newJournal({ kind: 'move', profile: 'friday', name: 'Friday', from: 's_test01', to: 'local', fromName: 't480', toName: 'this Mac' });
+  await t480.remote.pause('friday', journal.id);
+  const files = await t480.remote.backup('friday', journal.id, { to: 'this Mac' }, 'moved');
+  for (const path of await mac.host.receive(journal.id, 'friday', files)) await mac.host.writeFile(journal.id, path, await t480.remote.readFile(journal.id, path));
+  const secrets = await t480.remote.secrets('friday');
+  await mac.host.commit(journal.id, { secrets, mapped: {}, replace: false });
+  await mac.host.commit(journal.id, { secrets, mapped: {}, replace: false });
+  await mac.host.fail(journal.id, 'friday', false);
+  assert.deepEqual(keychain.items(), {});
+});
+
+test('a Keychain that won’t delete doesn’t stop the server from running again', async (t) => {
+  const { keychain, t480, back } = await moveBack(t, { installFails: true });
+  keychain.refuseDeletes();
+  assert.equal((await back()).state, 'stopped');
+  assert.ok(t480.service.loaded.has('dev.serra.friday'));
 });
 
 test('a commit whose answer is lost is undone on the target before the source runs again, so only one side runs', async (t) => {

@@ -8,7 +8,7 @@ import { readProfileFile } from '../config.ts';
 import type { SecretName } from '../contracts.ts';
 import { writeFileAtomic } from '../lib/atomic.ts';
 import {
-  defaultKeychainSource, keychainStore, readSecretsFile, SECRET_NAMES, setSecret, type SecretOptions, type SecretStore,
+  defaultKeychainSource, hasKeychainItem, keychainStore, readSecretsFile, SECRET_NAMES, setSecret, type SecretOptions, type SecretStore,
 } from '../secrets.ts';
 import { envTokens, type MoveSecret, type SecretPort } from './host.ts';
 
@@ -29,7 +29,7 @@ const isValue = (value: string): boolean => /^[\x21-\x7e]{1,4096}$/.test(value);
  * The tokens' store on this host. `keychain`: this Mac's Keychain (tokens go in the profile's default item, as setup
  * puts them); otherwise the profile's `.env`.
  */
-export const secretPort = ({ keychain, store = keychainStore(), options = {} }: {
+export const secretPort = ({ keychain, options = {}, store = keychainStore(options) }: {
   keychain: boolean;
   store?: SecretStore;
   options?: SecretOptions;
@@ -46,6 +46,18 @@ export const secretPort = ({ keychain, store = keychainStore(), options = {} }: 
     }
     return found;
   },
+  async missing(profileDir, secrets) {
+    if (!keychain) return [];
+    const profile = readProfileFile(profileDir);
+    const absent = [];
+    // A 1Password reference creates no item.
+    for (const secret of secrets.filter((each) => each.value !== undefined && SECRET_NAMES.includes(each.name))) {
+      const { service, account } = defaultKeychainSource(profile, secret.name);
+      if (!(await hasKeychainItem(service, account, options))) absent.push({ service, account });
+    }
+    return absent;
+  },
+  remove: (item) => store.remove(item.service, item.account),
   async write(profileDir, secrets) {
     const profile = readProfileFile(profileDir);
     const values: Partial<Record<SecretName, string>> = {};
