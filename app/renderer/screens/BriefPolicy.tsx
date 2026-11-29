@@ -12,6 +12,7 @@ import {
   DOCUMENTS, emptyDraft, isDirty, loadedDraft, proposedLabel, replacesLine, SAMPLE_REQUEST, type Draft,
 } from './brief.logic.ts';
 import { DiffView } from './proposals/DiffView.tsx';
+import { briefSummary } from './proposals.logic.ts';
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -188,6 +189,11 @@ const ProposedRewrites = ({ names, drafts, onApplied }: { names: string[]; draft
           {documents.map((document) => (
             <div key={document.id} className="flex flex-col gap-1.5">
               <h3 className="font-mono text-xs font-medium text-muted">{document.file}</h3>
+              {document.id === 'brief' && (
+                <ul className="flex flex-col gap-0.5 text-[13px] text-ink">
+                  {briefSummary(drafts.brief.saved ?? '', proposed.brief!).map((line) => <li key={line}>{line}</li>)}
+                </ul>
+              )}
               <DiffView context={2} current={drafts[document.id].saved ?? null} proposed={proposed[document.id]!} />
             </div>
           ))}

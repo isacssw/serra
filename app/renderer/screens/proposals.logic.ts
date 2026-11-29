@@ -172,14 +172,14 @@ export const diffRows = (current: string | null, proposed: string): DiffRow[] =>
 };
 
 /** The rows with long unchanged stretches folded to their count, keeping `context` rows around each change. */
-export const foldRows = (rows: readonly DiffRow[], context: number): (DiffRow | { gap: number })[] => {
+export const foldRows = (rows: readonly DiffRow[], context: number): (DiffRow | { gap: number; from: number })[] => {
   const changed = rows.map((row) => !row.current || !row.proposed || row.current.kind !== 'same');
   const shown = rows.map((_, at) => changed.slice(Math.max(0, at - context), at + context + 1).some(Boolean));
-  return rows.reduce<(DiffRow | { gap: number })[]>((out, row, at) => {
+  return rows.reduce<(DiffRow | { gap: number; from: number })[]>((out, row, at) => {
     const last = out.at(-1);
     if (shown[at]) out.push(row);
     else if (last && 'gap' in last) last.gap += 1;
-    else out.push({ gap: 1 });
+    else out.push({ gap: 1, from: at });
     return out;
   }, []);
 };
@@ -240,46 +240,61 @@ const quoteRules = (lines: string[]): string => {
   return `${quoted.join(', ')}${lines.length > 2 ? ` and ${lines.length - 2} more` : ''}`;
 };
 
-/** What changed in a note's page since it was written, and whether the note was brought up to date, or null. */
-export const sinceLine = (since: { added: string[]; removed: string[]; applied: boolean } | undefined): string | null => {
+/**
+ * What changed in a note's page since it was written, or null. `warn` when approving as shown would undo some of it;
+ * otherwise Serra has already added it, and the line only says so.
+ */
+export const sinceLine = (since: { added: string[]; removed: string[]; applied: boolean } | undefined): { text: string; warn: boolean } | null => {
   if (!since) return null;
-  if (since.applied) return `Page changed since. Also keeping ${quoteRules(since.added)}.`;
+  if (since.applied) return { text: `Added to the page after this note was written: ${quoteRules(since.added)}. Approving keeps ${since.added.length === 1 ? 'it' : 'them'}.`, warn: false };
   const undoes = [
     since.added.length ? `drop ${quoteRules(since.added)}` : '',
     since.removed.length ? `bring back ${quoteRules(since.removed)}` : '',
   ].filter(Boolean).join(' and ');
-  return `Page changed since. Approving would ${undoes}. Use Merge into…`;
+  return { text: `Page changed since. Approving would ${undoes}. Use Merge into… to keep both.`, warn: true };
 };
 
 /** What the separate yes for a note from a thread others wrote in says. */
 export const othersConfirmText = (others: string): string => `${others} wrote in this thread, so this may be their words, not yours.`;
 
-/** What a rewrite leaves as the page has it, and the search words it adds, in one line, or null. */
+/** What a rewrite leaves as the page has it, and the search words it adds, or null. */
 export const pageLine = (kept: readonly { key: string }[] | undefined, also: { topic: string; added: boolean } | undefined): string | null => {
   // The page's description is the title the review shows.
-  const names = kept?.map(({ key }) => (key === 'description' ? 'title' : key)) ?? [];
-  const words = [
-    names.length ? `Keeps the page’s own ${names.join(' and ')}.` : '',
-    also?.added ? `Adds “${also.topic}” so it can be found.` : '',
-    also && !also.added ? `No room to add “${also.topic}” to the title.` : '',
-  ].filter(Boolean).join(' ');
-  return words || null;
+  const title = kept?.some(({ key }) => key === 'description') ?? false;
+  const type = kept?.some(({ key }) => key === 'type') ? 'Keeps the page’s own type.' : '';
+  const words = !also ? (title ? 'Keeps the page’s title.' : '')
+    : !also.added ? `No room for “${also.topic}” in the title, so this rule may be harder to find.`
+      : title ? `Keeps the page’s title and adds “${also.topic}” to it, so this rule can be found.` : `Adds “${also.topic}” to the title so this rule can be found.`;
+  return [words, type].filter(Boolean).join(' ') || null;
 };
 
-/** The warning for a note whose `target:` names no page, or null. */
-export const missingTargetLine = (named: string | undefined): string | null => (named
-  ? `No page “${named}”. Adding makes a new one: to change a page, use Merge into…`
+/** The warning for a note whose `target:` names no page, or null. `canMerge`: there is a page to merge into. */
+export const missingTargetLine = (named: string | undefined, canMerge: boolean): string | null => (named
+  ? `There’s no page called “${named}”. Add page makes a new one.${canMerge ? ' To change an existing page, use Merge into…' : ''}`
   : null);
 
-/** The header values Serra filled in for a note that left them out, in one line, or null when it filled none. */
-export const filledLine = (filled: readonly { key: string; value: string }[] | undefined): string | null => {
+/**
+ * What Serra filled in for a note that left it out, or null. `warn` when it chose the kind of page, which decides
+ * whether the page is off-limits.
+ */
+export const filledLine = (filled: readonly { key: string; value: string }[] | undefined): { text: string; warn: boolean } | null => {
   if (!filled?.length) return null;
-  const words = filled.map(({ key, value }) => {
-    if (key === 'description') return 'title';
-    if (key === 'type') return value === 'note' ? 'type (ordinary page, not off-limits)' : `type (${value})`;
-    return 'date';
-  });
-  return `Filled in for you: ${words.join(', ')}.`;
+  const type = filled.find(({ key }) => key === 'type')?.value;
+  const rest = filled.filter(({ key }) => key !== 'type').map(({ key }) => (key === 'description' ? 'title' : 'date'));
+  const kind = type === undefined ? '' : type === 'offlimits' ? 'This will be an off-limits page.' : 'This will be a normal page, not an off-limits one.';
+  const others = rest.length ? `Serra filled in the ${rest.join(' and ')}.` : '';
+  return { text: [kind, others].filter(Boolean).join(' '), warn: type !== undefined };
+};
+
+/** The plain words above an offered brief change: whether anything goes, and what the bot will do differently. */
+export const briefSummary = (current: string, proposed: string): string[] => {
+  const rows = diffRows(current, proposed);
+  const added = rows.flatMap((row) => (row.proposed?.kind === 'added' ? [row.proposed.text] : [])).join('\n');
+  return [
+    diffStats(rows).removed === 0 ? 'Only adds to your brief. Nothing is removed.' : '',
+    added.includes('`also:`') ? 'Your bot will fill in each note’s details.' : '',
+    added.includes('lasting fact') ? 'Your bot will also write a note, even if you don’t ask, when you state a lasting fact about your role, duties, ownership or working hours.' : '',
+  ].filter(Boolean);
 };
 
 /** A proposal as the page it would become: its `target:` line is for the queue, not the page. */
@@ -338,7 +353,7 @@ export const sourceLine = (from: ProposalSource | undefined): { text: string; ca
   if (from.via === 'review') return { text: 'Weekly review', careful: false };
   const rest = from.others?.filter((name) => name !== from.who) ?? [];
   const also = rest.length ? ` · ${rest.join(', ')} also wrote` : '';
-  if (from.owner) return { text: `${from.via === 'app' ? 'From your task' : 'From your Slack thread'}${also}`, careful: rest.length > 0 };
+  if (from.owner) return { text: `${from.via === 'app' ? 'From your task' : 'From your Slack thread'}${also}${rest.length ? ' · check you agree' : ''}`, careful: rest.length > 0 };
   return { text: `From ${from.who}\u2019s thread${also}`, careful: true };
 };
 

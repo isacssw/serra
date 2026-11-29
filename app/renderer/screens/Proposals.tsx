@@ -92,7 +92,7 @@ export const Proposals = () => {
   /** Who may hear the merged page: the destination's own audience until the owner changes it. */
   const [mergeAudience, setMergeAudience] = useState<Audience>('owner');
   /** The approval waiting for the owner's separate yes, and who else wrote in its thread. */
-  const [confirm, setConfirm] = useState<{ others: string; run: () => void } | null>(null);
+  const [confirm, setConfirm] = useState<{ others: string; adds: boolean; run: () => void } | null>(null);
   /** Bumped to reread the selected proposal's diff, after an approval found its page had changed. */
   const [diffVersion, setDiffVersion] = useState(0);
 
@@ -166,7 +166,8 @@ export const Proposals = () => {
     setMergeBase(null);
     setMergeStart(null);
     if (!mergeOpen || !bridge || !diff || !mergeTarget) return;
-    if (diff.proposal.target === mergeTarget && diff.current !== null) {
+    // Unless the note would undo part of the page as it is now: then it starts from that page, with the note below.
+    if (diff.proposal.target === mergeTarget && diff.current !== null && diff.since?.applied !== false) {
       setMergeBase(diff.current); setMergeText(withoutTarget(diff.proposed)); setMergeAudience(approvalAudience(diff.proposed, diff.current).audience);
       return;
     }
@@ -228,7 +229,7 @@ export const Proposals = () => {
   const approving = (run: (confirmed: { others?: string }) => void) => {
     const others = othersIn(diff?.proposal.from);
     if (others === null) run({});
-    else setConfirm({ others, run: () => run({ others }) });
+    else setConfirm({ others, adds: diff !== null && !replaces(diff, folder), run: () => run({ others }) });
   };
 
   const bridge = serra();
@@ -258,7 +259,7 @@ export const Proposals = () => {
                   <h2 className="text-lg leading-7 font-semibold tracking-[-0.01em]">{title}</h2>
                   {(diff.proposal.from || sourcesOf(diff.proposed).length > 0) && <Meta diff={diff} />}
                 </header>
-                <Notices diff={diff} stale={stale} />
+                <Notices diff={diff} stale={stale} canMerge={targets.pages.length > 0} />
                 {!diff.proposal.target && similar[0] && (
                   <div className="flex flex-wrap items-start gap-3 rounded-xl border border-line bg-panel px-4 py-3 shadow-card">
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -333,12 +334,12 @@ export const Proposals = () => {
       <Dialog
         open={confirm !== null}
         onClose={() => setConfirm(null)}
-        title="Approve someone else’s words?"
+        title="Do you agree with this?"
         description={confirm ? othersConfirmText(confirm.others) : ''}
         actions={(
           <>
             <Button onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button variant="primary" disabled={busy} onClick={() => { const run = confirm?.run; setConfirm(null); run?.(); }}>Approve anyway</Button>
+            <Button variant="primary" disabled={busy} onClick={() => { const run = confirm?.run; setConfirm(null); run?.(); }}>{confirm?.adds ? 'Add page anyway' : 'Approve anyway'}</Button>
           </>
         )}
       />
@@ -368,7 +369,6 @@ export const Proposals = () => {
           </>
         )}
       >
-        {othersIn(diff?.proposal.from) !== null && <p role="status" className="mb-3 text-xs text-warn">{othersConfirmText(othersIn(diff?.proposal.from)!)}</p>}
         <Select label="Page" value={mergeTarget} onChange={setMergeTarget} options={targets.pages.map((value) => ({ value, label: value }))} />
         <TextArea
           label="Page after the merge"
@@ -385,6 +385,7 @@ export const Proposals = () => {
         {mergeBase !== null && mergeText !== null && <div className="mt-1.5"><MergeStats before={mergeBase} after={mergeText} /></div>}
         <div className="mt-4 flex flex-col gap-1.5">
           <AudienceChoice id="merge-audience" label value={mergeAudience} disabled={mergeBase === null} onChange={setMergeAudience} />
+          {othersIn(diff?.proposal.from) !== null && <span role="status" className="order-last mt-2 text-[13px] text-warn">{othersConfirmText(othersIn(diff?.proposal.from)!)} Keep only what you agree with.</span>}
           {mergeBase !== null && widens(pageAudience(frontmatter(mergeBase)), mergeAudience) && (
             <span className="text-xs text-warn">This shares {mergeTarget}&rsquo;s existing text more widely than now.</span>
           )}
@@ -430,25 +431,28 @@ const withoutTitle = (body: string, title: string): string => {
   return card.body && (a === b || b.startsWith(a) || a.startsWith(b)) ? card.body : body;
 };
 
-/** What to know before approving: what needs a look in one box, then what Serra does by itself in one quiet line. */
-const Notices = ({ diff, stale }: { diff: ProposalDiff; stale: boolean }) => {
-  const warnings = [
-    stale ? 'Page changed since. Approving undoes that change.' : null,
-    sinceLine(diff.since),
-    missingTargetLine(diff.proposal.missingTarget),
-    filledLine(diff.filled),
-  ].filter((line): line is string => line !== null);
+/** What to know before approving: what needs a look in one box, then what Serra did by itself in quiet lines. */
+const Notices = ({ diff, stale, canMerge }: { diff: ProposalDiff; stale: boolean; canMerge: boolean }) => {
+  const missing = missingTargetLine(diff.proposal.missingTarget, canMerge);
   const page = pageLine(diff.kept, diff.also);
+  const lines = [
+    stale ? { text: 'Page changed since. Approving undoes that change.', warn: true } : null,
+    sinceLine(diff.since),
+    missing ? { text: missing, warn: true } : null,
+    filledLine(diff.filled),
+    page ? { text: page, warn: false } : null,
+  ].filter((line): line is { text: string; warn: boolean } => line !== null);
+  const warnings = lines.filter((line) => line.warn);
   return (
     <>
       {warnings.length > 0 && (
         <ul role="status" className="flex flex-col gap-1.5 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
-          {warnings.map((line) => (
-            <li key={line} className="flex items-start gap-2"><AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{line}</li>
+          {warnings.map(({ text }) => (
+            <li key={text} className="flex items-start gap-2"><AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{text}</li>
           ))}
         </ul>
       )}
-      {page && <p role="status" className="text-xs text-muted">{page}</p>}
+      {lines.filter((line) => !line.warn).map(({ text }) => <p key={text} role="status" className="text-[13px] text-muted">{text}</p>)}
     </>
   );
 };
