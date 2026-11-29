@@ -307,3 +307,38 @@ test('approving a weekly-review rewrite keeps the page\'s own confirmed date; an
   service.promoteProposal('2026-11-18-reviews.md', { reviewed: shown(service, '2026-11-18-reviews.md'), folder: 'owner' });
   assert.match(read('owner/role.md')!, /^verified: 2026-11-19$/m);
 });
+
+const BARE = '---\nverified: no\nsources:\n  - Owner, 2026-11-18\n---\n# Release notes\n\n- One line per change.\n';
+
+test('a note that left out header fields is shown and approved with them filled in, and nothing else added', (t) => {
+  const { write, read, service } = profile(t);
+  write('proposals/2026-11-18-release-notes.md', BARE);
+  const diff = service.readProposal('2026-11-18-release-notes.md');
+  assert.deepEqual(diff.filled, [{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }]);
+  assert.equal(diff.proposal.description, 'Release notes');
+  assert.equal(read('proposals/2026-11-18-release-notes.md'), BARE, 'reading never rewrites the note');
+  const change = service.promoteProposal('2026-11-18-release-notes.md', { reviewed: shown(service, '2026-11-18-release-notes.md'), folder: 'ops' });
+  const made = read('ops/release-notes.md')!;
+  assert.match(made, /^---\ntype: note\ndescription: Release notes\naudience: owner\nwritten: 2026-11-18\nverified: 2026-11-19\nsources:/, 'a new page stays the owner\'s only');
+  assert.match(read('index.md')!, /\| Release notes \| `ops\/release-notes\.md` \| Release notes \|/);
+  service.undoProposalChange(change.id);
+  assert.equal(read('proposals/2026-11-18-release-notes.md'), BARE, 'undo brings back the note as written');
+});
+
+test('a rewrite that left out header fields keeps the page\'s own, and reports none as made up', (t) => {
+  const { write, read, service } = profile(t);
+  write('proposals/2026-11-18-role.md', '---\nverified: no\ntarget: owner/role.md\nsources:\n  - Owner, 2026-11-18\n---\nOwns the app.\n');
+  assert.equal(service.readProposal('2026-11-18-role.md').filled, undefined);
+  service.promoteProposal('2026-11-18-role.md', { reviewed: shown(service, '2026-11-18-role.md'), folder: 'owner' });
+  assert.match(read('owner/role.md')!, /^type: preference\ndescription: The owner's role\nwritten: 2026-11-16$/m);
+});
+
+test('filling never invents a source or a header, and a changed note is still refused', (t) => {
+  const { write, service } = profile(t);
+  write('proposals/2026-11-18-unsourced.md', '---\nverified: no\n---\nA rule.\n');
+  assert.throws(() => service.promoteProposal('2026-11-18-unsourced.md', { reviewed: shown(service, '2026-11-18-unsourced.md'), folder: 'ops' }), /missing `sources`/);
+  write('proposals/2026-11-18-release-notes.md', BARE);
+  const reviewed = shown(service, '2026-11-18-release-notes.md');
+  write('proposals/2026-11-18-release-notes.md', BARE.replace('One line', 'Two lines'));
+  assert.throws(() => service.promoteProposal('2026-11-18-release-notes.md', { reviewed, folder: 'ops' }), /changed since you reviewed/);
+});

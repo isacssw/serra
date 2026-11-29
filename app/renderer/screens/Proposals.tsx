@@ -23,7 +23,7 @@ import { useSearchParams } from 'react-router';
 import { registerActions } from '../commands/registry.ts';
 import {
   defaultFolder, folderChoices, swapRule, folderLabel, groupByDate, interviewStartedText, nextSelection, PROPOSAL_PARAM, promoteProposalAction, proposalBody,
-  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine,
+  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine,
 } from './proposals.logic.ts';
 
 const unregister = registerActions([promoteProposalAction]);
@@ -246,6 +246,7 @@ export const Proposals = () => {
                 <header className="flex flex-col gap-1">
                   <h2 className="text-lg leading-7 font-semibold tracking-[-0.01em]">{title}</h2>
                   {(diff.proposal.from || sourcesOf(diff.proposed).length > 0) && <Meta diff={diff} />}
+                  {filledLine(diff.filled) && <p className="text-xs text-faint">{filledLine(diff.filled)}</p>}
                 </header>
                 {stale && (
                   <p role="status" className="flex items-center gap-2 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">

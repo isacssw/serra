@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: a note your bot wrote without `type`, `description` or `written` in its header could not be approved. Serra now fills those in for review, says which it filled, and never adds sources or changes who may hear the page.
+
 ## 0.1.0-alpha.10 (2026-11-29)
 
 - **Telegram and Discord:** talk to your bot from either, beside Slack or without it. **Settings › Add… › Chat**, or **Settings › Channels** › **Connect**: paste your bot's token (kept in the Keychain, or a 1Password reference), then tap Start in Telegram, or DM the bot its code in Discord, to make it yours. Jobs, follow-ups, files and approval buttons work as in Slack. No open port, no server. Owner only for now. See `docs/telegram.md` and `docs/discord.md`.

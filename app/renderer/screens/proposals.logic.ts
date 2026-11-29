@@ -217,6 +217,13 @@ export const promoteProposalAction: Action = {
   },
 };
 
+/** The header values Serra filled in for a note that left them out, in one line, or null when it filled none. */
+export const filledLine = (filled: readonly { key: string; value: string }[] | undefined): string | null => {
+  if (!filled?.length) return null;
+  const words = filled.map(({ key, value }) => (key === 'description' ? `description “${value}”` : `${key === 'written' ? 'date' : key} ${value}`));
+  return `Serra filled in: ${words.join(' · ')}`;
+};
+
 /** A proposal as the page it would become: its `target:` line is for the queue, not the page. */
 export const withoutTarget = (text: string): string => text.replace(/^(---\n[\s\S]*?)^target:.*\n([\s\S]*?\n---\n)/m, '$1$2');
 

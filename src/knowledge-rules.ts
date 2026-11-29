@@ -145,3 +145,40 @@ export const setHeaderField = (text: string, key: string, value: string): string
   } else kept[kept.indexOf(lines[index]!)] = `${key}: ${value}`;
   return `---\n${kept.join('\n')}\n---\n${text.slice(match[0].length)}`;
 };
+
+const DESCRIPTION_MAX_CHARS = 100;
+
+/** What a note is about, in its own words: its heading, else its first line, else its file name. */
+const describeNote = (text: string, path: string): string => {
+  const lines = pageBody(text).split('\n').map((line) => line.trim()).filter((line) => line && !/^##\s+Replaced\b/i.test(line));
+  const first = (lines.find((line) => line.startsWith('#')) ?? lines[0] ?? '').replace(/^(#+|[-*]|\d+\.)\s+/, '').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
+  if (!first) return (path.split('/').pop() ?? path).replace(/\.md$/, '').replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/[-_]+/g, ' ');
+  if (first.length <= DESCRIPTION_MAX_CHARS) return first;
+  return `${first.slice(0, DESCRIPTION_MAX_CHARS).replace(/\s+\S*$/, '')}…`;
+};
+
+/**
+ * A proposed note with the header fields it left out that say nothing about who may hear it or where it came from:
+ * `type`, `description`, `written` and `verified: no`. A note that rewrites a page takes that page's values. Never
+ * changes a field the note has, never adds `audience` or `sources`, and leaves a note with no header alone.
+ * `filled` lists the values Serra made up, for the owner to see; the ones kept from the page aren't news.
+ */
+export const completeHeader = (text: string, { path, written, current }: { path: string; written: string; current: string | null }): { text: string; filled: { key: string; value: string }[] } => {
+  const fields = frontmatter(text);
+  if (!fields) return { text, filled: [] };
+  const page = current === null ? null : frontmatter(current);
+  const filled: { key: string; value: string }[] = [];
+  const add = (into: string, key: string, made: () => string): string => {
+    if (fields.has(key)) return into;
+    const kept = page?.get(key)?.trim();
+    const value = kept || made();
+    if (!kept) filled.push({ key, value });
+    return setHeaderField(into, key, value);
+  };
+  let completed = add(text, 'type', () => 'note');
+  completed = add(completed, 'description', () => describeNote(text, path));
+  completed = add(completed, 'written', () => written);
+  if (!fields.has('verified')) completed = setHeaderField(completed, 'verified', 'no');
+  // In the page template's order, so a filled header reads like any other page's.
+  return { text: completed === text ? text : alignHeader(completed, `---\n${HEADER_ORDER.map((key) => `${key}:`).join('\n')}\n---\n`), filled };
+};

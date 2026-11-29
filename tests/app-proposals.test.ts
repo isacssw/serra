@@ -8,7 +8,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
   changeSummary, dateLabel, defaultFolder, diffRows, diffStats, folderLabel, folderOf, groupByDate, nextSelection, pendingLabel, proposalBody, proposalTitle,
-  withoutTarget,
+  withoutTarget, filledLine,
 } from '../app/renderer/screens/proposals.logic.ts';
 import type { Proposal } from '../src/contracts.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
@@ -227,4 +227,10 @@ test('a proposal reads as what it adds, replaces and drops, not as a diff', () =
     { kind: 'removes', text: 'Old habit.' },
   ]);
   assert.deepEqual(changeSummary(null, '# New\n\n- One rule.\n'), [{ kind: 'adds', text: 'One rule.' }]);
+});
+
+test('the review says which header fields Serra filled in, and nothing when it filled none', () => {
+  assert.equal(filledLine(undefined), null);
+  assert.equal(filledLine([{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }]),
+    'Serra filled in: type note · description “Release notes” · date 2026-11-18');
 });
