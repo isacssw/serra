@@ -300,17 +300,21 @@ export const proposeBriefUpdate = (profileDir: string): boolean => {
 };
 
 /** The note header fields, as one more bullet for a brief written before its note lines named them. */
-const NOTE_HEADER_RULE = "- A note under `{{PROPOSALS_DIR}}/` needs a header with `type:` (`preference`, `rule`, `decision`, `voice`, `person`, or `offlimits` for what must never be shared), `description:` (one sentence saying when the page matters, naming nothing off-limits), `written:` (today), `verified: no` and `sources:`. With `target:`, write the path exactly as the index does and keep that page's `type:` and `description:`; if your rule is about something the description doesn't mention, add `also:` with a few words naming it (nothing off-limits). Write a note too, asked or not, when {{OWNER_NAME}} themselves states a lasting fact about their own role, duties, ownership or working hours; not for passing remarks, anything temporary or private, or what someone else says about them.";
+const NOTE_HEADER_RULE = "- A note under `{{PROPOSALS_DIR}}/` needs a header with `type:` (`preference`, `rule`, `decision`, `voice`, `person`, or `offlimits` for what must never be shared), `description:` (one sentence saying when the page matters, naming nothing off-limits), `written:` (today), `verified: no` and `sources:`. With `target:`, write the path exactly as the index does and keep that page's `type:` and `description:`; if your rule is about something the description doesn't mention, add `also:` with a few words naming it (nothing off-limits).";
+
+/** The same for facts the owner states about themselves, for a brief from before it asked. */
+const OWNER_FACT_RULE = '- Write a note too, asked or not, when {{OWNER_NAME}} themselves states a lasting fact about their own role, duties, ownership or working hours. Not for passing remarks, anything temporary or private, or what someone else says about them.';
 
 /**
  * The profile's own brief with that bullet added after its note lines, when it never names `also:`. Nothing of the
  * owner's is changed or removed. Unchanged when the brief has no line about writing notes to put it after.
  */
 const withNoteRule = (brief: string): string => {
-  if (brief.includes('`also:`')) return brief;
+  const missing = [...(brief.includes('`also:`') ? [] : [NOTE_HEADER_RULE]), ...(brief.includes('lasting fact') ? [] : [OWNER_FACT_RULE])];
+  if (!missing.length) return brief;
   const lines = brief.split('\n');
   const at = ['- Before you write that proposal', '- When {{OWNER_NAME}} corrects you']
     .map((start) => lines.findIndex((line) => line.startsWith(start))).find((found) => found !== -1);
   if (at === undefined) return brief;
-  return lines.toSpliced(at + 1, 0, NOTE_HEADER_RULE).join('\n');
+  return lines.toSpliced(at + 1, 0, ...missing).join('\n');
 };

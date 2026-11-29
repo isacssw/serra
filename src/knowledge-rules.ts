@@ -274,12 +274,24 @@ export const othersIn = (from: ProposalSource | undefined): string | null => {
   return names.length ? names.join(', ') : null;
 };
 
-/** What a page gained and lost since a waiting note was written, as that note is now shown. */
-export interface Since { added: string[]; removed: string[] }
+/** What an approval changed in a page, line by line, for the other notes still waiting to rewrite it. */
+export interface PageChange {
+  /** New current rules, each with the heading it is under (null: before the first). */
+  added: { line: string; under: string | null }[];
+  /** Rules no longer current, as `ruleKey` reads them. */
+  gone: string[];
+  /** Lines new under `## Replaced`. */
+  history: string[];
+}
+
+/** What a note is shown with because its page changed since; `applied` false when Serra only says it. */
+export interface Since { added: string[]; removed: string[]; applied: boolean }
 
 /** A line as a rule, whatever its list marker, spacing or case. */
 const ruleKey = (line: string): string => line.trim().replace(/^([-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').toLowerCase();
-const isRule = (line: string): boolean => line.trim() !== '' && !line.trim().startsWith('#');
+const isHeading = (line: string): boolean => /^#{1,6}\s/.test(line);
+const isRule = (line: string): boolean => line.trim() !== '' && !isHeading(line);
+const ruleKeys = (lines: string[]): Set<string> => new Set(lines.filter(isRule).map(ruleKey));
 
 /** A page's current lines and the lines from its `## Replaced` heading on, without the header. */
 const sections = (text: string): { now: string[]; old: string[] } => {
@@ -288,29 +300,56 @@ const sections = (text: string): { now: string[]; old: string[] } => {
   return at === -1 ? { now: lines, old: [] } : { now: lines.slice(0, at), old: lines.slice(at) };
 };
 
-/**
- * A rewrite written from `base`, brought up to the page as it is now (`current`), so approving it keeps what was
- * approved in between: lines added since are added to it, and lines replaced since are taken out of its current rules.
- * Lines the note itself changed stay as it has them.
- */
-export const carryNewer = (text: string, base: string, current: string): { text: string; since?: Since } => {
-  const [mine, was, is] = [sections(text), sections(base), sections(current)];
-  const keys = (lines: string[]): Set<string> => new Set(lines.filter(isRule).map(ruleKey));
-  const newIn = (after: string[], before: string[]): string[] => {
-    const known = keys(before);
-    return after.filter((line) => isRule(line) && !known.has(ruleKey(line)));
+/** `change` (or none yet) with what one more approval did, `before` to `after`. */
+export const addChange = (change: PageChange | undefined, before: string, after: string): PageChange => {
+  const [was, is] = [sections(before), sections(after)];
+  const [knew, has] = [ruleKeys(was.now), ruleKeys(is.now)];
+  let under: string | null = null;
+  const added = is.now.flatMap((line) => {
+    if (isHeading(line)) under = line.trim();
+    return isRule(line) && !knew.has(ruleKey(line)) ? [{ line, under }] : [];
+  });
+  const gone = was.now.filter((line) => isRule(line) && !has.has(ruleKey(line))).map(ruleKey);
+  const history = is.old.filter((line) => isRule(line) && !ruleKeys(was.old).has(ruleKey(line)));
+  return {
+    added: [...(change?.added ?? []).filter((each) => !gone.includes(ruleKey(each.line))), ...added],
+    gone: [...new Set([...(change?.gone ?? []), ...gone])].filter((key) => !has.has(key)),
+    history: [...(change?.history ?? []), ...history],
   };
-  const gone = keys(newIn(was.now, is.now));
-  const removed = mine.now.filter((line) => isRule(line) && gone.has(ruleKey(line)));
-  const said = keys([...mine.now, ...mine.old]);
-  const added = newIn(is.now, was.now).filter((line) => !said.has(ruleKey(line)));
-  const history = newIn(is.old, was.old).filter((line) => !keys(mine.old).has(ruleKey(line)));
-  if (!added.length && !removed.length && !history.length) return { text };
+};
 
-  const kept = mine.now.filter((line) => !removed.includes(line));
-  while (kept.at(-1)?.trim() === '') kept.pop();
+/** Markdown where a line means something only with its neighbours: code, tables, numbered or continued items. */
+const NOT_PLAIN = /^(\s*(```|~~~|\||\d+\.\s)|\s+\S)/;
+
+/**
+ * A rewrite waiting since before `change`, brought up to its page as it is now (`current`), so approving it keeps what
+ * was approved in between: lines added since go under their heading, lines replaced since leave its current rules.
+ * Only for plain pages whose headings match; otherwise the note is left as written and `since` says what it would drop.
+ */
+export const carryNewer = (text: string, change: PageChange, current: string): { text: string; since?: Since } => {
+  const [mine, is] = [sections(text), sections(current)];
+  // Only what the page still says, so an undone approval carries nothing.
+  const [has, past, said] = [ruleKeys(is.now), ruleKeys(is.old), ruleKeys([...mine.now, ...mine.old])];
+  const added = change.added.filter(({ line }) => has.has(ruleKey(line)) && !said.has(ruleKey(line)));
+  const removed = mine.now.filter((line) => isRule(line) && change.gone.includes(ruleKey(line)) && !has.has(ruleKey(line)));
+  const history = change.history.filter((line) => past.has(ruleKey(line)) && !ruleKeys(mine.old).has(ruleKey(line)));
+  if (!added.length && !removed.length && !history.length) return { text };
+  const shown = { added: added.map(({ line }) => line), removed };
+
+  const headings = (lines: string[]): string => lines.filter(isHeading).map((line) => line.trim()).join('\n');
+  if ([...mine.now, ...is.now].some((line) => NOT_PLAIN.test(line)) || headings(mine.now) !== headings(is.now)) {
+    return { text, since: { ...shown, applied: false } };
+  }
+  const now = mine.now.filter((line) => !removed.includes(line));
+  for (const { line, under } of added) {
+    const start = under === null ? 0 : now.findIndex((each) => each.trim() === under) + 1;
+    const next = now.findIndex((each, at) => at >= start && isHeading(each));
+    let end = next === -1 ? now.length : next;
+    while (end > start && now[end - 1]!.trim() === '') end -= 1;
+    now.splice(end, 0, line);
+  }
+  while (now.at(-1)?.trim() === '') now.pop();
   const old = history.length ? [...(mine.old.length ? mine.old : ['## Replaced', '']), ...history] : mine.old;
   const header = /^---\n[\s\S]*?\n---\n/.exec(text)?.[0] ?? '';
-  const body = [...kept, ...added, ...(old.length ? ['', ...old] : [])].join('\n');
-  return { text: `${header}${body}\n`, ...(added.length || removed.length ? { since: { added, removed } } : {}) };
+  return { text: `${header}${[...now, ...(old.length ? ['', ...old] : [])].join('\n')}\n`, since: { ...shown, applied: true } };
 };

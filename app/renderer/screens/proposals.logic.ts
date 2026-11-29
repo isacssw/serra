@@ -222,14 +222,24 @@ export const promoteProposalAction: Action = {
 export const othersConfirmText = (others: string): string =>
   `${others} wrote in the thread this note came from, so it may hold their words, not yours. Approving makes it what your bot knows.`;
 
-/** What a note now keeps and leaves out because its page was approved into since it was written, or null. */
-export const sinceLine = (since: { added: string[]; removed: string[] } | undefined): string | null => {
+/** What changed in a note's page since it was written, and whether the note was brought up to date, or null. */
+export const sinceLine = (since: { added: string[]; removed: string[]; applied: boolean } | undefined): string | null => {
   if (!since) return null;
   const quoted = (lines: string[]): string => lines.map((line) => `“${line.trim().replace(/^([-*]|\d+\.)\s+/, '')}”`).join(', ');
+  const added = since.added.length ? quoted(since.added) : '';
+  const removed = since.removed.length ? quoted(since.removed) : '';
+  if (!since.applied) {
+    return [
+      'This page changed since the note was written, and approving it as shown undoes that.',
+      added ? `It would drop ${added}.` : '',
+      removed ? `It would bring back ${removed}.` : '',
+      'Use Merge into… to keep both.',
+    ].filter(Boolean).join(' ');
+  }
   return [
     'This page changed since the note was written.',
-    since.added.length ? `It now also keeps ${quoted(since.added)}.` : '',
-    since.removed.length ? `It leaves out ${quoted(since.removed)}, replaced since.` : '',
+    added ? `It now also keeps ${added}.` : '',
+    removed ? `It leaves out ${removed}, replaced since.` : '',
     'Check the two don’t disagree.',
   ].filter(Boolean).join(' ');
 };
