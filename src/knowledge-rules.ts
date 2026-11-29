@@ -199,14 +199,15 @@ export interface Also { topic: string; added: boolean }
  * description that covers more, never less, so a later request about the new rule finds the page. Nothing is added to
  * an off-limits page, or in wording that says what must not be shared, since the index shows it.
  */
-const widenDescription = (text: string, { path, current }: { path: string; current: string | null }): { text: string; also?: Also } => {
+const widenDescription = (text: string, { path, page, current }: { path: string; page: string; current: string | null }): { text: string; also?: Also } => {
   const fields = frontmatter(text)!;
   if (!fields.has('also')) return { text };
   const bare = removeHeaderField(text, 'also');
-  const topic = fields.get('also')!.trim().replace(/[.;]+$/, '');
+  // No backticks: in an index row they name a page.
+  const topic = fields.get('also')!.replace(/`/g, '').trim().replace(/[.;]+$/, '');
   const description = fields.get('description')?.trim();
   if (current === null || !topic || !description || description.toLowerCase().includes(topic.toLowerCase())) return { text: bare };
-  if (isOfflimits(path, fields) || isOfflimits(path, frontmatter(current)) || READS_AS_LIMIT.test(topic)) return { text: bare };
+  if (isOfflimits(path, fields) || isOfflimits(page, frontmatter(current)) || READS_AS_LIMIT.test(topic)) return { text: bare };
   const widened = `${description}; ${topic}`;
   if (topic.length > ALSO_MAX_CHARS || widened.length > WIDENED_MAX_CHARS) return { text: bare, also: { topic, added: false } };
   return { text: setHeaderField(bare, 'description', widened), also: { topic, added: true } };
@@ -219,10 +220,10 @@ const widenDescription = (text: string, { path, current }: { path: string; curre
 export const widenIndexRow = (index: string, page: string, topic: string): string => {
   const words = topic.replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|');
   return index.split('\n').map((line) => {
-    const at = line.trim().startsWith('|') ? line.indexOf(`\`${page}\``) : -1;
-    const end = at === -1 ? -1 : line.lastIndexOf('|', at);
-    if (end === -1 || line.slice(0, end).toLowerCase().includes(words.toLowerCase())) return line;
-    return `${line.slice(0, end).trimEnd()}; ${words} ${line.slice(end)}`;
+    // `| when | `page` | gives |`: only the page's own row, never one that mentions it.
+    const cells = line.split(/(?<!\\)\|/);
+    if (cells.length < 4 || cells[0]!.trim() || cells[2]!.trim() !== `\`${page}\`` || cells[1]!.toLowerCase().includes(words.toLowerCase())) return line;
+    return [cells[0], `${cells[1]!.trimEnd()}; ${words} `, ...cells.slice(2)].join('|');
   }).join('\n');
 };
 
@@ -236,7 +237,7 @@ export const widenIndexRow = (index: string, page: string, topic: string): strin
  * off-limits note's description never repeats its rules, since the index shows it.
  * `filled` lists the values Serra made up, for the owner to see; ones taken from the page for a missing field aren't news.
  */
-export const completeHeader = (text: string, { path, written, current, rewritesFields = false }: { path: string; written: string; current: string | null; rewritesFields?: boolean }): { text: string; filled: { key: string; value: string }[]; kept: { key: string; value: string }[]; also?: Also } => {
+export const completeHeader = (text: string, { path, written, current, page: target = path, rewritesFields = false }: { path: string; written: string; current: string | null; page?: string; rewritesFields?: boolean }): { text: string; filled: { key: string; value: string }[]; kept: { key: string; value: string }[]; also?: Also } => {
   const fields = frontmatter(text);
   if (!fields) return { text, filled: [], kept: [] };
   const page = current === null ? null : frontmatter(current);
@@ -255,7 +256,7 @@ export const completeHeader = (text: string, { path, written, current, rewritesF
   add('written', () => written);
   if (!fields.has('verified')) completed = setHeaderField(completed, 'verified', 'no');
   const own = current === null || rewritesFields ? { text: completed, kept: [] } : keepPageFields(completed, current);
-  const wide = widenDescription(own.text, { path, current: rewritesFields ? null : current });
+  const wide = widenDescription(own.text, { path, page: target, current: rewritesFields ? null : current });
   // In the page template's order, so a filled header reads like any other page's.
   return { text: wide.text === text ? text : alignHeader(wide.text, `---\n${HEADER_ORDER.map((key) => `${key}:`).join('\n')}\n---\n`), filled, kept: own.kept, ...(wide.also ? { also: wide.also } : {}) };
 };

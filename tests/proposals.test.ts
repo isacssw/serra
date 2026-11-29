@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { createKnowledge } from '../src/knowledge.ts';
 import { runCli } from '../src/manage.ts';
-import { completeHeader, frontmatter } from '../src/knowledge-rules.ts';
+import { completeHeader, frontmatter, widenIndexRow } from '../src/knowledge-rules.ts';
 import { createProposals } from '../src/proposals.ts';
 
 /** What the app shows the owner before an approval: the proposal and the page it would change. */
@@ -434,4 +434,13 @@ test('a target dressed up with folders or quotes finds its page; one that names 
   }
   write('proposals/2026-11-18-new.md', addition(['target: ops/releases.md']));
   assert.equal(service.readProposal('2026-11-18-new.md').proposal.missingTarget, undefined, 'a new page may name where it goes');
+});
+
+test('only the page\'s own index row is widened, and an off-limits page known by its name never is', () => {
+  const index = '| `w/rel.md` | releases |\n| hotfix \\| patch | `w/hot.md` | see `w/rel.md` too |\n| releases | `w/rel.md` | the steps |';
+  assert.equal(widenIndexRow(index, 'w/rel.md', 'freezes'), index.replace('| releases |', '| releases; freezes |'));
+  const secret = completeHeader(addition(['also: the `ops/pay.md` days']), { path: 'n.md', page: 'owner/off-limits.md', written: '2026-11-18', current: '---\ntype: rule\ndescription: Role\n---\nOld.\n' });
+  assert.equal(secret.also, undefined);
+  const plain = completeHeader(addition(['also: the `ops/pay.md` days']), { path: 'n.md', written: '2026-11-18', current: '---\ndescription: Role\n---\nOld.\n' });
+  assert.equal(plain.also?.topic, 'the ops/pay.md days');
 });

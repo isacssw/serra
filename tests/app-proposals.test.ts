@@ -253,5 +253,5 @@ test('the review says what approving adds to the index, and when a note names no
   assert.match(alsoLine({ topic: 'release days', added: true })!, /adds “release days”/);
   assert.match(alsoLine({ topic: 'release days', added: false })!, /too long/);
   assert.equal(missingTargetLine(undefined), null);
-  assert.match(missingTargetLine('role')!, /“role”, which isn’t a page/);
+  assert.match(missingTargetLine('role')!, /“role”, which doesn’t exist/);
 });

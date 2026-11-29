@@ -273,7 +273,7 @@ const KNOWLEDGE_BRIEF_UPDATE = 'knowledge-update';
  * never reach it on their own. When a brief still lets the worker approve knowledge, or has no About me section, this
  * puts the shipped brief in `proposed/knowledge-update/` for the owner to review and apply in Brief & policy.
  * Until then, briefs still get About me (fillBrief adds it) and the code still refuses worker approvals.
- * A brief that only predates the note header lines gets those lines swapped in, keeping the rest of the owner's text.
+ * A brief that only predates the note header fields is offered with one bullet added and everything else kept.
  * Returns true when it wrote the proposal.
  */
 export const proposeBriefUpdate = (profileDir: string): boolean => {
@@ -284,27 +284,29 @@ export const proposeBriefUpdate = (profileDir: string): boolean => {
     // Meeting capture (SERRA-62): briefs from before it don't send transcripts to the owner's DM or say how to use meeting decisions.
     || !brief.includes('remember this meeting');
   const dir = join(profileDir, 'proposed', KNOWLEDGE_BRIEF_UPDATE);
-  if (existsSync(dir)) return false;
-  const shipped = readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8');
-  const proposed = outdated ? shipped : withNoteRules(brief, shipped);
-  if (proposed === brief) return false;
+  const waiting = join(dir, 'brief.md');
+  // A whole shipped brief is offered once. An added bullet is redone when the owner has edited the brief since, so
+  // applying it never takes those edits back.
+  if (existsSync(dir) && (outdated || !existsSync(waiting))) return false;
+  const proposed = outdated ? readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8') : withNoteRule(brief);
+  if (proposed === brief || (existsSync(waiting) && readFileSync(waiting, 'utf8') === proposed)) return false;
   mkdirSync(dir, { recursive: true });
-  writeFileAtomic(join(dir, 'brief.md'), proposed);
+  writeFileAtomic(waiting, proposed);
   return true;
 };
 
-/** The shipped brief's two lines on how to write a note, by how each starts. */
-const NOTE_RULES = ['- When {{OWNER_NAME}} corrects you', '- Before you write that proposal'];
+/** The note header fields, as one more bullet for a brief written before its note lines named them. */
+const NOTE_HEADER_RULE = "- A note under `{{PROPOSALS_DIR}}/` needs a header with `type:` (`preference`, `rule`, `decision`, `voice`, `person`, or `offlimits` for what must never be shared), `description:` (one sentence saying when the page matters, naming nothing off-limits), `written:` (today), `verified: no` and `sources:`. With `target:`, write the path exactly as the index does and keep that page's `type:` and `description:`; if your rule is about something the description doesn't mention, add `also:` with a few words naming it (nothing off-limits).";
 
 /**
- * The profile's own brief with those lines as shipped, when it predates the header fields they name. Only those lines
- * change, and only where the brief has them: the rest is the owner's.
+ * The profile's own brief with that bullet added after its note lines, when it never names `also:`. Nothing of the
+ * owner's is changed or removed. Unchanged when the brief has no line about writing notes to put it after.
  */
-const withNoteRules = (brief: string, shipped: string): string => {
+const withNoteRule = (brief: string): string => {
   if (brief.includes('`also:`')) return brief;
-  const lines = shipped.split('\n');
-  return brief.split('\n').map((line) => {
-    const rule = NOTE_RULES.find((start) => line.startsWith(start));
-    return (rule && lines.find((each) => each.startsWith(rule))) || line;
-  }).join('\n');
+  const lines = brief.split('\n');
+  const at = ['- Before you write that proposal', '- When {{OWNER_NAME}} corrects you']
+    .map((start) => lines.findIndex((line) => line.startsWith(start))).find((found) => found !== -1);
+  if (at === undefined) return brief;
+  return lines.toSpliced(at + 1, 0, NOTE_HEADER_RULE).join('\n');
 };

@@ -320,7 +320,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     const { target, folder, missing } = aim(raw);
     // A meeting's stub is not a page: its edits are approved from the meeting's own records.
     const completed: ReturnType<typeof completeHeader> = id.startsWith(`${MEETING_FOLDER}/`) ? { text: raw, filled: [], kept: [] } : completeHeader(raw, {
-      path: id, written: DATED_NAME.exec(basename(id))?.[1] ?? today(statSync(file).mtime), current: target ? readText(target) : null,
+      path: id, written: DATED_NAME.exec(basename(id))?.[1] ?? today(statSync(file).mtime), current: target ? readText(target) : null, ...(target ? { page: target } : {}),
       rewritesFields: sourceOf(id)?.via === 'review',
     });
     return { raw, ...completed, target, folder, missing };

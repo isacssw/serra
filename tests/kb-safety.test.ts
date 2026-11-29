@@ -191,14 +191,22 @@ test('an older brief gets About me anyway, and the shipped brief is proposed for
   assert.equal(proposeBriefUpdate(profileDir), false, 'proposed once');
 });
 
-test('a brief from before the note header lines is offered just those lines, keeping the owner\'s own text', (t) => {
+test('a brief from before the note header fields is offered one added line, with all the owner\'s text kept', (t) => {
   const profileDir = fixture(t);
   const shipped = readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8');
-  const mine = `${shipped.replace(/^(- When \{\{OWNER_NAME\}\} corrects you).*$/m, '$1, write it under `{{PROPOSALS_DIR}}/`.').replace(/^(- Before you write that proposal).*$/m, '$1, check the index.')}\nMy own house rule.\n`;
+  const mine = shipped.replace(/^(- Before you write that proposal).*$/m, '$1, check the index. Always write notes in French.');
   writeFileSync(join(profileDir, 'brief.md'), mine);
+  const offered = () => readFileSync(join(profileDir, 'proposed/knowledge-update/brief.md'), 'utf8').split('\n');
   assert.equal(proposeBriefUpdate(profileDir), true);
-  assert.equal(readFileSync(join(profileDir, 'proposed/knowledge-update/brief.md'), 'utf8'), `${shipped}\nMy own house rule.\n`);
+  const added = offered().filter((line) => !mine.split('\n').includes(line));
+  assert.equal(added.length, 1);
+  assert.match(added[0]!, /add `also:`/);
+  assert.equal(offered().filter((line) => line !== added[0]).join('\n'), mine, 'nothing else changes');
   assert.equal(readFileSync(join(profileDir, 'brief.md'), 'utf8'), mine, 'nothing changes until applied');
+  assert.equal(proposeBriefUpdate(profileDir), false, 'proposed once');
+  writeFileSync(join(profileDir, 'brief.md'), `${mine}My own house rule.\n`);
+  assert.equal(proposeBriefUpdate(profileDir), true);
+  assert.ok(offered().includes('My own house rule.'), 'a later edit is never taken back');
 });
 
 test('approving a page never approves a hand edit to the index along with it', (t) => {

@@ -40,7 +40,7 @@ const command: Command = {
         const others = othersIn(diff.proposal.from);
         if (others) log(`${others} also wrote in the thread this came from: approving it in the app asks you to confirm.`);
         if (diff.also?.added) log(`Approving also adds "${diff.also.topic}" to the page's description and index line.`);
-        if (diff.proposal.missingTarget) log(`Its target "${diff.proposal.missingTarget}" isn't a page: approving would add a second page.`);
+        if (diff.proposal.missingTarget) log(`Its target "${diff.proposal.missingTarget}" doesn't exist: approving would add a new page.`);
         log(`--- proposed: knowledge/proposals/${diff.proposal.path}\n${diff.proposed}`);
         return;
       }
