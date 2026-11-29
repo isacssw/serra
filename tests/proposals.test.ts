@@ -438,7 +438,7 @@ test('a target dressed up with folders or quotes finds its page; one that names 
 
 test('only the page\'s own index row is widened, and an off-limits page known by its name never is', () => {
   const index = '| `w/rel.md` | releases |\n| hotfix \\| patch | `w/hot.md` | see `w/rel.md` too |\n| releases | `w/rel.md` | the steps |';
-  assert.equal(widenIndexRow(index, 'w/rel.md', 'freezes'), index.replace('| releases |', '| releases; freezes |'));
+  assert.equal(widenIndexRow(index, 'w/rel.md', 'freezes'), index.replace('| releases | `', '| releases; freezes | `'));
   const secret = completeHeader(addition(['also: the `ops/pay.md` days']), { path: 'n.md', page: 'owner/off-limits.md', written: '2026-11-18', current: '---\ntype: rule\ndescription: Role\n---\nOld.\n' });
   assert.equal(secret.also, undefined);
   const plain = completeHeader(addition(['also: the `ops/pay.md` days']), { path: 'n.md', written: '2026-11-18', current: '---\ndescription: Role\n---\nOld.\n' });
