@@ -118,7 +118,7 @@ export interface ProposalDiff {
   kept?: { key: string; value: string }[];
   /** For a rewrite of a page approved into since the note was written: what was added and replaced in between, and
    * whether the note is shown brought up to date or only says so. */
-  since?: { added: string[]; removed: string[]; applied: boolean };
+  since?: { added: string[]; removed: string[]; applied: boolean; historyOnly?: boolean };
   /** For a rewrite with `also:`: the words for the page's description and index row, and whether they fit. */
   also?: { topic: string; added: boolean };
 }

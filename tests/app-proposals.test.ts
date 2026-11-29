@@ -257,6 +257,7 @@ test('notices are short: a missing page, and what a changed page keeps or would 
   assert.match(missingTargetLine('role', true)!, /Merge into…$/);
   assert.match(missingTargetLine('role', false)!, /new one\.$/);
   assert.equal(sinceLine(undefined), null);
+  assert.match(sinceLine({ added: ['- Old rule.'], removed: [], applied: false, historyOnly: true })!.text, /remove “Old rule” from the page’s history/);
   assert.deepEqual(sinceLine({ added: ['- Ships on Tuesday.'], removed: [], applied: true }),
     { text: 'Added to the page after this note was written: “Ships on Tuesday”. Approving keeps it.', warn: false });
   assert.equal(sinceLine({ added: ['- A.', '- B.', '- C.'], removed: ['- D.'], applied: false })!.text,
@@ -267,7 +268,7 @@ test('a long diff folds what did not change, and an offered brief says in plain 
   const lines = Array.from({ length: 10 }, (_, at) => `line ${at}`);
   const folded = foldRows(diffRows(lines.join('\n'), [...lines.slice(0, 5), 'new', ...lines.slice(5)].join('\n')), 2);
   assert.deepEqual(folded.map((row) => ('gap' in row ? [row.from, row.gap] : row.proposed?.text)), [[0, 3], 'line 3', 'line 4', 'new', 'line 5', 'line 6', [8, 3]]);
-  assert.deepEqual(briefSummary('a', 'a\n- add `also:`', true), ['Only adds to your brief. Nothing is removed.', 'Your bot will fill in each note’s details, including words that help find the page later.']);
+  assert.deepEqual(briefSummary('a', 'a\n- add `also:`', true), ['Only adds to your brief. Nothing is removed.', 'Your bot will include the details each note needs. When a rule adds a new topic to an existing page, it will suggest words to help find it.']);
   assert.deepEqual(briefSummary('a', 'a\n- add `also:`', false), ['Only adds to your brief. Nothing is removed.']);
   assert.deepEqual(briefSummary('a\nb', 'b\na', true), [], 'a reorder is not an addition');
   assert.match(briefSummary('a', 'b', false)[0]!, /^Removes or rewrites/);

@@ -244,8 +244,9 @@ const quoteRules = (lines: string[]): string => {
  * What changed in a note's page since it was written, or null. `warn` when approving as shown would undo some of it;
  * otherwise Serra has already added it, and the line only says so.
  */
-export const sinceLine = (since: { added: string[]; removed: string[]; applied: boolean } | undefined): { text: string; warn: boolean } | null => {
+export const sinceLine = (since: { added: string[]; removed: string[]; applied: boolean; historyOnly?: boolean } | undefined): { text: string; warn: boolean } | null => {
   if (!since) return null;
+  if (since.historyOnly) return { text: `Page changed since. Approving would remove ${quoteRules(since.added)} from the page’s history. Use Merge into… to keep it.`, warn: true };
   if (since.applied) return { text: `Added to the page after this note was written: ${quoteRules(since.added)}. Approving keeps ${since.added.length === 1 ? 'it' : 'them'}.`, warn: false };
   const undoes = [
     since.added.length ? `drop ${quoteRules(since.added)}` : '',
@@ -298,7 +299,7 @@ export const briefSummary = (current: string, proposed: string, knowledgeUpdate:
   const added = rows.flatMap((row) => (row.proposed?.kind === 'added' ? [row.proposed.text] : [])).join('\n');
   return [
     stats.removed ? 'Removes or rewrites some lines of your brief. Check the red lines.' : stats.added && !stats.moved ? 'Only adds to your brief. Nothing is removed.' : '',
-    knowledgeUpdate && added.includes('`also:`') ? 'Your bot will fill in each note’s details, including words that help find the page later.' : '',
+    knowledgeUpdate && added.includes('`also:`') ? 'Your bot will include the details each note needs. When a rule adds a new topic to an existing page, it will suggest words to help find it.' : '',
     knowledgeUpdate && added.includes('lasting fact') ? 'Your bot will also write a note, even if you don’t ask, when you state a lasting fact about your role, duties, ownership or working hours, never anything temporary or private. Every note waits for your approval.' : '',
   ].filter(Boolean);
 };

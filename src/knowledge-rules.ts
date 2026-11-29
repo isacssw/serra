@@ -285,7 +285,7 @@ export interface PageChange {
 }
 
 /** What a note is shown with because its page changed since; `applied` false when Serra only says it. */
-export interface Since { added: string[]; removed: string[]; applied: boolean }
+export interface Since { added: string[]; removed: string[]; applied: boolean; historyOnly?: boolean }
 
 /** A line as a rule, whatever its list marker, spacing or case. */
 const ruleKey = (line: string): string => line.trim().replace(/^([-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').toLowerCase();
@@ -340,7 +340,8 @@ export const carryNewer = (text: string, change: PageChange, current: string): {
   const history = change.history.filter((line) => ruleKeys(is.old).has(ruleKey(line)) && !ruleKeys(mine.old).has(ruleKey(line)));
   if (!added.length && !removed.length && !history.length) return { text };
   // History alone is named only when no rule changed: listed beside one, the same words read as both dropped and back.
-  const shown = { added: added.length || removed.length ? added.map(({ line }) => line) : history, removed };
+  const historyOnly = !added.length && !removed.length;
+  const shown = { added: historyOnly ? history : added.map(({ line }) => line), removed, ...(historyOnly ? { historyOnly } : {}) };
 
   const headings = (lines: string[]): string[] => lines.filter(isHeading).map((line) => line.trim());
   const [ours, theirs] = [headings(mine.now), headings(is.now)];
