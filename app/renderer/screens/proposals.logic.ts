@@ -230,18 +230,13 @@ export const sinceLine = (since: { added: string[]; removed: string[]; applied: 
   const removed = since.removed.length ? quoted(since.removed) : '';
   if (!since.applied) {
     return [
-      'This page changed since the note was written, and approving it as shown undoes that.',
+      'This page changed since the note was written, and approving the note as shown would undo some of that.',
       added ? `It would drop ${added}.` : '',
       removed ? `It would bring back ${removed}.` : '',
       'Use Merge into… to keep both.',
     ].filter(Boolean).join(' ');
   }
-  return [
-    'This page changed since the note was written.',
-    added ? `It now also keeps ${added}.` : '',
-    removed ? `It leaves out ${removed}, replaced since.` : '',
-    'Check the two don’t disagree.',
-  ].filter(Boolean).join(' ');
+  return `This page changed since the note was written. It now also keeps ${added}. Check the two don’t disagree.`;
 };
 
 /** What approving adds to the page's description and index line, or why it adds nothing, or null. */
