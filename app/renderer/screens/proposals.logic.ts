@@ -222,6 +222,18 @@ export const promoteProposalAction: Action = {
 export const othersConfirmText = (others: string): string =>
   `${others} wrote in the thread this note came from, so it may hold their words, not yours. Approving makes it what your bot knows.`;
 
+/** What a note now keeps and leaves out because its page was approved into since it was written, or null. */
+export const sinceLine = (since: { added: string[]; removed: string[] } | undefined): string | null => {
+  if (!since) return null;
+  const quoted = (lines: string[]): string => lines.map((line) => `“${line.trim().replace(/^([-*]|\d+\.)\s+/, '')}”`).join(', ');
+  return [
+    'This page changed since the note was written.',
+    since.added.length ? `It now also keeps ${quoted(since.added)}.` : '',
+    since.removed.length ? `It leaves out ${quoted(since.removed)}, replaced since.` : '',
+    'Check the two don’t disagree.',
+  ].filter(Boolean).join(' ');
+};
+
 /** What approving adds to the page's description and index line, or why it adds nothing, or null. */
 export const alsoLine = (also: { topic: string; added: boolean } | undefined): string | null => {
   if (!also) return null;

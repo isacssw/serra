@@ -8,7 +8,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
   changeSummary, dateLabel, defaultFolder, diffRows, diffStats, folderLabel, folderOf, groupByDate, nextSelection, pendingLabel, proposalBody, proposalTitle,
-  withoutTarget, filledLine, keptLine, alsoLine, missingTargetLine, othersConfirmText, sourceLine,
+  withoutTarget, filledLine, keptLine, alsoLine, missingTargetLine, sinceLine, othersConfirmText, sourceLine,
 } from '../app/renderer/screens/proposals.logic.ts';
 import type { Proposal } from '../src/contracts.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
@@ -254,4 +254,10 @@ test('the review says what approving adds to the index, and when a note names no
   assert.match(alsoLine({ topic: 'release days', added: false })!, /too long/);
   assert.equal(missingTargetLine(undefined), null);
   assert.match(missingTargetLine('role')!, /“role”, which doesn’t exist/);
+});
+
+test('the review says what a note keeps because its page changed since', () => {
+  assert.equal(sinceLine(undefined), null);
+  assert.equal(sinceLine({ added: ['- Ships on Tuesday.'], removed: [] }),
+    'This page changed since the note was written. It now also keeps “Ships on Tuesday.”. Check the two don’t disagree.');
 });

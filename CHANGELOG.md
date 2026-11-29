@@ -4,6 +4,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: with two notes waiting for the same page, approving the second could silently remove what the first had just added. The second's review now keeps it and says so.
 - Fixed: a rule added to an existing page could go unread, because the index line the bot searches never changed. The review now shows the words it adds to the page's description and index line.
 - Fixed: a note naming a page that doesn't exist was quietly added as a second page; the review now says so.
 - Brief & policy offers a profile with an older brief one added line about writing notes, changing nothing else.

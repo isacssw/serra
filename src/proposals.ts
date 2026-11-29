@@ -8,7 +8,7 @@ import { insideKnowledge, knowledgePagePath, offlimitsBudgetAfter } from './know
 import { createJournal } from './knowledge-journal.ts';
 import { withKnowledgeLock } from './knowledge-lock.ts';
 import { isArrayOf, isBoolean, isOneOf, isOptional, isRecord, isString, isStringOrNull, readJsonFile, readJsonOrNull } from './lib/guards.ts';
-import { alignHeader, ARCHIVE_DIR, completeHeader, DATE, frontmatter, INDEX_MAX_LINES, isOfflimits, lineCount, NOT_PAGES, othersIn, pageProblems, PROPOSALS_DIR, removeHeaderField, setHeaderField, widenIndexRow } from './knowledge-rules.ts';
+import { alignHeader, ARCHIVE_DIR, carryNewer, completeHeader, DATE, frontmatter, INDEX_MAX_LINES, isOfflimits, lineCount, NOT_PAGES, othersIn, pageProblems, PROPOSALS_DIR, removeHeaderField, setHeaderField, widenIndexRow } from './knowledge-rules.ts';
 
 /**
  * The owner's review queue for `knowledge/proposals/`: list, read, promote, merge, discard and undo.
@@ -37,6 +37,15 @@ export interface FileChange {
 
 /** The file Serra writes in a thread's proposals folder to say who started that thread. Not a proposal. */
 const PROPOSAL_SOURCE_FILE = '.from.json';
+
+/**
+ * In `proposals/`: for a waiting note whose page was approved into since, the page as it was before, so the note's
+ * review can keep what came in between. Not a proposal.
+ */
+const OVERTAKEN_FILE = '.overtaken.json';
+type Overtaken = Record<string, { page: string; base: string }>;
+const isOvertaken = (value: unknown): value is Overtaken =>
+  isRecord(value) && Object.values(value).every((entry) => isRecord(entry) && isString(entry.page) && isString(entry.base));
 
 /** The folder under knowledge/proposals/ a Slack thread's worker writes to. */
 export const threadProposalsFolder = (channel: string, threadTs: string): string => `from-slack/${channel}-${threadTs.replace(/\D/g, '-')}`;
@@ -314,6 +323,18 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
    * and a rewrite's page keeping its own type and description (`completeHeader`).
    * Both come from the files alone (an undated name takes the file's own date), so it reads the same until one changes.
    */
+  const overtaken = (): Overtaken => readJsonOrNull(join(proposalsRoot, OVERTAKEN_FILE), isOvertaken) ?? {};
+
+  /** Remember `before` for the other notes waiting to rewrite `page`, keeping the oldest version each one missed. */
+  const markOvertaken = (approved: string, page: string, before: string): void => {
+    const marks = overtaken();
+    const waiting = proposalIds().filter((id) => id !== approved && marks[id]?.page !== page
+      && !id.startsWith(`${MEETING_FOLDER}/`) && aim(readFileSync(join(proposalsRoot, id), 'utf8')).target === page);
+    if (!waiting.length) return;
+    for (const id of waiting) marks[id] = { page, base: before };
+    writeFileAtomic(join(proposalsRoot, OVERTAKEN_FILE), JSON.stringify(marks, null, 2) + '\n', { mode: 0o600 });
+  };
+
   const note = (id: string) => {
     const file = join(proposalsRoot, id);
     const raw = readFileSync(file, 'utf8');
@@ -323,7 +344,10 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
       path: id, written: DATED_NAME.exec(basename(id))?.[1] ?? today(statSync(file).mtime), current: target ? readText(target) : null, ...(target ? { page: target } : {}),
       rewritesFields: sourceOf(id)?.via === 'review',
     });
-    return { raw, ...completed, target, folder, missing };
+    const mark = overtaken()[id];
+    const current = mark && mark.page === target ? readText(mark.page) : null;
+    const carried = current === null ? { text: completed.text } : carryNewer(completed.text, mark!.base, current);
+    return { raw, ...completed, ...carried, target, folder, missing };
   };
 
   const describe = (id: string): Proposal => {
@@ -401,7 +425,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
   const readProposal = (id: string): ProposalDiff => {
     proposalPath(id);
     const proposal = describe(id);
-    const { text, filled, kept, also } = note(id);
+    const { text, filled, kept, also, since } = note(id);
     return {
       proposal,
       current: proposal.target ? readText(proposal.target) : null,
@@ -409,6 +433,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
       ...(filled.length > 0 ? { filled } : {}),
       ...(kept.length > 0 ? { kept } : {}),
       ...(also ? { also } : {}),
+      ...(since ? { since } : {}),
     };
   };
 
@@ -502,6 +527,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     }
 
     checkNoDrift([destination, ...(indexChanges ? ['index.md'] : [])]);
+    if (current !== null) markOvertaken(id.replace(/^\.\//, ''), destination, current);
     return apply('promote', id, destination, [
       { path: destination, before: current, after: page },
       ...(indexChanges ? [{ path: 'index.md', before: indexBefore, after: indexAfter }] : []),
@@ -550,6 +576,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     const indexAfter = indexBefore === null || named !== target ? indexBefore : indexWith(indexBefore, target, merged, also);
     const indexChanges = indexBefore !== null && indexAfter !== indexBefore;
     checkNoDrift([target, ...(indexChanges ? ['index.md'] : [])]);
+    markOvertaken(id, target, current);
     return apply('merge', id, target, [
       { path: target, before: current, after: merged },
       ...(indexChanges ? [{ path: 'index.md', before: indexBefore, after: indexAfter }] : []),

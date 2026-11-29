@@ -116,6 +116,8 @@ export interface ProposalDiff {
   filled?: { key: string; value: string }[];
   /** For a rewrite: what the note had in the fields where the page kept its own value. */
   kept?: { key: string; value: string }[];
+  /** For a rewrite of a page approved into since the note was written: the lines it now keeps, and leaves out. */
+  since?: { added: string[]; removed: string[] };
   /** For a rewrite with `also:`: the words for the page's description and index row, and whether they fit. */
   also?: { topic: string; added: boolean };
 }
