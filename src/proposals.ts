@@ -382,7 +382,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
 
   /** The index after approving `page`'s rewrite: its row gets the words the description gained. */
   const indexWith = (index: string, page: string, written: string, also: { topic: string; added: boolean } | undefined): string => (
-    also?.added && frontmatter(written)?.get('description')?.includes(also.topic) ? widenIndexRow(index, page, also.topic) : index);
+    also?.added && !isOfflimits(page, frontmatter(written)) && frontmatter(written)?.get('description')?.includes(also.topic) ? widenIndexRow(index, page, also.topic) : index);
 
   const checkNoDrift = (paths: string[]): void => {
     const { changed, removed } = journal.drift();

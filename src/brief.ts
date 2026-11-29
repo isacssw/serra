@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { codeRoot, writeFileAtomic, type Config } from './config.ts';
 import type { BriefKnowledge } from './knowledge.ts';
@@ -244,6 +244,8 @@ export const createBriefService = ({ profileDir, backupDir, now = () => new Date
    */
   const applyProposed = (name: string): string => {
     const dir = proposalDir(name);
+    // An offered line is the owner's brief plus that line: redone, and looked at again, when the brief changed since.
+    if (name === KNOWLEDGE_BRIEF_UPDATE && proposeBriefUpdate(profileDir)) throw new Error('Your brief changed since this was offered. Look at the update again, then apply it.');
     const proposed = readProposed(name);
     const documents = Object.keys(proposed) as BriefDocumentName[];
     if (!documents.length) throw new Error(`Proposal ${name} has no brief.md or policy.md.`);
@@ -289,6 +291,8 @@ export const proposeBriefUpdate = (profileDir: string): boolean => {
   // applying it never takes those edits back.
   if (existsSync(dir) && (outdated || !existsSync(waiting))) return false;
   const proposed = outdated ? readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8') : withNoteRule(brief);
+  // Nothing left to offer: an old copy would only take the owner's edits back.
+  if (proposed === brief) rmSync(dir, { recursive: true, force: true });
   if (proposed === brief || (existsSync(waiting) && readFileSync(waiting, 'utf8') === proposed)) return false;
   mkdirSync(dir, { recursive: true });
   writeFileAtomic(waiting, proposed);

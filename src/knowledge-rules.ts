@@ -214,16 +214,19 @@ const widenDescription = (text: string, { path, page, current }: { path: string;
 };
 
 /**
- * `index` with `topic` added to the "When the request" cell of `page`'s row, which otherwise stays as the owner has
- * it. Unchanged when the page has no row or the cell already says it.
+ * `index` with `topic` added to the "When the request" cell of `page`'s row (the one before the page, or after it in a
+ * row that starts with the page), which otherwise stays as the owner has it. Only the page's own row: one whose sole
+ * page cell is this page. Unchanged when there is none or the cell already says it.
  */
 export const widenIndexRow = (index: string, page: string, topic: string): string => {
   const words = topic.replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|');
   return index.split('\n').map((line) => {
-    // `| when | `page` | gives |`: only the page's own row, never one that mentions it.
     const cells = line.split(/(?<!\\)\|/);
-    if (cells.length < 4 || cells[0]!.trim() || cells[2]!.trim() !== `\`${page}\`` || cells[1]!.toLowerCase().includes(words.toLowerCase())) return line;
-    return [cells[0], `${cells[1]!.trimEnd()}; ${words} `, ...cells.slice(2)].join('|');
+    const pages = cells.flatMap((cell, at) => (/^\s*`[^`\s]+\.md`\s*$/.test(cell) ? [at] : []));
+    if (cells.length < 4 || cells[0]!.trim() || pages.length !== 1 || cells[pages[0]!]!.trim() !== `\`${page}\``) return line;
+    const at = pages[0]! > 1 ? pages[0]! - 1 : pages[0]! + 1;
+    if (cells[at]!.toLowerCase().includes(words.toLowerCase())) return line;
+    return cells.map((cell, column) => (column === at ? `${cell.trimEnd()}; ${words} ` : cell)).join('|');
   }).join('\n');
 };
 

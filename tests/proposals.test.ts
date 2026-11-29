@@ -438,9 +438,19 @@ test('a target dressed up with folders or quotes finds its page; one that names 
 
 test('only the page\'s own index row is widened, and an off-limits page known by its name never is', () => {
   const index = '| `w/rel.md` | releases |\n| hotfix \\| patch | `w/hot.md` | see `w/rel.md` too |\n| releases | `w/rel.md` | the steps |';
-  assert.equal(widenIndexRow(index, 'w/rel.md', 'freezes'), index.replace('| releases | `', '| releases; freezes | `'));
+  assert.equal(widenIndexRow(index, 'w/rel.md', 'freezes'), index.replace('| releases | `', '| releases; freezes | `').replace('| `w/rel.md` | releases |', '| `w/rel.md` | releases; freezes |'));
+  assert.equal(widenIndexRow('| `w/rel.md` | releases |', 'w/rel.md', 'freezes'), '| `w/rel.md` | releases; freezes |');
   const secret = completeHeader(addition(['also: the `ops/pay.md` days']), { path: 'n.md', page: 'owner/off-limits.md', written: '2026-11-18', current: '---\ntype: rule\ndescription: Role\n---\nOld.\n' });
   assert.equal(secret.also, undefined);
   const plain = completeHeader(addition(['also: the `ops/pay.md` days']), { path: 'n.md', written: '2026-11-18', current: '---\ndescription: Role\n---\nOld.\n' });
   assert.equal(plain.also?.topic, 'the ops/pay.md days');
+});
+
+test('a merge the owner turns off-limits adds nothing to the index', (t) => {
+  const { write, read, service } = profile(t);
+  write('proposals/2026-11-18-friday.md', addition(['target: owner/role.md', 'also: release days']));
+  const index = read('index.md');
+  const reviewed = shown(service, '2026-11-18-friday.md');
+  service.mergeProposal('2026-11-18-friday.md', { into: 'owner/role.md', reviewed, text: reviewed.proposal.replace('type: preference', 'type: offlimits') });
+  assert.equal(read('index.md'), index);
 });

@@ -13,7 +13,7 @@ import { readKnowledgeUse } from '../src/knowledge-usage.ts';
 import { codeRoot } from '../src/config.ts';
 import { createKnowledge } from '../src/knowledge.ts';
 import { createProposals, addThreadSpeakers, stampProposalsFolder } from '../src/proposals.ts';
-import { proposeBriefUpdate } from '../src/brief.ts';
+import { createBriefService, proposeBriefUpdate } from '../src/brief.ts';
 import { fakeClock, type FakeClock } from './fakes/clock.ts';
 import { createFakeSlack, slackError } from './fakes/slack.ts';
 import { slackChat } from './fakes/chat.ts';
@@ -205,8 +205,12 @@ test('a brief from before the note header fields is offered one added line, with
   assert.equal(readFileSync(join(profileDir, 'brief.md'), 'utf8'), mine, 'nothing changes until applied');
   assert.equal(proposeBriefUpdate(profileDir), false, 'proposed once');
   writeFileSync(join(profileDir, 'brief.md'), `${mine}My own house rule.\n`);
-  assert.equal(proposeBriefUpdate(profileDir), true);
+  const service = createBriefService({ profileDir });
+  assert.throws(() => service.applyProposed('knowledge-update'), /changed since this was offered/);
   assert.ok(offered().includes('My own house rule.'), 'a later edit is never taken back');
+  service.applyProposed('knowledge-update');
+  assert.match(readFileSync(join(profileDir, 'brief.md'), 'utf8'), /add `also:`[\s\S]*My own house rule\./);
+  assert.equal(proposeBriefUpdate(profileDir), false);
 });
 
 test('approving a page never approves a hand edit to the index along with it', (t) => {
