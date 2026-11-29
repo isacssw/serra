@@ -1,7 +1,7 @@
 // The rules a knowledge page must follow, as pure functions with no Node imports. The service (`knowledge.ts`), the
 // proposals queue, `pnpm knowledge` and the app's page editor all use these, so the editor blocks a save with exactly
 // the message the service would refuse it with.
-import type { PageBadge } from './contracts.ts';
+import type { PageBadge, ProposalSource } from './contracts.ts';
 
 /** The index rides in every brief, so its size is a cost every job pays. */
 export const INDEX_MAX_LINES = 60;
@@ -218,4 +218,14 @@ export const completeHeader = (text: string, { path, written, current, rewritesF
   const own = current === null || rewritesFields ? { text: completed, kept: [] } : keepPageFields(completed, current);
   // In the page template's order, so a filled header reads like any other page's.
   return { text: own.text === text ? text : alignHeader(own.text, `---\n${HEADER_ORDER.map((key) => `${key}:`).join('\n')}\n---\n`), filled, kept: own.kept };
+};
+
+/**
+ * Who besides the owner wrote in the chat thread a note came from, as one phrase, or null. Serra can't tell whose
+ * words the worker wrote down, so approving such a note takes the owner's separate yes.
+ */
+export const othersIn = (from: ProposalSource | undefined): string | null => {
+  if (from?.via !== 'slack') return null;
+  const names = [...new Set([...(from.owner ? [] : [from.who]), ...(from.others ?? [])])];
+  return names.length ? names.join(', ') : null;
 };

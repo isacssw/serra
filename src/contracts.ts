@@ -90,6 +90,8 @@ export interface ProposalSource {
   who: string;
   /** Whether that person is the owner. */
   owner: boolean;
+  /** Everyone besides the owner and the starter who wrote in the thread, as the chat names them. */
+  others?: string[];
   /**
    * Where: "Slack", "the app", a meeting the owner sent (SERRA-62), whose edits have their own approval call, or the
    * weekly knowledge review, which only rewrites the owner's own pages.

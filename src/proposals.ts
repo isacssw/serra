@@ -8,7 +8,7 @@ import { insideKnowledge, knowledgePagePath, offlimitsBudgetAfter } from './know
 import { createJournal } from './knowledge-journal.ts';
 import { withKnowledgeLock } from './knowledge-lock.ts';
 import { isArrayOf, isBoolean, isOneOf, isOptional, isRecord, isString, isStringOrNull, readJsonFile, readJsonOrNull } from './lib/guards.ts';
-import { alignHeader, ARCHIVE_DIR, completeHeader, DATE, frontmatter, INDEX_MAX_LINES, isOfflimits, lineCount, NOT_PAGES, pageProblems, PROPOSALS_DIR, removeHeaderField, setHeaderField } from './knowledge-rules.ts';
+import { alignHeader, ARCHIVE_DIR, completeHeader, DATE, frontmatter, INDEX_MAX_LINES, isOfflimits, lineCount, NOT_PAGES, othersIn, pageProblems, PROPOSALS_DIR, removeHeaderField, setHeaderField } from './knowledge-rules.ts';
 
 /**
  * The owner's review queue for `knowledge/proposals/`: list, read, promote, merge, discard and undo.
@@ -44,11 +44,31 @@ export const APP_PROPOSALS_FOLDER = 'from-app';
 /** Where a meeting's edits wait, one folder per meeting (meeting-store.ts). */
 const MEETING_FOLDER = 'from-meeting';
 
-/** Stamp a proposals folder with who started the thread that writes to it. Written by Serra, before the worker starts. */
-export const stampProposalsFolder = (knowledgeDir: string, folder: string, source: ProposalSource): void => {
-  const dir = join(knowledgeDir, PROPOSALS_DIR, folder);
+/** A folder's stamp as written, or null. */
+const readStamp = (dir: string): ProposalSource | null => readJsonOrNull(join(dir, PROPOSAL_SOURCE_FILE), isProposalSource);
+
+const writeStamp = (dir: string, source: ProposalSource): void => {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileAtomic(join(dir, PROPOSAL_SOURCE_FILE), JSON.stringify(source, null, 2) + '\n', { mode: 0o600 });
+};
+
+/**
+ * Stamp a proposals folder with who started the thread that writes to it, and who else wrote there. Written by Serra,
+ * before the worker starts. A thread stamped again keeps everyone it already named: their words are still in the folder.
+ */
+export const stampProposalsFolder = (knowledgeDir: string, folder: string, source: ProposalSource): void => {
+  const dir = join(knowledgeDir, PROPOSALS_DIR, folder);
+  const before = readStamp(dir);
+  const others = [...new Set([...(before && !before.owner ? [before.who] : []), ...(before?.others ?? []), ...(source.others ?? [])])];
+  writeStamp(dir, { ...source, ...(others.length ? { others } : {}) });
+};
+
+/** Record that someone besides the owner wrote in a stamped thread, before their words reach its worker. */
+export const addThreadSpeaker = (knowledgeDir: string, folder: string, name: string): void => {
+  const dir = join(knowledgeDir, PROPOSALS_DIR, folder);
+  const stamp = readStamp(dir);
+  if (!stamp || stamp.others?.includes(name) || (!stamp.owner && stamp.who === name)) return;
+  writeStamp(dir, { ...stamp, others: [...(stamp.others ?? []), name] });
 };
 
 /** What a promote, merge or discard did, and everything `undoProposalChange` needs to reverse it. */
@@ -76,7 +96,8 @@ const isProposalChange = (value: unknown): value is ProposalChange =>
 
 /** A folder's `.from.json` stamp. */
 const isProposalSource = (value: unknown): value is ProposalSource =>
-  isRecord(value) && isString(value.who) && isBoolean(value.owner) && isOneOf('slack', 'app', 'review')(value.via) && isOptional(isString)(value.link);
+  isRecord(value) && isString(value.who) && isBoolean(value.owner) && isOneOf('slack', 'app', 'review')(value.via) && isOptional(isString)(value.link)
+  && isOptional(isArrayOf(isString))(value.others);
 
 /** What the owner was shown when they approved: the proposal's text, and which page it changes and its text then. */
 export interface Reviewed {
@@ -85,6 +106,8 @@ export interface Reviewed {
   path: string | null;
   /** That page's text as shown, or null when it didn't exist. */
   page: string | null;
+  /** The other people in the note's thread (`othersIn`), when the owner confirmed approving it anyway. */
+  others?: string;
 }
 
 export interface PromoteOptions {
@@ -246,9 +269,9 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
       const item = fields?.get('item')?.trim();
       return meeting && item ? { who: 'a meeting', owner: false, via: 'meeting', meeting: { id: meeting, item } } : { who: 'unknown', owner: false, via: 'meeting' };
     }
-    const stamp = readJsonOrNull(join(proposalsRoot, folder, PROPOSAL_SOURCE_FILE), isProposalSource);
+    const stamp = readStamp(join(proposalsRoot, folder));
     if (!stamp) return undefined;
-    return { who: stamp.who, owner: stamp.owner, via: stamp.via, ...(stamp.link !== undefined ? { link: stamp.link } : {}) };
+    return { who: stamp.who, owner: stamp.owner, via: stamp.via, ...(stamp.link !== undefined ? { link: stamp.link } : {}), ...(stamp.others?.length ? { others: stamp.others } : {}) };
   };
 
   /** Where a note's `target:` points: an existing page, or the folder a new one asks to go in. */
@@ -329,6 +352,14 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
       throw new Error(`${page} changed since you reviewed this proposal. Look at the refreshed diff, then approve it again.`);
     }
   };
+  /** A note from a thread others wrote in needs the owner's yes for exactly those people, on top of the review. */
+  const checkOthers = (id: string, reviewed: Reviewed): void => {
+    const others = othersIn(sourceOf(id));
+    if (others !== null && reviewed.others !== others) {
+      throw new Error(`${others} also wrote in the thread this note came from. Approve it in the app and confirm it there.`);
+    }
+  };
+
   const checkNoDrift = (paths: string[]): void => {
     const { changed, removed } = journal.drift();
     const drifted = paths.filter((path) => changed.includes(path) || removed.includes(path));
@@ -420,6 +451,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
       throw new Error(`You reviewed this proposal as a change to ${reviewed.path}, which is gone now. Look at it again.`);
     }
     checkReviewed(text, reviewed, destination, current);
+    checkOthers(id, reviewed);
 
     const at = today(now());
     // The text the owner reviewed, which checkReviewed found unchanged: not a second read that could differ.
@@ -471,6 +503,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     }
     const { raw, text: completed } = note(id);
     checkReviewed(completed, reviewed, target, current);
+    checkOthers(id, reviewed);
     const proposed = reviewed.proposal;
     // The merge dialog's starting text keeps both the old page and the proposal: merging it unchanged is the old append.
     if (text !== undefined && named !== target && text.trim() === `${current.trimEnd()}\n\n${body(proposed).trim()}`.trim()) {

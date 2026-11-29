@@ -8,7 +8,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
   changeSummary, dateLabel, defaultFolder, diffRows, diffStats, folderLabel, folderOf, groupByDate, nextSelection, pendingLabel, proposalBody, proposalTitle,
-  withoutTarget, filledLine, keptLine,
+  withoutTarget, filledLine, keptLine, othersConfirmText, sourceLine,
 } from '../app/renderer/screens/proposals.logic.ts';
 import type { Proposal } from '../src/contracts.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
@@ -240,4 +240,10 @@ test('the review says what a rewrite had where the page kept its own value', () 
   assert.equal(keptLine(undefined), null);
   assert.equal(keptLine([{ key: 'description', value: 'Releases only' }]),
     'The page keeps its own description. The note had description “Releases only”. To change it, edit the page after approving.');
+});
+
+test('a note from a thread others wrote in names them, and asks again before approving', () => {
+  assert.deepEqual(sourceLine({ who: 'Alex (your owner)', owner: true, via: 'slack', others: ['Sam'] }), { text: 'From your Slack thread, where Sam also wrote', careful: true });
+  assert.deepEqual(sourceLine({ who: 'Sam', owner: false, via: 'slack', others: ['Priya'] }), { text: 'From Sam\u2019s thread, where Priya also wrote', careful: true });
+  assert.match(othersConfirmText('Sam'), /^Sam wrote in the thread/);
 });

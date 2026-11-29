@@ -2,7 +2,7 @@
 // Pure data and functions: imported by `node --test` as well as the renderer.
 import type { Proposal, ProposalSource } from '../../../src/contracts.ts';
 import type { Action } from '../commands/registry.ts';
-import { removeHeaderField } from '../../../src/knowledge-rules.ts';
+import { removeHeaderField, othersIn } from '../../../src/knowledge-rules.ts';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -218,6 +218,10 @@ export const promoteProposalAction: Action = {
   },
 };
 
+/** What the separate yes for a note from a thread others wrote in says. */
+export const othersConfirmText = (others: string): string =>
+  `${others} wrote in the thread this note came from, so it may hold their words, not yours. Approving makes it what your bot knows.`;
+
 /** The header values Serra filled in for a note that left them out, in one line, or null when it filled none. */
 export const filledLine = (filled: readonly { key: string; value: string }[] | undefined): string | null => {
   if (!filled?.length) return null;
@@ -290,8 +294,10 @@ export const changeSummary = (current: string | null, proposed: string): { kind:
 export const sourceLine = (from: ProposalSource | undefined): { text: string; careful: boolean } | null => {
   if (!from) return null;
   if (from.via === 'review') return { text: 'Weekly review', careful: false };
-  if (from.owner) return { text: from.via === 'app' ? 'From your task' : 'From your Slack thread', careful: false };
-  return { text: `From ${from.who}\u2019s thread`, careful: true };
+  const others = othersIn(from);
+  if (from.owner) return others ? { text: `From your Slack thread, where ${others} also wrote`, careful: true } : { text: from.via === 'app' ? 'From your task' : 'From your Slack thread', careful: false };
+  const rest = from.others?.filter((name) => name !== from.who) ?? [];
+  return { text: `From ${from.who}\u2019s thread${rest.length ? `, where ${rest.join(', ')} also wrote` : ''}`, careful: true };
 };
 
 /** The proposal's one meta line, empty parts left out: "From your task · Nov 25". What it changes is on its list row. */

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { Command } from '../manage.ts';
+import { othersIn } from '../knowledge-rules.ts';
 import { createProposals } from '../proposals.ts';
 
 const USAGE = [
@@ -36,6 +37,8 @@ const command: Command = {
         log(diff.current === null ? '(new page)' : `--- current: knowledge/${diff.proposal.target}\n${diff.current}`);
         if (diff.filled) log(`Serra filled in what the file leaves out: ${diff.filled.map(({ key }) => key).join(', ')}.`);
         if (diff.kept) log(`The page keeps its own ${diff.kept.map(({ key }) => key).join(' and ')}, not the file's.`);
+        const others = othersIn(diff.proposal.from);
+        if (others) log(`${others} also wrote in the thread this came from: approving it in the app asks you to confirm.`);
         log(`--- proposed: knowledge/proposals/${diff.proposal.path}\n${diff.proposed}`);
         return;
       }

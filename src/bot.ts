@@ -7,7 +7,7 @@ import { kindOf } from './chat/connection.ts';
 import type { Deliver, Delivery, Refused } from './chat/deliver.ts';
 import { freshStale, mayFollowOwner, refuseCopyPress, STALE_COPY_RETRY_MS, type StaleCopy } from './chat/mirrors.ts';
 import { MAX_ATTACHMENTS, MessageGone, type Audience as Visibility, type ChatPort, type InboundText, type InPlaceOf, type MessageRef, type Notice, type OwnerNotify, type PersonId, type SetupProblem, type Target, type WorkerOut, t3LinkOf } from './chat/port.ts';
-import { stampProposalsFolder, threadProposalsFolder } from './proposals.ts';
+import { addThreadSpeaker, stampProposalsFolder, threadProposalsFolder } from './proposals.ts';
 import type { BriefKnowledge } from './knowledge.ts';
 import { revokedAt, type Heard } from './hearing.ts';
 import type { Config, MessageTrigger } from './config.ts';
@@ -222,7 +222,8 @@ export const createBot = ({
    * request arrives with its discussion. When too long, the oldest are dropped and the cut is stated.
    */
   /** `withoutBot`: leave out this bot's own messages (a fresh session after knowledge was taken back). */
-  const threadContext = async (msg: IncomingMessage, { withoutBot = false }: { withoutBot?: boolean } = {}): Promise<string> => {
+  /** `others` collects everyone besides the owner and the bot whose earlier message the worker may read. */
+  const threadContext = async (msg: IncomingMessage, { withoutBot = false, others }: { withoutBot?: boolean; others?: Set<string> } = {}): Promise<string> => {
     if (msg.threadTs === msg.messageTs) return NO_THREAD;
     const history = await chat.history({ conversation: msg.channel, thread: msg.threadTs }, msg.messageTs);
     if (!history) return `(${config.name} could not read the earlier messages in this thread. Say so if you need them.)`;
@@ -246,6 +247,7 @@ export const createBot = ({
       const files = m.files;
       if (!text && !files.length) continue;
       const speaker = await nameOf(m.from);
+      if (m.from.kind !== 'self' && !(m.from.kind === 'person' && isOwner(m.from.id))) others?.add(speaker);
       // Reserve room for rendered paths, failure explanations and inspection instructions before selecting context.
       const attachmentBudget = files.length ? ' '.repeat(700 + files.length * (1_000 + config.profileDir.length)) : '';
       context.push({ preview: `${speaker}: ${text}${attachmentBudget}`, text: `${speaker}: ${text}`, files });
@@ -350,10 +352,11 @@ export const createBot = ({
   };
 
   const startJob = async (msg: IncomingMessage, request: string, summary: string, trigger?: MessageTrigger): Promise<void> => {
+    const others = new Set<string>();
     const [requester, permalink, thread, visibility] = await Promise.all([
       trigger ? Promise.resolve(msg.botId ? `Automated alert from bot ${msg.botId}` : `Automatically triggered message from user ${msg.user}`) : speaker(msg.user),
       chat.permalink({ conversation: msg.channel, id: msg.messageTs }),
-      threadContext(msg),
+      threadContext(msg, { others }),
       replyVisibility(msg),
     ]);
 
@@ -364,7 +367,9 @@ export const createBot = ({
     const proposalsFolder = loadKnowledge ? threadProposalsFolder(msg.channel, msg.threadTs) : undefined;
     if (proposalsFolder) {
       try {
-        stampProposalsFolder(config.knowledgeDir, proposalsFolder, { who: requester, owner: !trigger && isOwner(msg.user), via: 'slack', ...(permalink ? { link: permalink } : {}) });
+        // The starter is named by `who`; the list is for everyone else.
+        others.delete(requester);
+        stampProposalsFolder(config.knowledgeDir, proposalsFolder, { who: requester, owner: !trigger && isOwner(msg.user), via: 'slack', ...(permalink ? { link: permalink } : {}), ...(others.size ? { others: [...others] } : {}) });
       } catch (error) { logger.warn(`Could not record where ${msg.channel}:${msg.threadTs}'s proposals come from: ${errorMessage(error)}`); }
     }
     const input = jobThreadInput(config, {
@@ -1187,6 +1192,11 @@ export const createBot = ({
     }
     const text = await messageContent(msg.channel, msg.text, allowed ? msg.files : []);
     const line: HeardLine = { speaker: await speaker(msg.user), text, audience, ts: msg.messageTs };
+    if (loadKnowledge && job && !isOwner(msg.user)) {
+      try {
+        addThreadSpeaker(config.knowledgeDir, threadProposalsFolder(job.channel, job.threadTs), line.speaker);
+      } catch (error) { logger.warn(`Could not record who else wrote in ${key}: ${errorMessage(error)}`); }
+    }
 
     // The owner writing in the thread answers any open ask, and means they see its replies.
     const ownerWrote: Partial<Job> = isOwner(msg.user) ? { ownerAskOpen: false, ownerFollows: true } : {};

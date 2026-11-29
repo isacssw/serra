@@ -17,7 +17,7 @@ const reviewedInput = (value: unknown): Reviewed => {
   if (!shown || typeof shown.proposal !== 'string' || (shown.page !== null && typeof shown.page !== 'string') || (shown.path !== null && typeof shown.path !== 'string')) {
     throw new Error('Review the proposal in the app before approving it.');
   }
-  return { proposal: shown.proposal, path: shown.path, page: shown.page };
+  return { proposal: shown.proposal, path: shown.path, page: shown.page, ...(typeof shown.others === 'string' ? { others: shown.others } : {}) };
 };
 
 /** The audience the owner picked for the approved page, or nothing to keep the proposal's own. */

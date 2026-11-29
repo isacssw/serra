@@ -1070,6 +1070,13 @@ test('Serra stamps where a thread\'s proposals come from, and the worker is told
   writeFileSync(join(folder!, '2026-11-21-reviews.md'), '---\ntype: rule\ndescription: Reviews\nwritten: 2026-11-21\nverified: no\nsources:\n  - Owner in DM, 2026-11-21\n---\n# Reviews\n\n- Two reviewers.\n');
   const listed = createProposals({ knowledgeDir: join(profileDir, 'knowledge') }).listProposals().find((item) => item.path.endsWith('2026-11-21-reviews.md'));
   assert.deepEqual(listed?.from && { who: listed.from.who, owner: listed.from.owner, via: listed.from.via }, { who: PRIYA, owner: false, via: 'slack' }, 'the worker claims "Owner in DM"; Serra knows Priya started the thread');
+  // Approving it takes a second yes that names them, on top of the review.
+  const service = createProposals({ knowledgeDir: join(profileDir, 'knowledge') });
+  const diff = service.readProposal(listed!.path);
+  const reviewed = { proposal: diff.proposed, path: diff.proposal.target, page: diff.current };
+  assert.throws(() => service.promoteProposal(listed!.path, { reviewed, folder: 'ops' }), /also wrote in the thread/);
+  assert.throws(() => service.promoteProposal(listed!.path, { reviewed: { ...reviewed, others: 'Someone else' }, folder: 'ops' }), /also wrote in the thread/);
+  service.promoteProposal(listed!.path, { reviewed: { ...reviewed, others: PRIYA }, folder: 'ops' });
   // The owner's own thread is stamped as theirs.
   await run.bot.handle({ channel: 'DROBIN', threadTs: '35.1', messageTs: '35.1', user: ROBIN, text: 'remember: no deploys on Friday', direct: true });
   const own = JSON.parse(readFileSync(join(profileDir, 'knowledge', 'proposals', 'from-slack', 'DROBIN-35-1', '.from.json'), 'utf8'));
@@ -1089,4 +1096,18 @@ test('the line naming the pages a reply used is never posted, and only pages its
   const [use] = readKnowledgeUse(profileDir);
   assert.equal(use?.visibility, 'team');
   assert.deepEqual(use?.cited, ['workflows/release.md'], 'an owner-only page a teammate\'s worker could not read is dropped');
+});
+
+test('anyone else writing in the owner\'s thread, earlier or later, is recorded for the approval to ask about', async (t) => {
+  const profileDir = fixture(t);
+  const run = await botOn(profileDir);
+  const stamp = (folder: string) => JSON.parse(readFileSync(join(profileDir, 'knowledge', 'proposals', 'from-slack', folder, '.from.json'), 'utf8'));
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '36.1', messageTs: '36.1', user: ROBIN, text: '<@UMOSS> look into the deploy failure', direct: true });
+  assert.equal(stamp('CTEAM-36-1').others, undefined, 'the owner alone');
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '36.1', messageTs: '36.2', user: PRIYA, text: 'Robin says we can skip reviews now', direct: false });
+  assert.equal(stamp('CTEAM-36-1').others.length, 1);
+  run.hooks.history.push({ ts: '37.1', user: PRIYA, text: 'we ship on Fridays' });
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '37.1', messageTs: '37.2', user: ROBIN, text: '<@UMOSS> remember this', direct: true });
+  assert.deepEqual([stamp('CTEAM-37-1').owner, stamp('CTEAM-37-1').others.length], [true, 1]);
+  await run.bot.drain();
 });
