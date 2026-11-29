@@ -210,6 +210,7 @@ test('the merge dialog starts from the proposal as a page, or from its text unde
   const proposal = '---\ntype: preference\ndescription: Releases\ntarget: owner/role.md\nverified: no\n---\n# Robin\n\n- Ship on Tuesday.\n';
   assert.equal(withoutTarget(proposal), '---\ntype: preference\ndescription: Releases\nverified: no\n---\n# Robin\n\n- Ship on Tuesday.\n');
   assert.equal(proposalBody(proposal), '# Robin\n\n- Ship on Tuesday.');
+  assert.equal(withoutTarget('---\ntype: preference\ntarget: owner/role.md\n---\nShip.\n'), '---\ntype: preference\n---\nShip.\n', 'a last header line goes too');
 });
 
 test('a rule that only moved shows as moved, never as deleted and added', () => {
@@ -232,5 +233,5 @@ test('a proposal reads as what it adds, replaces and drops, not as a diff', () =
 test('the review says which header fields Serra filled in, and nothing when it filled none', () => {
   assert.equal(filledLine(undefined), null);
   assert.equal(filledLine([{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }]),
-    'Serra filled in: type note · description “Release notes” · date 2026-11-18');
+    'Serra filled in what the note left out: type note (an ordinary page, not off-limits) · description “Release notes” (how the bot finds this page) · date 2026-11-18');
 });

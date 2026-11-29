@@ -147,20 +147,30 @@ export const setHeaderField = (text: string, key: string, value: string): string
 };
 
 const DESCRIPTION_MAX_CHARS = 100;
+/** Wording that says what must not be repeated. Such a note may need `type: offlimits`, which is no one's to guess. */
+const READS_AS_LIMIT = /\b(never|don['’]?t|do not|must not)\b[^.\n]{0,40}\b(discuss|mention|share|tell|disclose|reveal|talk about|bring up)\b|\bconfidential\b|\boff[- ]limits\b/i;
 
-/** What a note is about, in its own words: its heading, else its first line, else its file name. */
+/** What a note is about, in its own words: its first line (a heading or a rule), else its file name. */
 const describeNote = (text: string, path: string): string => {
-  const lines = pageBody(text).split('\n').map((line) => line.trim()).filter((line) => line && !/^##\s+Replaced\b/i.test(line));
-  const first = (lines.find((line) => line.startsWith('#')) ?? lines[0] ?? '').replace(/^(#+|[-*]|\d+\.)\s+/, '').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
+  const prose = pageBody(text).split(/^##\s+Replaced\b/im)[0]!.replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, '');
+  const line = prose.split('\n').map((each) => each.trim()).find(Boolean) ?? '';
+  const first = line.replace(/^(#+|[-*]|\d+\.)\s+/, '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
   if (!first) return (path.split('/').pop() ?? path).replace(/\.md$/, '').replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/[-_]+/g, ' ');
-  if (first.length <= DESCRIPTION_MAX_CHARS) return first;
-  return `${first.slice(0, DESCRIPTION_MAX_CHARS).replace(/\s+\S*$/, '')}…`;
+  // By code point, so a cut never splits a character.
+  const points = Array.from(first);
+  if (points.length <= DESCRIPTION_MAX_CHARS) return first;
+  const cut = points.slice(0, DESCRIPTION_MAX_CHARS).join('');
+  const words = cut.replace(/\s+\S*$/, '');
+  // A long link would leave next to nothing if the cut went back to a space.
+  return `${words.length > DESCRIPTION_MAX_CHARS / 2 ? words : cut}…`;
 };
 
 /**
- * A proposed note with the header fields it left out that say nothing about who may hear it or where it came from:
- * `type`, `description`, `written` and `verified: no`. A note that rewrites a page takes that page's values. Never
- * changes a field the note has, never adds `audience` or `sources`, and leaves a note with no header alone.
+ * A proposed note with the header fields it left out (or left blank) that say nothing about who may hear it or where it
+ * came from: `type`, `description`, `written` and `verified: no`. A note that rewrites a page takes that page's values.
+ * Never changes a value the note has, never adds `audience` or `sources`, and leaves a note with no header alone.
+ * A note that reads like an off-limits rule gets no made-up `type`, so it is refused until someone picks one, and an
+ * off-limits note's description never repeats its rules, since the index shows it.
  * `filled` lists the values Serra made up, for the owner to see; the ones kept from the page aren't news.
  */
 export const completeHeader = (text: string, { path, written, current }: { path: string; written: string; current: string | null }): { text: string; filled: { key: string; value: string }[] } => {
@@ -168,16 +178,18 @@ export const completeHeader = (text: string, { path, written, current }: { path:
   if (!fields) return { text, filled: [] };
   const page = current === null ? null : frontmatter(current);
   const filled: { key: string; value: string }[] = [];
-  const add = (into: string, key: string, made: () => string): string => {
-    if (fields.has(key)) return into;
+  let completed = text;
+  const add = (key: string, made: () => string | null): void => {
+    if (fields.get(key)?.trim()) return;
     const kept = page?.get(key)?.trim();
     const value = kept || made();
+    if (value === null) return;
     if (!kept) filled.push({ key, value });
-    return setHeaderField(into, key, value);
+    completed = setHeaderField(completed, key, value);
   };
-  let completed = add(text, 'type', () => 'note');
-  completed = add(completed, 'description', () => describeNote(text, path));
-  completed = add(completed, 'written', () => written);
+  add('type', () => (isOfflimits(path, fields) ? 'offlimits' : READS_AS_LIMIT.test(pageBody(text)) ? null : 'note'));
+  add('description', () => (isOfflimits(path, frontmatter(completed)) || READS_AS_LIMIT.test(pageBody(text)) ? 'Off-limits rules' : describeNote(text, path)));
+  add('written', () => written);
   if (!fields.has('verified')) completed = setHeaderField(completed, 'verified', 'no');
   // In the page template's order, so a filled header reads like any other page's.
   return { text: completed === text ? text : alignHeader(completed, `---\n${HEADER_ORDER.map((key) => `${key}:`).join('\n')}\n---\n`), filled };

@@ -2,6 +2,7 @@
 // Pure data and functions: imported by `node --test` as well as the renderer.
 import type { Proposal, ProposalSource } from '../../../src/contracts.ts';
 import type { Action } from '../commands/registry.ts';
+import { removeHeaderField } from '../../../src/knowledge-rules.ts';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -220,12 +221,16 @@ export const promoteProposalAction: Action = {
 /** The header values Serra filled in for a note that left them out, in one line, or null when it filled none. */
 export const filledLine = (filled: readonly { key: string; value: string }[] | undefined): string | null => {
   if (!filled?.length) return null;
-  const words = filled.map(({ key, value }) => (key === 'description' ? `description “${value}”` : `${key === 'written' ? 'date' : key} ${value}`));
-  return `Serra filled in: ${words.join(' · ')}`;
+  const words = filled.map(({ key, value }) => {
+    if (key === 'description') return `description “${value}” (how the bot finds this page)`;
+    if (key === 'type') return value === 'note' ? 'type note (an ordinary page, not off-limits)' : `type ${value}`;
+    return `date ${value}`;
+  });
+  return `Serra filled in what the note left out: ${words.join(' · ')}`;
 };
 
 /** A proposal as the page it would become: its `target:` line is for the queue, not the page. */
-export const withoutTarget = (text: string): string => text.replace(/^(---\n[\s\S]*?)^target:.*\n([\s\S]*?\n---\n)/m, '$1$2');
+export const withoutTarget = (text: string): string => removeHeaderField(text, 'target');
 
 /** A proposal's text without its header, to place under a page the owner is merging it into. */
 export const proposalBody = (text: string): string => text.replace(/^---\n[\s\S]*?\n---\n/, '').trim();

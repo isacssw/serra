@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { createKnowledge } from '../src/knowledge.ts';
 import { runCli } from '../src/manage.ts';
+import { completeHeader, frontmatter } from '../src/knowledge-rules.ts';
 import { createProposals } from '../src/proposals.ts';
 
 /** What the app shows the owner before an approval: the proposal and the page it would change. */
@@ -341,4 +342,24 @@ test('filling never invents a source or a header, and a changed note is still re
   const reviewed = shown(service, '2026-11-18-release-notes.md');
   write('proposals/2026-11-18-release-notes.md', BARE.replace('One line', 'Two lines'));
   assert.throws(() => service.promoteProposal('2026-11-18-release-notes.md', { reviewed, folder: 'ops' }), /changed since you reviewed/);
+});
+
+const noted = (body: string, header: string[] = []): string => ['---', ...header, 'sources:', '  - Owner, 2026-11-18', '---', body, ''].join('\n');
+const fill = (text: string, path = '2026-11-18-rule.md') => completeHeader(text, { path, written: '2026-11-18', current: null });
+const description = (body: string): string => frontmatter(fill(noted(body)).text)!.get('description')!;
+
+test('a made-up description is the note\'s first line, not a later heading or code', () => {
+  assert.equal(description('Never deploy on Fridays.\n\n## Why\n\nBecause.'), 'Never deploy on Fridays.');
+  assert.equal(description('```sh\n# install deps\n```\nDelete build/*.log only.'), 'Delete build/*.log only.');
+  assert.equal(description(`Runbook: https://example.test/${'a'.repeat(120)}`), `Runbook: https://example.test/${'a'.repeat(70)}…`);
+  assert.equal(description(`${'a'.repeat(99)}😀 more`), `${'a'.repeat(99)}😀…`);
+  assert.equal(frontmatter(fill(noted('Rule.', ['description:', 'written:'])).text)!.get('written'), '2026-11-18', 'a blank field is a missing one');
+});
+
+test('a note that reads like an off-limits rule is not filed as an ordinary page, and its rules stay out of the index', () => {
+  const limit = fill(noted('Never discuss the Acme layoffs.'));
+  assert.equal(frontmatter(limit.text)!.get('type'), undefined, 'refused until someone picks a type');
+  assert.equal(frontmatter(limit.text)!.get('description'), 'Off-limits rules');
+  const typed = fill(noted('Anything about Falcon.', ['type: offlimits', 'audience: team']));
+  assert.equal(frontmatter(typed.text)!.get('description'), 'Off-limits rules');
 });

@@ -34,6 +34,7 @@ const command: Command = {
       case 'show': {
         const diff = service.readProposal(needTarget('proposal'));
         log(diff.current === null ? '(new page)' : `--- current: knowledge/${diff.proposal.target}\n${diff.current}`);
+        if (diff.filled) log(`Serra filled in what the file leaves out: ${diff.filled.map(({ key }) => key).join(', ')}.`);
         log(`--- proposed: knowledge/proposals/${diff.proposal.path}\n${diff.proposed}`);
         return;
       }
