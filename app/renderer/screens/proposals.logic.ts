@@ -225,7 +225,8 @@ export const othersConfirmText = (others: string): string =>
 /** What changed in a note's page since it was written, and whether the note was brought up to date, or null. */
 export const sinceLine = (since: { added: string[]; removed: string[]; applied: boolean } | undefined): string | null => {
   if (!since) return null;
-  const quoted = (lines: string[]): string => lines.map((line) => `“${line.trim().replace(/^([-*]|\d+\.)\s+/, '')}”`).join(', ');
+  // Without a rule's own full stop, which would double the sentence's.
+  const quoted = (lines: string[]): string => lines.map((line) => `“${line.trim().replace(/^([-*]|\d+\.)\s+/, '').replace(/\.$/, '')}”`).join(', ');
   const added = since.added.length ? quoted(since.added) : '';
   const removed = since.removed.length ? quoted(since.removed) : '';
   if (!since.applied) {

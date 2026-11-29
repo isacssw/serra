@@ -258,7 +258,7 @@ test('the review says what approving adds to the index, and when a note names no
 
 test('the review says what a note keeps because its page changed since', () => {
   assert.equal(sinceLine(undefined), null);
-  assert.match(sinceLine({ added: ['- Ships on Tuesday.'], removed: [], applied: false })!, /would drop “Ships on Tuesday\.”\. Use Merge into…/);
+  assert.match(sinceLine({ added: ['- Ships on Tuesday.'], removed: [], applied: false })!, /would drop “Ships on Tuesday”\. Use Merge into…/);
   assert.equal(sinceLine({ added: ['- Ships on Tuesday.'], removed: [], applied: true }),
-    'This page changed since the note was written. It now also keeps “Ships on Tuesday.”. Check the two don’t disagree.');
+    'This page changed since the note was written. It now also keeps “Ships on Tuesday”. Check the two don’t disagree.');
 });
