@@ -106,10 +106,12 @@ export interface ProposalDiff {
   proposal: Proposal;
   /** The target page's text today, or null for a new page. */
   current: string | null;
-  /** The note as approving it would read it: the file, plus any header fields Serra filled in (`completeHeader`). */
+  /** The note as approving it would read it: the file, with the header fields `completeHeader` filled in or kept. */
   proposed: string;
   /** The header values Serra made up because the note left them out. */
   filled?: { key: string; value: string }[];
+  /** For a rewrite: what the note had in the fields where the page kept its own value. */
+  kept?: { key: string; value: string }[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------

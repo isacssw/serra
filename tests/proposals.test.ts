@@ -55,7 +55,7 @@ const profile = (t: TestContext) => {
 test('lists proposals newest first, skipping the README and onboarding progress, with dates and targets', (t) => {
   const { service } = profile(t);
   assert.deepEqual(service.listProposals(), [
-    { path: '2026-11-18-reviews.md', date: '2026-11-18', description: 'Review style', target: 'owner/role.md' },
+    { path: '2026-11-18-reviews.md', date: '2026-11-18', description: 'The owner\'s role', target: 'owner/role.md' },
     { path: '2026-11-16-deploys.md', date: '2026-11-16', description: 'How deploys work', target: null },
     { path: 'notes.md', date: null, description: 'Undated', target: null },
   ]);
@@ -104,7 +104,7 @@ test('promote replaces the page a proposal targets and keeps its index row; undo
   assert.equal(change.page, 'owner/role.md');
   const page = read('owner/role.md')!;
   assert.match(page, /^verified: 2026-11-19$/m);
-  assert.match(page, /^description: Review style$/m);
+  assert.match(page, /^description: The owner's role$/m, 'a rewrite keeps the page\'s own description');
   assert.match(page, /Also reviews every PR\.\n$/);
   assert.doesNotMatch(page, /Owns the API/, 'the proposal is the whole page, not an addition');
   assert.doesNotMatch(page, /^target:/m, 'a confirmed page no longer names a target');
@@ -232,7 +232,7 @@ test('pnpm bot proposals lists and shows, and refuses to approve: that is the ow
   };
   const list = await run();
   assert.equal(list.code, 0);
-  assert.match(list.out, /^3 proposals waiting:\n {2}2026-11-18-reviews\.md \(changes owner\/role\.md\) - Review style/);
+  assert.match(list.out, /^3 proposals waiting:\n {2}2026-11-18-reviews\.md \(changes owner\/role\.md\) - The owner's role/);
   assert.match((await run('show', '2026-11-18-reviews.md')).out, /--- current: knowledge\/owner\/role\.md/);
   for (const action of [['promote', '2026-11-16-deploys.md', '--folder', 'ops'], ['merge', '2026-11-16-deploys.md', '--into', 'owner/role.md'], ['discard', '2026-11-16-deploys.md'], ['undo', 'x']]) {
     const refused = await run(...action);
@@ -332,6 +332,27 @@ test('a rewrite that left out header fields keeps the page\'s own, and reports n
   assert.equal(service.readProposal('2026-11-18-role.md').filled, undefined);
   service.promoteProposal('2026-11-18-role.md', { reviewed: shown(service, '2026-11-18-role.md'), folder: 'owner' });
   assert.match(read('owner/role.md')!, /^type: preference\ndescription: The owner's role\nwritten: 2026-11-16$/m);
+});
+
+test('a rewrite keeps the page\'s type and description, and says what the note had instead', (t) => {
+  const { write, read, service } = profile(t);
+  write('proposals/2026-11-18-role.md', '---\ntype: rule\ndescription: Releases only\nwritten: 2026-11-18\nverified: no\ntarget: owner/role.md\nsources:\n  - Owner, 2026-11-18\n---\nOwns the app.\n');
+  const diff = service.readProposal('2026-11-18-role.md');
+  assert.deepEqual(diff.kept, [{ key: 'type', value: 'rule' }, { key: 'description', value: 'Releases only' }]);
+  assert.equal(diff.proposal.description, "The owner's role");
+  service.promoteProposal('2026-11-18-role.md', { reviewed: shown(service, '2026-11-18-role.md'), folder: 'owner' });
+  assert.match(read('owner/role.md')!, /^type: preference\ndescription: The owner's role\n/m);
+  assert.match(read('owner/role.md')!, /Owns the app\./);
+});
+
+test('a rewrite may still make a page off-limits, and the weekly review may rename it', () => {
+  const current = '---\ntype: preference\ndescription: Releases\n---\nOld.\n';
+  const rewrite = noted('New.', ['type: offlimits', 'description: Everything', 'written: 2026-11-18', 'verified: no']);
+  const limit = completeHeader(rewrite, { path: '2026-11-18-rule.md', written: '2026-11-18', current });
+  assert.equal(frontmatter(limit.text)!.get('type'), 'offlimits');
+  assert.equal(frontmatter(limit.text)!.get('description'), 'Releases');
+  const review = completeHeader(rewrite, { path: '2026-11-18-rule.md', written: '2026-11-18', current, rewritesFields: true });
+  assert.deepEqual([review.text, review.kept], [rewrite, []]);
 });
 
 test('filling never invents a source or a header, and a changed note is still refused', (t) => {

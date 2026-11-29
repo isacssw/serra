@@ -165,17 +165,41 @@ const describeNote = (text: string, path: string): string => {
   return `${words.length > DESCRIPTION_MAX_CHARS / 2 ? words : cut}…`;
 };
 
+/** A rewrite keeps these from its page: they say what the whole page is, and a worker adding one rule narrows them. */
+const PAGE_OWN_KEYS = ['type', 'description'];
+
+/**
+ * `text` with the page's own `type` and `description` wherever the note changed them, and what the note had there.
+ * A note that makes a page off-limits keeps that type: it only ever shares less.
+ */
+const keepPageFields = (text: string, current: string): { text: string; kept: { key: string; value: string }[] } => {
+  const fields = frontmatter(text)!;
+  const page = frontmatter(current);
+  const kept: { key: string; value: string }[] = [];
+  let mine = text;
+  for (const key of PAGE_OWN_KEYS) {
+    const value = fields.get(key)?.trim();
+    const own = page?.get(key)?.trim();
+    if (!value || !own || value === own || (key === 'type' && value === 'offlimits')) continue;
+    kept.push({ key, value });
+    mine = setHeaderField(mine, key, own);
+  }
+  return { text: mine, kept };
+};
+
 /**
  * A proposed note with the header fields it left out (or left blank) that say nothing about who may hear it or where it
  * came from: `type`, `description`, `written` and `verified: no`. A note that rewrites a page takes that page's values.
- * Never changes a value the note has, never adds `audience` or `sources`, and leaves a note with no header alone.
+ * Never adds `audience` or `sources`, and leaves a note with no header alone. The one value it changes: a rewrite
+ * keeps its page's `type` and `description` (`kept` says what the note had), unless `rewritesFields` (the weekly
+ * review, which may rename a page it reorganised).
  * A note that reads like an off-limits rule gets no made-up `type`, so it is refused until someone picks one, and an
  * off-limits note's description never repeats its rules, since the index shows it.
- * `filled` lists the values Serra made up, for the owner to see; the ones kept from the page aren't news.
+ * `filled` lists the values Serra made up, for the owner to see; ones taken from the page for a missing field aren't news.
  */
-export const completeHeader = (text: string, { path, written, current }: { path: string; written: string; current: string | null }): { text: string; filled: { key: string; value: string }[] } => {
+export const completeHeader = (text: string, { path, written, current, rewritesFields = false }: { path: string; written: string; current: string | null; rewritesFields?: boolean }): { text: string; filled: { key: string; value: string }[]; kept: { key: string; value: string }[] } => {
   const fields = frontmatter(text);
-  if (!fields) return { text, filled: [] };
+  if (!fields) return { text, filled: [], kept: [] };
   const page = current === null ? null : frontmatter(current);
   const filled: { key: string; value: string }[] = [];
   let completed = text;
@@ -191,6 +215,7 @@ export const completeHeader = (text: string, { path, written, current }: { path:
   add('description', () => (isOfflimits(path, frontmatter(completed)) || READS_AS_LIMIT.test(pageBody(text)) ? 'Off-limits rules' : describeNote(text, path)));
   add('written', () => written);
   if (!fields.has('verified')) completed = setHeaderField(completed, 'verified', 'no');
+  const own = current === null || rewritesFields ? { text: completed, kept: [] } : keepPageFields(completed, current);
   // In the page template's order, so a filled header reads like any other page's.
-  return { text: completed === text ? text : alignHeader(completed, `---\n${HEADER_ORDER.map((key) => `${key}:`).join('\n')}\n---\n`), filled };
+  return { text: own.text === text ? text : alignHeader(own.text, `---\n${HEADER_ORDER.map((key) => `${key}:`).join('\n')}\n---\n`), filled, kept: own.kept };
 };

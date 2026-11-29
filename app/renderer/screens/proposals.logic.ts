@@ -229,6 +229,13 @@ export const filledLine = (filled: readonly { key: string; value: string }[] | u
   return `Serra filled in what the note left out: ${words.join(' · ')}`;
 };
 
+/** What a rewrite wanted to change about the page itself and didn't, in one line, or null when it left both alone. */
+export const keptLine = (kept: readonly { key: string; value: string }[] | undefined): string | null => {
+  if (!kept?.length) return null;
+  const words = kept.map(({ key, value }) => `${key} “${value}”`);
+  return `The page keeps its own ${kept.map(({ key }) => key).join(' and ')}. The note had ${words.join(' and ')}. To change it, edit the page after approving.`;
+};
+
 /** A proposal as the page it would become: its `target:` line is for the queue, not the page. */
 export const withoutTarget = (text: string): string => removeHeaderField(text, 'target');
 

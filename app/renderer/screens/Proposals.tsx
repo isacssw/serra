@@ -23,7 +23,7 @@ import { useSearchParams } from 'react-router';
 import { registerActions } from '../commands/registry.ts';
 import {
   defaultFolder, folderChoices, swapRule, folderLabel, groupByDate, interviewStartedText, nextSelection, PROPOSAL_PARAM, promoteProposalAction, proposalBody,
-  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine,
+  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine, keptLine,
 } from './proposals.logic.ts';
 
 const unregister = registerActions([promoteProposalAction]);
@@ -257,6 +257,7 @@ export const Proposals = () => {
                     <AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{filledLine(diff.filled)}
                   </p>
                 )}
+                {keptLine(diff.kept) && <p role="status" className="text-xs text-muted">{keptLine(diff.kept)}</p>}
                 {!diff.proposal.target && similar[0] && (
                   <div className="flex flex-wrap items-start gap-3 rounded-xl border border-line bg-panel px-4 py-3 shadow-card">
                     <div className="flex min-w-0 flex-1 flex-col gap-1">

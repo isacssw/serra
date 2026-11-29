@@ -267,7 +267,8 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
   };
 
   /**
-   * The file as written, and the note the owner reviews and approves: the same, with missing header fields filled in.
+   * The file as written, and the note the owner reviews and approves: the same, with missing header fields filled in
+   * and a rewrite's page keeping its own type and description (`completeHeader`).
    * Both come from the files alone (an undated name takes the file's own date), so it reads the same until one changes.
    */
   const note = (id: string) => {
@@ -275,8 +276,9 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     const raw = readFileSync(file, 'utf8');
     const { target, folder } = aim(raw);
     // A meeting's stub is not a page: its edits are approved from the meeting's own records.
-    const completed = id.startsWith(`${MEETING_FOLDER}/`) ? { text: raw, filled: [] } : completeHeader(raw, {
+    const completed = id.startsWith(`${MEETING_FOLDER}/`) ? { text: raw, filled: [], kept: [] } : completeHeader(raw, {
       path: id, written: DATED_NAME.exec(basename(id))?.[1] ?? today(statSync(file).mtime), current: target ? readText(target) : null,
+      rewritesFields: sourceOf(id)?.via === 'review',
     });
     return { raw, ...completed, target, folder };
   };
@@ -344,12 +346,13 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
   const readProposal = (id: string): ProposalDiff => {
     proposalPath(id);
     const proposal = describe(id);
-    const { text, filled } = note(id);
+    const { text, filled, kept } = note(id);
     return {
       proposal,
       current: proposal.target ? readText(proposal.target) : null,
       proposed: text,
       ...(filled.length > 0 ? { filled } : {}),
+      ...(kept.length > 0 ? { kept } : {}),
     };
   };
 
@@ -412,11 +415,11 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
       throw new Error(`${destination} already exists. Merge the proposal into it instead.`);
     }
     const { raw, text } = note(id);
-    checkReviewed(text, reviewed, destination, current);
     // Reviewed as a change to a page that is gone now: never fall back to creating some other page instead.
-    if (reviewed.path !== null && destination !== reviewed.path && readText(reviewed.path) === null) {
+    if (reviewed && reviewed.path !== null && destination !== reviewed.path && readText(reviewed.path) === null) {
       throw new Error(`You reviewed this proposal as a change to ${reviewed.path}, which is gone now. Look at it again.`);
     }
+    checkReviewed(text, reviewed, destination, current);
 
     const at = today(now());
     // The text the owner reviewed, which checkReviewed found unchanged: not a second read that could differ.

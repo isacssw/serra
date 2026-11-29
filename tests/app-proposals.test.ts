@@ -8,7 +8,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
   changeSummary, dateLabel, defaultFolder, diffRows, diffStats, folderLabel, folderOf, groupByDate, nextSelection, pendingLabel, proposalBody, proposalTitle,
-  withoutTarget, filledLine,
+  withoutTarget, filledLine, keptLine,
 } from '../app/renderer/screens/proposals.logic.ts';
 import type { Proposal } from '../src/contracts.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
@@ -234,4 +234,10 @@ test('the review says which header fields Serra filled in, and nothing when it f
   assert.equal(filledLine(undefined), null);
   assert.equal(filledLine([{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }]),
     'Serra filled in what the note left out: type note (an ordinary page, not off-limits) · description “Release notes” (how the bot finds this page) · date 2026-11-18');
+});
+
+test('the review says what a rewrite had where the page kept its own value', () => {
+  assert.equal(keptLine(undefined), null);
+  assert.equal(keptLine([{ key: 'description', value: 'Releases only' }]),
+    'The page keeps its own description. The note had description “Releases only”. To change it, edit the page after approving.');
 });
