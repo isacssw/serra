@@ -190,11 +190,11 @@ const ProposedRewrites = ({ names, drafts, onApplied }: { names: string[]; draft
             <div key={document.id} className="flex flex-col gap-1.5">
               <h3 className="font-mono text-xs font-medium text-muted">{document.file}</h3>
               {document.id === 'brief' && (
-                <ul className="flex flex-col gap-0.5 text-[13px] text-ink">
-                  {briefSummary(drafts.brief.saved ?? '', proposed.brief!).map((line) => <li key={line}>{line}</li>)}
+                <ul className="flex list-disc flex-col gap-0.5 pl-4 text-[13px] text-ink">
+                  {briefSummary(drafts.brief.saved ?? '', proposed.brief!, selected === 'knowledge-update').map((line) => <li key={line}>{line}</li>)}
                 </ul>
               )}
-              <DiffView context={2} current={drafts[document.id].saved ?? null} proposed={proposed[document.id]!} />
+              <DiffView context={0} current={drafts[document.id].saved ?? null} proposed={proposed[document.id]!} />
             </div>
           ))}
           <div className="flex justify-end">

@@ -230,12 +230,13 @@ test('a proposal reads as what it adds, replaces and drops, not as a diff', () =
   assert.deepEqual(changeSummary(null, '# New\n\n- One rule.\n'), [{ kind: 'adds', text: 'One rule.' }]);
 });
 
-test('the review says what Serra filled in, warning only when it chose the kind of page', () => {
+test('the review says what Serra filled in, warning only about the kind of page', () => {
   assert.equal(filledLine(undefined), null);
-  assert.deepEqual(filledLine([{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }]),
-    { text: 'This will be a normal page, not an off-limits one. Serra filled in the title and date.', warn: true });
-  assert.match(filledLine([{ key: 'type', value: 'offlimits' }])!.text, /^This will be an off-limits page\.$/);
-  assert.deepEqual(filledLine([{ key: 'written', value: '2026-11-18' }]), { text: 'Serra filled in the date.', warn: false });
+  const filled = filledLine([{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }])!;
+  assert.match(filled.warn!, /will be a normal page\. If it must never be shared/);
+  assert.equal(filled.info, 'Serra filled in the title and date.');
+  assert.deepEqual(filledLine([{ key: 'type', value: 'offlimits' }]), { warn: 'This will be an off-limits page.' });
+  assert.deepEqual(filledLine([{ key: 'written', value: '2026-11-18' }]), { info: 'Serra filled in the date.' });
 });
 
 test('one line says what a rewrite keeps and the words it adds', () => {
@@ -246,9 +247,9 @@ test('one line says what a rewrite keeps and the words it adds', () => {
 });
 
 test('a note from a thread others wrote in names them, and asks again before approving', () => {
-  assert.deepEqual(sourceLine({ who: 'Alex (your owner)', owner: true, via: 'slack', others: ['Sam'] }), { text: 'From your Slack thread · Sam also wrote · check you agree', careful: true });
-  assert.deepEqual(sourceLine({ who: 'Sam', owner: false, via: 'slack', others: ['Priya'] }), { text: 'From Sam\u2019s thread · Priya also wrote', careful: true });
-  assert.match(othersConfirmText('Sam'), /^Sam wrote in this thread/);
+  assert.deepEqual(sourceLine({ who: 'Alex (your owner)', owner: true, via: 'slack', others: ['Sam'] }), { text: 'From your Slack thread', careful: false, warn: 'Sam also wrote' });
+  assert.deepEqual(sourceLine({ who: 'Sam', owner: false, via: 'slack', others: ['Priya'] }), { text: 'From Sam\u2019s thread', careful: true, warn: 'Priya also wrote' });
+  assert.match(othersConfirmText('Sam, Priya'), /^Sam and Priya wrote in this thread/);
 });
 
 test('notices are short: a missing page, and what a changed page keeps or would lose', () => {
@@ -258,13 +259,16 @@ test('notices are short: a missing page, and what a changed page keeps or would 
   assert.equal(sinceLine(undefined), null);
   assert.deepEqual(sinceLine({ added: ['- Ships on Tuesday.'], removed: [], applied: true }),
     { text: 'Added to the page after this note was written: “Ships on Tuesday”. Approving keeps it.', warn: false });
-  assert.equal(sinceLine({ added: ['- A.', '- B.', '- C.'], removed: ['- D.'], applied: false })!.text, 'Page changed since. Approving would drop “A”, “B” and 1 more and bring back “D”. Use Merge into… to keep both.');
+  assert.equal(sinceLine({ added: ['- A.', '- B.', '- C.'], removed: ['- D.'], applied: false })!.text,
+    'Page changed since. Approving would drop “A”, “B” and 1 more and bring back “D”. Use Merge into… to keep the newer page and choose what to add.');
 });
 
 test('a long diff folds what did not change, and an offered brief says in plain words what it does', () => {
   const lines = Array.from({ length: 10 }, (_, at) => `line ${at}`);
   const folded = foldRows(diffRows(lines.join('\n'), [...lines.slice(0, 5), 'new', ...lines.slice(5)].join('\n')), 2);
   assert.deepEqual(folded.map((row) => ('gap' in row ? [row.from, row.gap] : row.proposed?.text)), [[0, 3], 'line 3', 'line 4', 'new', 'line 5', 'line 6', [8, 3]]);
-  assert.deepEqual(briefSummary('a', 'a\n- add `also:`'), ['Only adds to your brief. Nothing is removed.', 'Your bot will fill in each note’s details.']);
-  assert.deepEqual(briefSummary('a', 'b'), []);
+  assert.deepEqual(briefSummary('a', 'a\n- add `also:`', true), ['Only adds to your brief. Nothing is removed.', 'Your bot will fill in each note’s details, including words that help find the page later.']);
+  assert.deepEqual(briefSummary('a', 'a\n- add `also:`', false), ['Only adds to your brief. Nothing is removed.']);
+  assert.deepEqual(briefSummary('a\nb', 'b\na', true), [], 'a reorder is not an addition');
+  assert.match(briefSummary('a', 'b', false)[0]!, /^Removes or rewrites/);
 });
