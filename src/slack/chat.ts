@@ -76,6 +76,8 @@ export interface SlackChatOptions {
   /** The bot's own Slack member ID, known only after Slack auth. */
   botUserId: () => string;
   /** For downloading files people attach. */
+  /** The app's own bot ID, once known. */
+  botId?: () => string;
   botToken: string;
   profileDir: string;
   logger: Logger;
@@ -83,7 +85,7 @@ export interface SlackChatOptions {
   receive?: typeof receiveAttachments;
 }
 
-export const createSlackChat = ({ client, owner, botUserId, botToken, profileDir, logger, clock, receive = receiveAttachments }: SlackChatOptions):
+export const createSlackChat = ({ client, owner, botUserId, botId, botToken, profileDir, logger, clock, receive = receiveAttachments }: SlackChatOptions):
   { chat: ChatPort; writer: WorkerWriter; sawDm: (conversation: string, person: PersonId) => void; sawOwnerWrite: (conversation: string, person: PersonId) => void; ownerDm: () => string | null } => {
   const now = (): number => clock.now();
   const mention = (person: PersonId): string => `<@${person}>`;
@@ -281,7 +283,8 @@ export const createSlackChat = ({ client, owner, botUserId, botToken, profileDir
       if (!replies?.messages) return null;
       const lines: HistoryLine[] = replies.messages.flatMap((m) => {
         if (!m.ts || Number(m.ts) >= Number(before)) return [];
-        const from: HistoryLine['from'] = m.user === botUserId() ? { kind: 'self' }
+        // The app's own greeting in an agent-view conversation carries only its bot ID.
+        const from: HistoryLine['from'] = m.user === botUserId() || (!m.user && m.bot_id !== undefined && m.bot_id === botId?.()) ? { kind: 'self' }
           : m.user ? { kind: 'person', id: m.user }
             : m.bot_id ? { kind: 'bot', ...(m.bot_profile?.name ? { name: m.bot_profile.name } : {}) }
               : m.bot_profile?.name ? { kind: 'bot', name: m.bot_profile.name } : { kind: 'unknown' };

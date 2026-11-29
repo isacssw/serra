@@ -142,6 +142,8 @@ export const Proposals = () => {
     const bridge = serra();
     setDiff(null);
     setDiffError(null);
+    // A confirmation is for the note on screen: never one that was switched away from.
+    setConfirm(null);
     if (!bridge || !selected) return;
     let live = true;
     bridge.proposals.diff(selected).then(
@@ -366,14 +368,17 @@ export const Proposals = () => {
                 const into = mergeTarget;
                 const text = mergeText ?? undefined;
                 const reviewed = { proposal: diff!.proposed, path: into, page: mergeBase };
-                approving((confirmed) => void act((path) => bridge!.proposals.mergeInto(path, into, text, { ...reviewed, ...confirmed }, mergeAudience), `Merged ${title} into ${into}.`));
+                // This dialog is already the separate yes: it says who else wrote, and its button says so.
+                const others = othersIn(diff!.proposal.from);
+                void act((path) => bridge!.proposals.mergeInto(path, into, text, { ...reviewed, ...(others === null ? {} : { others }) }, mergeAudience), `Merged ${title} into ${into}.`);
               }}
             >
-              Merge
+              {othersIn(diff?.proposal.from) === null ? 'Merge' : 'Merge anyway'}
             </Button>
           </>
         )}
       >
+        {othersIn(diff?.proposal.from) !== null && <p role="status" className="mb-3 text-xs text-warn">{othersConfirmText(othersIn(diff?.proposal.from)!)}</p>}
         <Select label="Page" value={mergeTarget} onChange={setMergeTarget} options={targets.pages.map((value) => ({ value, label: value }))} />
         <TextArea
           label="Page after the merge"

@@ -63,12 +63,17 @@ export const stampProposalsFolder = (knowledgeDir: string, folder: string, sourc
   writeStamp(dir, { ...source, ...(others.length ? { others } : {}) });
 };
 
-/** Record that someone besides the owner wrote in a stamped thread, before their words reach its worker. */
-export const addThreadSpeaker = (knowledgeDir: string, folder: string, name: string): void => {
+/**
+ * Record that people besides the owner wrote in a thread, before their words reach its worker. A thread that has no
+ * stamp yet (a job from before stamps) gets `starter` as one.
+ */
+export const addThreadSpeakers = (knowledgeDir: string, folder: string, names: Iterable<string>, starter: ProposalSource): void => {
   const dir = join(knowledgeDir, PROPOSALS_DIR, folder);
-  const stamp = readStamp(dir);
-  if (!stamp || stamp.others?.includes(name) || (!stamp.owner && stamp.who === name)) return;
-  writeStamp(dir, { ...stamp, others: [...(stamp.others ?? []), name] });
+  const before = readStamp(dir);
+  const stamp = before ?? starter;
+  const others = [...new Set([...(stamp.others ?? []), ...names])].filter((name) => stamp.owner || name !== stamp.who);
+  if (before && others.length === (before.others?.length ?? 0)) return;
+  writeStamp(dir, { ...stamp, ...(others.length ? { others } : {}) });
 };
 
 /** What a promote, merge or discard did, and everything `undoProposalChange` needs to reverse it. */
@@ -269,7 +274,9 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
       const item = fields?.get('item')?.trim();
       return meeting && item ? { who: 'a meeting', owner: false, via: 'meeting', meeting: { id: meeting, item } } : { who: 'unknown', owner: false, via: 'meeting' };
     }
-    const stamp = readStamp(join(proposalsRoot, folder));
+    // The nearest stamp up the path: a worker may file a note in a sub-folder of its thread's folder.
+    const parts = folder.split('/');
+    const stamp = parts.reduceRight<ProposalSource | null>((found, _part, at) => found ?? readStamp(join(proposalsRoot, ...parts.slice(0, at + 1))), null);
     if (!stamp) return undefined;
     return { who: stamp.who, owner: stamp.owner, via: stamp.via, ...(stamp.link !== undefined ? { link: stamp.link } : {}), ...(stamp.others?.length ? { others: stamp.others } : {}) };
   };
@@ -301,7 +308,8 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     // A meeting's stub is not a page: its edits are approved from the meeting's own records.
     const completed = id.startsWith(`${MEETING_FOLDER}/`) ? { text: raw, filled: [], kept: [] } : completeHeader(raw, {
       path: id, written: DATED_NAME.exec(basename(id))?.[1] ?? today(statSync(file).mtime), current: target ? readText(target) : null,
-      rewritesFields: sourceOf(id)?.via === 'review',
+      // A page at the top of knowledge/ can't be replaced from the app, so approving makes a new page: nothing to keep.
+      rewritesFields: sourceOf(id)?.via === 'review' || target?.includes('/') === false,
     });
     return { raw, ...completed, target, folder };
   };

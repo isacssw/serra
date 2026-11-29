@@ -7,7 +7,7 @@ import { kindOf } from './chat/connection.ts';
 import type { Deliver, Delivery, Refused } from './chat/deliver.ts';
 import { freshStale, mayFollowOwner, refuseCopyPress, STALE_COPY_RETRY_MS, type StaleCopy } from './chat/mirrors.ts';
 import { MAX_ATTACHMENTS, MessageGone, type Audience as Visibility, type ChatPort, type InboundText, type InPlaceOf, type MessageRef, type Notice, type OwnerNotify, type PersonId, type SetupProblem, type Target, type WorkerOut, t3LinkOf } from './chat/port.ts';
-import { addThreadSpeaker, stampProposalsFolder, threadProposalsFolder } from './proposals.ts';
+import { addThreadSpeakers, stampProposalsFolder, threadProposalsFolder } from './proposals.ts';
 import type { BriefKnowledge } from './knowledge.ts';
 import { revokedAt, type Heard } from './hearing.ts';
 import type { Config, MessageTrigger } from './config.ts';
@@ -267,6 +267,13 @@ export const createBot = ({
     const cut =
       dropped > 0 || history.more ? `(${dropped} older messages left out, and more may exist. Ask if you need them.)\n` : '';
     return quoteThread(cut + lines.join('\n'));
+  };
+
+  /** Mark a job's proposals folder with others who wrote in its thread, before their words reach the worker. */
+  const markSpeakers = async (job: Job, names: Iterable<string>): Promise<void> => {
+    try {
+      addThreadSpeakers(config.knowledgeDir, threadProposalsFolder(job.channel, job.threadTs), names, { who: await speaker(job.requester), owner: isOwner(job.requester), via: 'slack' });
+    } catch (error) { logger.warn(`Could not record who else wrote in ${job.channel}:${job.threadTs}: ${errorMessage(error)}`); }
   };
 
   /** The acknowledgement on a message (Slack: 👀): the bot has it, and it goes away with the reply. */
@@ -1104,7 +1111,11 @@ export const createBot = ({
     // The old run's progress line is the old worker's words too: it goes now, with the card.
     await clearProgress(key, getJob(key) ?? job);
     const first = lines[0]!;
-    const thread = await threadContext({ channel: job.channel, threadTs: job.threadTs, messageTs: first.ts, user: job.requester, text: '', direct: false }, { withoutBot: true });
+    // The fresh worker reads the history again, with whatever was never forwarded: refused asks, or replies sent while
+    // the daemon was down.
+    const others = new Set<string>();
+    const thread = await threadContext({ channel: job.channel, threadTs: job.threadTs, messageTs: first.ts, user: job.requester, text: '', direct: false }, { withoutBot: true, others });
+    if (others.size) await markSpeakers(job, others);
     await fetchBase();
     // The fresh thread starts from the old thread's branch, so committed work carries on, and is told where it was.
     const earlier = job.branch
@@ -1192,11 +1203,7 @@ export const createBot = ({
     }
     const text = await messageContent(msg.channel, msg.text, allowed ? msg.files : []);
     const line: HeardLine = { speaker: await speaker(msg.user), text, audience, ts: msg.messageTs };
-    if (loadKnowledge && job && !isOwner(msg.user)) {
-      try {
-        addThreadSpeaker(config.knowledgeDir, threadProposalsFolder(job.channel, job.threadTs), line.speaker);
-      } catch (error) { logger.warn(`Could not record who else wrote in ${key}: ${errorMessage(error)}`); }
-    }
+    if (loadKnowledge && job && !isOwner(msg.user)) await markSpeakers(job, [line.speaker]);
 
     // The owner writing in the thread answers any open ask, and means they see its replies.
     const ownerWrote: Partial<Job> = isOwner(msg.user) ? { ownerAskOpen: false, ownerFollows: true } : {};

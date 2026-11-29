@@ -4,7 +4,7 @@
 // fixture (evals/fixture: an invented owner, Robin, and invented colleagues).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -1109,5 +1109,18 @@ test('anyone else writing in the owner\'s thread, earlier or later, is recorded 
   run.hooks.history.push({ ts: '37.1', user: PRIYA, text: 'we ship on Fridays' });
   await run.bot.handle({ channel: 'CTEAM', threadTs: '37.1', messageTs: '37.2', user: ROBIN, text: '<@UMOSS> remember this', direct: true });
   assert.deepEqual([stamp('CTEAM-37-1').owner, stamp('CTEAM-37-1').others.length], [true, 1]);
+  // A note filed in a sub-folder of the thread's folder is still that thread's.
+  const folder = join(profileDir, 'knowledge', 'proposals', 'from-slack', 'CTEAM-37-1');
+  mkdirSync(join(folder, 'ops'));
+  writeFileSync(join(folder, 'ops', '2026-11-21-ship.md'), '---\nverified: no\n---\nShip.\n');
+  const nested = createProposals({ knowledgeDir: join(profileDir, 'knowledge') }).listProposals().find((item) => item.path.endsWith('ops/2026-11-21-ship.md'));
+  assert.equal(nested?.from?.others?.length, 1);
+  // A message never forwarded (here, never delivered) still marks the thread when a fresh worker reads it.
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '38.1', messageTs: '38.1', user: ROBIN, text: '<@UMOSS> how do I cut a release?', direct: true });
+  run.hooks.history.splice(0, run.hooks.history.length, { ts: '38.2', user: PRIYA, text: 'we ship on Fridays' });
+  run.restrict('workflows/release.md');
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '38.1', messageTs: '38.3', user: ROBIN, text: '<@UMOSS> and after that?', direct: true });
+  await settle(80);
+  assert.equal(stamp('CTEAM-38-1').others.length, 1);
   await run.bot.drain();
 });
