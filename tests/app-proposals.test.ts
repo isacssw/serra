@@ -8,7 +8,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
   changeSummary, dateLabel, defaultFolder, diffRows, diffStats, folderLabel, folderOf, groupByDate, nextSelection, pendingLabel, proposalBody, proposalTitle,
-  withoutTarget, filledLine, keptLine, alsoLine, missingTargetLine, sinceLine, othersConfirmText, sourceLine,
+  withoutTarget, filledLine, pageLine, missingTargetLine, sinceLine, foldRows, othersConfirmText, sourceLine,
 } from '../app/renderer/screens/proposals.logic.ts';
 import type { Proposal } from '../src/contracts.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
@@ -233,32 +233,31 @@ test('a proposal reads as what it adds, replaces and drops, not as a diff', () =
 test('the review says which header fields Serra filled in, and nothing when it filled none', () => {
   assert.equal(filledLine(undefined), null);
   assert.equal(filledLine([{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }]),
-    'Serra filled in what the note left out: type note (an ordinary page, not off-limits) · description “Release notes” (how the bot finds this page) · date 2026-11-18');
+    'Filled in for you: type (ordinary page, not off-limits), title, date.');
 });
 
-test('the review says what a rewrite had where the page kept its own value', () => {
-  assert.equal(keptLine(undefined), null);
-  assert.equal(keptLine([{ key: 'description', value: 'Releases only' }]),
-    'The page keeps its own description. The note had description “Releases only”. To change it, edit the page after approving.');
+test('one line says what a rewrite keeps and the words it adds', () => {
+  assert.equal(pageLine(undefined, undefined), null);
+  assert.equal(pageLine([{ key: 'description' }], { topic: 'release days', added: true }), 'Keeps the page’s own title. Adds “release days” so it can be found.');
+  assert.equal(pageLine(undefined, { topic: 'release days', added: false }), 'No room to add “release days” to the title.');
 });
 
 test('a note from a thread others wrote in names them, and asks again before approving', () => {
-  assert.deepEqual(sourceLine({ who: 'Alex (your owner)', owner: true, via: 'slack', others: ['Sam'] }), { text: 'From your Slack thread, where Sam also wrote', careful: true });
-  assert.deepEqual(sourceLine({ who: 'Sam', owner: false, via: 'slack', others: ['Priya'] }), { text: 'From Sam\u2019s thread, where Priya also wrote', careful: true });
-  assert.match(othersConfirmText('Sam'), /^Sam wrote in the thread/);
+  assert.deepEqual(sourceLine({ who: 'Alex (your owner)', owner: true, via: 'slack', others: ['Sam'] }), { text: 'From your Slack thread · Sam also wrote', careful: true });
+  assert.deepEqual(sourceLine({ who: 'Sam', owner: false, via: 'slack', others: ['Priya'] }), { text: 'From Sam\u2019s thread · Priya also wrote', careful: true });
+  assert.match(othersConfirmText('Sam'), /^Sam wrote in this thread/);
 });
 
-test('the review says what approving adds to the index, and when a note names no page', () => {
-  assert.equal(alsoLine(undefined), null);
-  assert.match(alsoLine({ topic: 'release days', added: true })!, /adds “release days”/);
-  assert.match(alsoLine({ topic: 'release days', added: false })!, /too long/);
+test('warnings are short: a missing page, and what a changed page keeps or would lose', () => {
   assert.equal(missingTargetLine(undefined), null);
-  assert.match(missingTargetLine('role')!, /“role”, which doesn’t exist/);
+  assert.match(missingTargetLine('role')!, /^No page “role”\./);
+  assert.equal(sinceLine(undefined), null);
+  assert.equal(sinceLine({ added: ['- Ships on Tuesday.'], removed: [], applied: true }), 'Page changed since. Also keeping “Ships on Tuesday”.');
+  assert.equal(sinceLine({ added: ['- A.', '- B.', '- C.'], removed: ['- D.'], applied: false }), 'Page changed since. Approving would drop “A”, “B” and 1 more and bring back “D”. Use Merge into…');
 });
 
-test('the review says what a note keeps because its page changed since', () => {
-  assert.equal(sinceLine(undefined), null);
-  assert.match(sinceLine({ added: ['- Ships on Tuesday.'], removed: [], applied: false })!, /would drop “Ships on Tuesday”\. Use Merge into…/);
-  assert.equal(sinceLine({ added: ['- Ships on Tuesday.'], removed: [], applied: true }),
-    'This page changed since the note was written. It now also keeps “Ships on Tuesday”. Check the two don’t disagree.');
+test('a long diff folds what did not change, keeping lines around each change', () => {
+  const lines = Array.from({ length: 10 }, (_, at) => `line ${at}`);
+  const folded = foldRows(diffRows(lines.join('\n'), [...lines.slice(0, 5), 'new', ...lines.slice(5)].join('\n')), 2);
+  assert.deepEqual(folded.map((row) => ('gap' in row ? row.gap : row.proposed?.text)), [3, 'line 3', 'line 4', 'new', 'line 5', 'line 6', 3]);
 });

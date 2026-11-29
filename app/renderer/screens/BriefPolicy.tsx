@@ -188,7 +188,7 @@ const ProposedRewrites = ({ names, drafts, onApplied }: { names: string[]; draft
           {documents.map((document) => (
             <div key={document.id} className="flex flex-col gap-1.5">
               <h3 className="font-mono text-xs font-medium text-muted">{document.file}</h3>
-              <DiffView current={drafts[document.id].saved ?? null} proposed={proposed[document.id]!} />
+              <DiffView context={2} current={drafts[document.id].saved ?? null} proposed={proposed[document.id]!} />
             </div>
           ))}
           <div className="flex justify-end">

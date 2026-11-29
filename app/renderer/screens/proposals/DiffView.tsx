@@ -1,7 +1,7 @@
 // Side-by-side current/proposed view, lines wrapped and kept level, of one proposal, from the rows in proposals.logic.ts.
 import { useMemo } from 'react';
 import { cx } from '../../ui/index.ts';
-import { diffRows, diffStats, type DiffCell } from '../proposals.logic.ts';
+import { diffRows, diffStats, foldRows, type DiffCell } from '../proposals.logic.ts';
 
 const cellTone: Record<DiffCell['kind'], string> = {
   same: '',
@@ -24,11 +24,17 @@ const Cell = ({ cell }: { cell: DiffCell | null }) => (
 );
 
 /** `current` is null when the proposal is a new page. */
-export const DiffView = ({ current, proposed, labels = ['Current', 'Proposed'], emptyCurrent = 'No page yet: promoting creates it.' }: {
-  current: string | null; proposed: string; labels?: [string, string]; emptyCurrent?: string;
+const Gap = ({ lines }: { lines: number }) => (
+  <p className="col-span-2 border-y border-line-subtle bg-hover px-4 py-0.5 font-sans text-muted">{lines} unchanged line{lines === 1 ? '' : 's'}</p>
+);
+
+/** `context`: show only the changes and this many lines around each, for a long document. */
+export const DiffView = ({ current, proposed, labels = ['Current', 'Proposed'], emptyCurrent = 'No page yet: promoting creates it.', context }: {
+  current: string | null; proposed: string; labels?: [string, string]; emptyCurrent?: string; context?: number;
 }) => {
-  const rows = useMemo(() => diffRows(current, proposed), [current, proposed]);
-  const stats = diffStats(rows);
+  const all = useMemo(() => diffRows(current, proposed), [current, proposed]);
+  const rows = useMemo(() => (context === undefined || current === null ? all : foldRows(all, context)), [all, context, current]);
+  const stats = diffStats(all);
   return (
     <div className="flex flex-col gap-2">
       <p className="text-xs text-faint">
@@ -41,7 +47,7 @@ export const DiffView = ({ current, proposed, labels = ['Current', 'Proposed'], 
             {current === null ? labels[1] : `${labels[0]} → ${labels[1]}`}
           </h3>
           <div className="py-1.5 font-mono text-xs leading-6">
-            {rows.flatMap((row, index) => (row.current?.kind === 'same'
+            {rows.flatMap((row, index) => ('gap' in row ? [<Gap key={index} lines={row.gap} />] : row.current?.kind === 'same'
               ? [<Cell key={index} cell={row.proposed} />]
               // A moved line shows once, where it now sits.
               : [row.current && row.current.kind !== 'moved' && <Cell key={`${index}-was`} cell={row.current} />, row.proposed && <Cell key={`${index}-now`} cell={row.proposed} />]))}
@@ -55,17 +61,17 @@ export const DiffView = ({ current, proposed, labels = ['Current', 'Proposed'], 
             <>
               <p className="border-r border-line-subtle px-4 py-3 text-[13px] text-faint">{emptyCurrent}</p>
               <div className="py-1.5 font-mono text-xs leading-6" aria-label={labels[1]}>
-                {rows.map((row, index) => <Cell key={index} cell={row.proposed} />)}
+                {all.map((row, index) => <Cell key={index} cell={row.proposed} />)}
               </div>
             </>
           ) : (
             <div className="col-span-2 grid grid-cols-2 py-1.5 font-mono text-xs leading-6">
-              {rows.map((row, index) => (
+              {rows.map((row, index) => ('gap' in row ? <Gap key={index} lines={row.gap} /> : (
                 <div key={index} className="contents">
                   <div className="min-w-0 border-r border-line-subtle"><Cell cell={row.current} /></div>
                   <div className="min-w-0"><Cell cell={row.proposed} /></div>
                 </div>
-              ))}
+              )))}
             </div>
           )}
         </div>

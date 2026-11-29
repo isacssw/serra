@@ -23,7 +23,7 @@ import { useSearchParams } from 'react-router';
 import { registerActions } from '../commands/registry.ts';
 import {
   defaultFolder, folderChoices, swapRule, folderLabel, groupByDate, interviewStartedText, nextSelection, PROPOSAL_PARAM, promoteProposalAction, proposalBody,
-  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine, keptLine, othersConfirmText, alsoLine, missingTargetLine, sinceLine,
+  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine, othersConfirmText, pageLine, missingTargetLine, sinceLine,
 } from './proposals.logic.ts';
 
 const unregister = registerActions([promoteProposalAction]);
@@ -258,28 +258,7 @@ export const Proposals = () => {
                   <h2 className="text-lg leading-7 font-semibold tracking-[-0.01em]">{title}</h2>
                   {(diff.proposal.from || sourcesOf(diff.proposed).length > 0) && <Meta diff={diff} />}
                 </header>
-                {stale && (
-                  <p role="status" className="flex items-center gap-2 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
-                    <AlertTriangle size={14} aria-hidden className="shrink-0" />The page changed since. Approving undoes that change.
-                  </p>
-                )}
-                {filledLine(diff.filled) && (
-                  <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
-                    <AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{filledLine(diff.filled)}
-                  </p>
-                )}
-                {sinceLine(diff.since) && (
-                  <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
-                    <AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{sinceLine(diff.since)}
-                  </p>
-                )}
-                {keptLine(diff.kept) && <p role="status" className="text-xs text-muted">{keptLine(diff.kept)}</p>}
-                {alsoLine(diff.also) && <p role="status" className="text-xs text-muted">{alsoLine(diff.also)}</p>}
-                {missingTargetLine(diff.proposal.missingTarget) && (
-                  <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
-                    <AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{missingTargetLine(diff.proposal.missingTarget)}
-                  </p>
-                )}
+                <Notices diff={diff} stale={stale} />
                 {!diff.proposal.target && similar[0] && (
                   <div className="flex flex-wrap items-start gap-3 rounded-xl border border-line bg-panel px-4 py-3 shadow-card">
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -354,7 +333,7 @@ export const Proposals = () => {
       <Dialog
         open={confirm !== null}
         onClose={() => setConfirm(null)}
-        title="Others wrote in this thread"
+        title="Approve someone else’s words?"
         description={confirm ? othersConfirmText(confirm.others) : ''}
         actions={(
           <>
@@ -451,6 +430,29 @@ const withoutTitle = (body: string, title: string): string => {
   return card.body && (a === b || b.startsWith(a) || a.startsWith(b)) ? card.body : body;
 };
 
+/** What to know before approving: what needs a look in one box, then what Serra does by itself in one quiet line. */
+const Notices = ({ diff, stale }: { diff: ProposalDiff; stale: boolean }) => {
+  const warnings = [
+    stale ? 'Page changed since. Approving undoes that change.' : null,
+    sinceLine(diff.since),
+    missingTargetLine(diff.proposal.missingTarget),
+    filledLine(diff.filled),
+  ].filter((line): line is string => line !== null);
+  const page = pageLine(diff.kept, diff.also);
+  return (
+    <>
+      {warnings.length > 0 && (
+        <ul role="status" className="flex flex-col gap-1.5 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
+          {warnings.map((line) => (
+            <li key={line} className="flex items-start gap-2"><AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{line}</li>
+          ))}
+        </ul>
+      )}
+      {page && <p role="status" className="text-xs text-muted">{page}</p>}
+    </>
+  );
+};
+
 /** Where the proposal came from and when, in one line; nothing for what wasn't recorded. Its sources on hover. */
 const Meta = ({ diff }: { diff: ProposalDiff }) => {
   const sources = sourcesOf(diff.proposed);
@@ -466,7 +468,6 @@ const Meta = ({ diff }: { diff: ProposalDiff }) => {
         </span>
       ))}
       {from?.link && <><span aria-hidden>·</span><a href={from.link} onClick={opened(from.link)} className="text-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus">Thread</a></>}
-      {careful && <span className="text-warn">· approve only what you said</span>}
     </p>
   );
 };
