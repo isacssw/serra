@@ -4,6 +4,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Changed: the proposal review says each warning in one short sentence, leads with **Merge into…** when approving would undo a newer change, and a brief update folds its unchanged lines under a plain summary.
 - Changed: your bot also writes a note, for you to approve, when you state a lasting fact about your role, duties or hours without asking it to remember.
 - Fixed: with two notes waiting for the same page, approving the second could silently remove what the first had just added. The second's review now keeps it and says so.
 - Fixed: a rule added to an existing page could go unread, because the index line the bot searches never changed. The review now shows the words it adds to the page's description and index line.
