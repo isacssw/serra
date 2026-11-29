@@ -355,6 +355,14 @@ test('a rewrite may still make a page off-limits, and the weekly review may rena
   assert.deepEqual([review.text, review.kept], [rewrite, []]);
 });
 
+test('a merge into a page at the top of knowledge/ keeps that page\'s fields too', (t) => {
+  const { write, read, service } = profile(t);
+  write('style.md', '---\ntype: voice\ndescription: How replies read\nwritten: 2026-11-16\nverified: no\nsources:\n  - Owner, 2026-11-16\n---\nShort.\n');
+  write('proposals/2026-11-18-style.md', '---\ntype: rule\ndescription: Greetings\nwritten: 2026-11-18\nverified: no\ntarget: style.md\nsources:\n  - Owner, 2026-11-18\n---\nShort, no greeting.\n');
+  service.mergeProposal('2026-11-18-style.md', { into: 'style.md', reviewed: { ...shown(service, '2026-11-18-style.md'), path: 'style.md' } });
+  assert.match(read('style.md')!, /^type: voice\ndescription: How replies read\n/m);
+});
+
 test('filling never invents a source or a header, and a changed note is still refused', (t) => {
   const { write, service } = profile(t);
   write('proposals/2026-11-18-unsourced.md', '---\nverified: no\n---\nA rule.\n');

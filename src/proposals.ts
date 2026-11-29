@@ -59,7 +59,8 @@ const writeStamp = (dir: string, source: ProposalSource): void => {
 export const stampProposalsFolder = (knowledgeDir: string, folder: string, source: ProposalSource): void => {
   const dir = join(knowledgeDir, PROPOSALS_DIR, folder);
   const before = readStamp(dir);
-  const others = [...new Set([...(before && !before.owner ? [before.who] : []), ...(before?.others ?? []), ...(source.others ?? [])])];
+  const others = [...new Set([...(before && !before.owner ? [before.who] : []), ...(before?.others ?? []), ...(source.others ?? [])])]
+    .filter((name) => source.owner || name !== source.who);
   writeStamp(dir, { ...source, ...(others.length ? { others } : {}) });
 };
 
@@ -72,7 +73,7 @@ export const addThreadSpeakers = (knowledgeDir: string, folder: string, names: I
   const before = readStamp(dir);
   const stamp = before ?? starter;
   const others = [...new Set([...(stamp.others ?? []), ...names])].filter((name) => stamp.owner || name !== stamp.who);
-  if (before && others.length === (before.others?.length ?? 0)) return;
+  if (before && others.join('\n') === (before.others ?? []).join('\n')) return;
   writeStamp(dir, { ...stamp, ...(others.length ? { others } : {}) });
 };
 
@@ -308,8 +309,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     // A meeting's stub is not a page: its edits are approved from the meeting's own records.
     const completed = id.startsWith(`${MEETING_FOLDER}/`) ? { text: raw, filled: [], kept: [] } : completeHeader(raw, {
       path: id, written: DATED_NAME.exec(basename(id))?.[1] ?? today(statSync(file).mtime), current: target ? readText(target) : null,
-      // A page at the top of knowledge/ can't be replaced from the app, so approving makes a new page: nothing to keep.
-      rewritesFields: sourceOf(id)?.via === 'review' || target?.includes('/') === false,
+      rewritesFields: sourceOf(id)?.via === 'review',
     });
     return { raw, ...completed, target, folder };
   };

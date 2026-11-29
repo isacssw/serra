@@ -269,11 +269,12 @@ export const createBot = ({
     return quoteThread(cut + lines.join('\n'));
   };
 
-  /** Mark a job's proposals folder with others who wrote in its thread, before their words reach the worker. */
+  /**
+   * Mark a job's proposals folder with others who wrote in its thread, before their words reach the worker. A failure
+   * throws, so the words aren't passed on: an unmarked note would be approved as the owner's own.
+   */
   const markSpeakers = async (job: Job, names: Iterable<string>): Promise<void> => {
-    try {
-      addThreadSpeakers(config.knowledgeDir, threadProposalsFolder(job.channel, job.threadTs), names, { who: await speaker(job.requester), owner: isOwner(job.requester), via: 'slack' });
-    } catch (error) { logger.warn(`Could not record who else wrote in ${job.channel}:${job.threadTs}: ${errorMessage(error)}`); }
+    addThreadSpeakers(config.knowledgeDir, threadProposalsFolder(job.channel, job.threadTs), names, { who: await speaker(job.requester), owner: isOwner(job.requester), via: 'slack' });
   };
 
   /** The acknowledgement on a message (Slack: 👀): the bot has it, and it goes away with the reply. */
@@ -1179,6 +1180,8 @@ export const createBot = ({
     if (!(await toReadable(msg.channel, msg.text)) && !(allowed && msg.files?.length)) return;
     const job = getJob(key);
     if (job?.answeredQuestionMessages?.includes(msg.messageTs)) return;
+    // Before any way it can reach the worker, a typed answer to its question included.
+    if (loadKnowledge && job && !isOwner(msg.user)) await markSpeakers(job, [await speaker(msg.user)]);
     const card = job ? cardOf(job) : undefined;
     // A requester's reply to the owner's approval card isn't an answer, nor a next message the agent would get after it.
     if (job && card && isApproval(card) && said !== 'others' && msg.user === job.requester && !isOwner(msg.user) && allowed) {
@@ -1203,7 +1206,6 @@ export const createBot = ({
     }
     const text = await messageContent(msg.channel, msg.text, allowed ? msg.files : []);
     const line: HeardLine = { speaker: await speaker(msg.user), text, audience, ts: msg.messageTs };
-    if (loadKnowledge && job && !isOwner(msg.user)) await markSpeakers(job, [line.speaker]);
 
     // The owner writing in the thread answers any open ask, and means they see its replies.
     const ownerWrote: Partial<Job> = isOwner(msg.user) ? { ownerAskOpen: false, ownerFollows: true } : {};

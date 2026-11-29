@@ -12,7 +12,7 @@ import { buildBrief } from '../evals/capture.ts';
 import { readKnowledgeUse } from '../src/knowledge-usage.ts';
 import { codeRoot } from '../src/config.ts';
 import { createKnowledge } from '../src/knowledge.ts';
-import { createProposals } from '../src/proposals.ts';
+import { createProposals, addThreadSpeakers, stampProposalsFolder } from '../src/proposals.ts';
 import { proposeBriefUpdate } from '../src/brief.ts';
 import { fakeClock, type FakeClock } from './fakes/clock.ts';
 import { createFakeSlack, slackError } from './fakes/slack.ts';
@@ -1123,4 +1123,14 @@ test('anyone else writing in the owner\'s thread, earlier or later, is recorded 
   await settle(80);
   assert.equal(stamp('CTEAM-38-1').others.length, 1);
   await run.bot.drain();
+});
+
+test('a contributor is named even when a start was replayed, and the starter is never listed twice', (t) => {
+  const profileDir = fixture(t);
+  const knowledgeDir = join(profileDir, 'knowledge');
+  const start = { who: 'Sam', owner: false, via: 'slack' } as const;
+  stampProposalsFolder(knowledgeDir, 'from-slack/C-1', start);
+  stampProposalsFolder(knowledgeDir, 'from-slack/C-1', start);
+  addThreadSpeakers(knowledgeDir, 'from-slack/C-1', ['Priya'], start);
+  assert.deepEqual(JSON.parse(readFileSync(join(knowledgeDir, 'proposals/from-slack/C-1/.from.json'), 'utf8')).others, ['Priya']);
 });
