@@ -339,7 +339,8 @@ export const carryNewer = (text: string, change: PageChange, current: string): {
   const removed = mine.now.filter((line) => isRule(line) && change.gone.includes(ruleKey(line)) && !has.has(ruleKey(line)));
   const history = change.history.filter((line) => ruleKeys(is.old).has(ruleKey(line)) && !ruleKeys(mine.old).has(ruleKey(line)));
   if (!added.length && !removed.length && !history.length) return { text };
-  const shown = { added: [...added.map(({ line }) => line), ...history], removed };
+  // History alone is named only when no rule changed: listed beside one, the same words read as both dropped and back.
+  const shown = { added: added.length || removed.length ? added.map(({ line }) => line) : history, removed };
 
   const headings = (lines: string[]): string[] => lines.filter(isHeading).map((line) => line.trim());
   const [ours, theirs] = [headings(mine.now), headings(is.now)];

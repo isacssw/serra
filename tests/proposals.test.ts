@@ -478,7 +478,7 @@ test('a rule replaced since is never merged by itself: the note stays as written
   service.promoteProposal('2026-11-18-a.md', { reviewed: shown(service, '2026-11-18-a.md'), folder: 'owner' });
   const diff = service.readProposal('2026-11-18-b.md');
   assert.equal(diff.proposed, before);
-  assert.deepEqual(diff.since, { added: ['- Ships on Tuesday.', '- Ships on Monday. (until 2026-11-18)'], removed: ['- Ships on Monday.'], applied: false });
+  assert.deepEqual(diff.since, { added: ['- Ships on Tuesday.'], removed: ['- Ships on Monday.'], applied: false });
 });
 
 test('an approval that was undone carries nothing into the note still waiting', (t) => {
