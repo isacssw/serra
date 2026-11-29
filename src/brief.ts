@@ -273,6 +273,7 @@ const KNOWLEDGE_BRIEF_UPDATE = 'knowledge-update';
  * never reach it on their own. When a brief still lets the worker approve knowledge, or has no About me section, this
  * puts the shipped brief in `proposed/knowledge-update/` for the owner to review and apply in Brief & policy.
  * Until then, briefs still get About me (fillBrief adds it) and the code still refuses worker approvals.
+ * A brief that only predates the note header lines gets those lines swapped in, keeping the rest of the owner's text.
  * Returns true when it wrote the proposal.
  */
 export const proposeBriefUpdate = (profileDir: string): boolean => {
@@ -283,8 +284,27 @@ export const proposeBriefUpdate = (profileDir: string): boolean => {
     // Meeting capture (SERRA-62): briefs from before it don't send transcripts to the owner's DM or say how to use meeting decisions.
     || !brief.includes('remember this meeting');
   const dir = join(profileDir, 'proposed', KNOWLEDGE_BRIEF_UPDATE);
-  if (!outdated || existsSync(dir)) return false;
+  if (existsSync(dir)) return false;
+  const shipped = readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8');
+  const proposed = outdated ? shipped : withNoteRules(brief, shipped);
+  if (proposed === brief) return false;
   mkdirSync(dir, { recursive: true });
-  writeFileAtomic(join(dir, 'brief.md'), readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8'));
+  writeFileAtomic(join(dir, 'brief.md'), proposed);
   return true;
+};
+
+/** The shipped brief's two lines on how to write a note, by how each starts. */
+const NOTE_RULES = ['- When {{OWNER_NAME}} corrects you', '- Before you write that proposal'];
+
+/**
+ * The profile's own brief with those lines as shipped, when it predates the header fields they name. Only those lines
+ * change, and only where the brief has them: the rest is the owner's.
+ */
+const withNoteRules = (brief: string, shipped: string): string => {
+  if (brief.includes('`also:`')) return brief;
+  const lines = shipped.split('\n');
+  return brief.split('\n').map((line) => {
+    const rule = NOTE_RULES.find((start) => line.startsWith(start));
+    return (rule && lines.find((each) => each.startsWith(rule))) || line;
+  }).join('\n');
 };

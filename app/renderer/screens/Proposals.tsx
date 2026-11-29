@@ -23,7 +23,7 @@ import { useSearchParams } from 'react-router';
 import { registerActions } from '../commands/registry.ts';
 import {
   defaultFolder, folderChoices, swapRule, folderLabel, groupByDate, interviewStartedText, nextSelection, PROPOSAL_PARAM, promoteProposalAction, proposalBody,
-  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine, keptLine, othersConfirmText,
+  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine, keptLine, othersConfirmText, alsoLine, missingTargetLine,
 } from './proposals.logic.ts';
 
 const unregister = registerActions([promoteProposalAction]);
@@ -269,6 +269,12 @@ export const Proposals = () => {
                   </p>
                 )}
                 {keptLine(diff.kept) && <p role="status" className="text-xs text-muted">{keptLine(diff.kept)}</p>}
+                {alsoLine(diff.also) && <p role="status" className="text-xs text-muted">{alsoLine(diff.also)}</p>}
+                {missingTargetLine(diff.proposal.missingTarget) && (
+                  <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
+                    <AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{missingTargetLine(diff.proposal.missingTarget)}
+                  </p>
+                )}
                 {!diff.proposal.target && similar[0] && (
                   <div className="flex flex-wrap items-start gap-3 rounded-xl border border-line bg-panel px-4 py-3 shadow-card">
                     <div className="flex min-w-0 flex-1 flex-col gap-1">

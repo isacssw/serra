@@ -222,6 +222,19 @@ export const promoteProposalAction: Action = {
 export const othersConfirmText = (others: string): string =>
   `${others} wrote in the thread this note came from, so it may hold their words, not yours. Approving makes it what your bot knows.`;
 
+/** What approving adds to the page's description and index line, or why it adds nothing, or null. */
+export const alsoLine = (also: { topic: string; added: boolean } | undefined): string | null => {
+  if (!also) return null;
+  return also.added
+    ? `Approving also adds “${also.topic}” to the page’s description and index line, so a later request can find this rule.`
+    : `The note asked to add “${also.topic}” to the description, which is too long for that. Edit the page after approving so it can be found.`;
+};
+
+/** The warning for a note whose `target:` names no page, or null. */
+export const missingTargetLine = (named: string | undefined): string | null => (named
+  ? `The note says it updates “${named}”, which isn’t a page here. Adding it makes a second page and leaves any old rule in place: to change a page, use Merge into…`
+  : null);
+
 /** The header values Serra filled in for a note that left them out, in one line, or null when it filled none. */
 export const filledLine = (filled: readonly { key: string; value: string }[] | undefined): string | null => {
   if (!filled?.length) return null;

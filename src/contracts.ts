@@ -72,6 +72,8 @@ export interface Proposal {
   description?: string;
   /** The existing page it would replace or extend, relative to `knowledge/`, when there is one. */
   target: string | null;
+  /** What its `target:` says, when that names no page it can change: approving it would add a second page. */
+  missingTarget?: string;
   /**
    * For a new page: the folder its `target:` header names, relative to `knowledge/`, even when that folder doesn't
    * exist yet. The knowledge interview (APP-26) names one, so promoting into a fresh profile needs no folder first.
@@ -114,6 +116,8 @@ export interface ProposalDiff {
   filled?: { key: string; value: string }[];
   /** For a rewrite: what the note had in the fields where the page kept its own value. */
   kept?: { key: string; value: string }[];
+  /** For a rewrite with `also:`: the words for the page's description and index row, and whether they fit. */
+  also?: { topic: string; added: boolean };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

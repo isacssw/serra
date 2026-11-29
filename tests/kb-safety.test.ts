@@ -191,6 +191,16 @@ test('an older brief gets About me anyway, and the shipped brief is proposed for
   assert.equal(proposeBriefUpdate(profileDir), false, 'proposed once');
 });
 
+test('a brief from before the note header lines is offered just those lines, keeping the owner\'s own text', (t) => {
+  const profileDir = fixture(t);
+  const shipped = readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8');
+  const mine = `${shipped.replace(/^(- When \{\{OWNER_NAME\}\} corrects you).*$/m, '$1, write it under `{{PROPOSALS_DIR}}/`.').replace(/^(- Before you write that proposal).*$/m, '$1, check the index.')}\nMy own house rule.\n`;
+  writeFileSync(join(profileDir, 'brief.md'), mine);
+  assert.equal(proposeBriefUpdate(profileDir), true);
+  assert.equal(readFileSync(join(profileDir, 'proposed/knowledge-update/brief.md'), 'utf8'), `${shipped}\nMy own house rule.\n`);
+  assert.equal(readFileSync(join(profileDir, 'brief.md'), 'utf8'), mine, 'nothing changes until applied');
+});
+
 test('approving a page never approves a hand edit to the index along with it', (t) => {
   const profileDir = fixture(t);
   const knowledgeDir = join(profileDir, 'knowledge');

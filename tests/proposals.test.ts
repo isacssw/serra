@@ -392,3 +392,46 @@ test('a note that reads like an off-limits rule is not filed as an ordinary page
   const typed = fill(noted('Anything about Falcon.', ['type: offlimits', 'audience: team']));
   assert.equal(frontmatter(typed.text)!.get('description'), 'Off-limits rules');
 });
+
+const addition = (header: string[]): string => ['---', 'type: preference', 'description: The owner\'s role', 'written: 2026-11-18', 'verified: no', ...header, 'sources:', '  - Owner, 2026-11-18', '---', 'Owns the API. No releases on Friday.', ''].join('\n');
+
+test('a rule about something new widens the page\'s description and index row once approved, and undo takes it back', (t) => {
+  const { write, read, snapshot, service } = profile(t);
+  write('proposals/2026-11-18-friday.md', addition(['target: owner/role.md', 'also: release days.']));
+  const before = { index: read('index.md'), page: read('owner/role.md') };
+  const diff = service.readProposal('2026-11-18-friday.md');
+  assert.deepEqual(diff.also, { topic: 'release days', added: true });
+  assert.match(diff.proposed, /^description: The owner's role; release days$/m);
+  assert.doesNotMatch(diff.proposed, /^also:/m);
+  const change = service.promoteProposal('2026-11-18-friday.md', { reviewed: shown(service, '2026-11-18-friday.md'), folder: 'owner' });
+  assert.match(read('owner/role.md')!, /^description: The owner's role; release days$/m);
+  assert.match(read('index.md')!, /\| who owns what; release days \| `owner\/role\.md` \| The owner's role \|/);
+  service.undoProposalChange(change.id);
+  assert.deepEqual({ index: read('index.md'), page: read('owner/role.md') }, before);
+  assert.ok(snapshot());
+});
+
+test('a description too long to widen is left alone and said so, and off-limits words never reach the index', () => {
+  const current = `---\ntype: preference\ndescription: ${'a'.repeat(190)}\n---\nOld.\n`;
+  const full = completeHeader(addition(['also: release days']), { path: 'n.md', written: '2026-11-18', current });
+  assert.deepEqual(full.also, { topic: 'release days', added: false });
+  assert.doesNotMatch(full.text, /release days$/m);
+  const limit = completeHeader(addition(['also: never discuss the layoffs']), { path: 'n.md', written: '2026-11-18', current: '---\ndescription: Role\n---\nOld.\n' });
+  assert.equal(limit.also, undefined);
+  assert.doesNotMatch(limit.text, /layoffs/);
+});
+
+test('a target dressed up with folders or quotes finds its page; one that names no page is said so', (t) => {
+  const { write, knowledge, service } = profile(t);
+  for (const [name, target] of [['a', 'knowledge/owner/role.md'], ['b', '`owner/role.md`'], ['c', join(knowledge, 'owner/role.md')]]) {
+    write(`proposals/2026-11-18-${name}.md`, addition([`target: ${target}`]));
+    assert.equal(service.readProposal(`2026-11-18-${name}.md`).proposal.target, 'owner/role.md', target);
+  }
+  for (const target of ['role', 'ops/role.md', '../role.md']) {
+    write('proposals/2026-11-18-lost.md', addition([`target: ${target}`]));
+    const { proposal } = service.readProposal('2026-11-18-lost.md');
+    assert.deepEqual([proposal.target, proposal.missingTarget], [null, target]);
+  }
+  write('proposals/2026-11-18-new.md', addition(['target: ops/releases.md']));
+  assert.equal(service.readProposal('2026-11-18-new.md').proposal.missingTarget, undefined, 'a new page may name where it goes');
+});

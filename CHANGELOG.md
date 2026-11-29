@@ -4,6 +4,9 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: a rule added to an existing page could go unread, because the index line the bot searches never changed. The review now shows the words it adds to the page's description and index line.
+- Fixed: a note naming a page that doesn't exist was quietly added as a second page; the review now says so.
+- Brief & policy offers a profile with an older brief an update to its two lines on writing notes.
 - Changed: a note from a chat thread that someone besides you wrote in now names them and asks you to confirm a second time before it is approved, since it may hold their words rather than yours.
 - Changed: when your bot rewrites a page, the page keeps its own `type` and `description`, so adding one rule no longer narrows what the page says it is about. The review shows what the note had instead.
 - Fixed: a note your bot wrote without `type`, `description` or `written` in its header could not be approved. Serra now fills those in for review, says which it filled, and never adds sources or changes who may hear the page. The brief for new profiles also names the header fields; a profile's existing brief keeps its own text.

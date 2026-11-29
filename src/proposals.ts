@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { writeFileAtomic } from './config.ts';
 import type { Proposal, ProposalDiff, ProposalSource } from './contracts.ts';
 import { approvalAudience, type Audience } from './owner-model.ts';
@@ -8,7 +8,7 @@ import { insideKnowledge, knowledgePagePath, offlimitsBudgetAfter } from './know
 import { createJournal } from './knowledge-journal.ts';
 import { withKnowledgeLock } from './knowledge-lock.ts';
 import { isArrayOf, isBoolean, isOneOf, isOptional, isRecord, isString, isStringOrNull, readJsonFile, readJsonOrNull } from './lib/guards.ts';
-import { alignHeader, ARCHIVE_DIR, completeHeader, DATE, frontmatter, INDEX_MAX_LINES, isOfflimits, lineCount, NOT_PAGES, othersIn, pageProblems, PROPOSALS_DIR, removeHeaderField, setHeaderField } from './knowledge-rules.ts';
+import { alignHeader, ARCHIVE_DIR, completeHeader, DATE, frontmatter, INDEX_MAX_LINES, isOfflimits, lineCount, NOT_PAGES, othersIn, pageProblems, PROPOSALS_DIR, removeHeaderField, setHeaderField, widenIndexRow } from './knowledge-rules.ts';
 
 /**
  * The owner's review queue for `knowledge/proposals/`: list, read, promote, merge, discard and undo.
@@ -282,19 +282,31 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     return { who: stamp.who, owner: stamp.owner, via: stamp.via, ...(stamp.link !== undefined ? { link: stamp.link } : {}), ...(stamp.others?.length ? { others: stamp.others } : {}) };
   };
 
-  /** Where a note's `target:` points: an existing page, or the folder a new one asks to go in. */
-  const aim = (raw: string): { target: string | null; folder?: string } => {
-    let target: string | null = null;
-    let folder: string | undefined;
+  /** A `target:` as written, without the ways a worker dresses up a page's path: quotes, or the folders above it. */
+  const plainTarget = (named: string): string => {
+    const bare = named.replace(/^["'`<[(]+|["'`>\]),.]+$/g, '').trim();
+    // An absolute path into knowledge/, or into the approved copy a brief points at.
+    const inside = isAbsolute(bare) ? /.*\/(?:\.knowledge-[a-z]+\/[0-9a-f]+|knowledge)\/(.+)$/.exec(bare)?.[1] : undefined;
+    return (inside ?? bare).replace(/^(\.\/|knowledge\/)+/, '');
+  };
+
+  /**
+   * Where a note's `target:` points: an existing page, or the folder a new one asks to go in. A target that names no
+   * page, and is not plainly a new page's path, is `missing`: the review says so rather than adding a second page.
+   */
+  const aim = (raw: string): { target: string | null; folder?: string; missing?: string } => {
     const named = frontmatter(raw)?.get('target')?.trim();
-    if (named) {
-      try {
-        const path = pagePath(named, 'Target');
-        if (existsSync(join(root, path))) target = path;
-        else if (dirname(path) !== '.') folder = dirname(path);
-      } catch { /* A target outside knowledge/ is ignored; the owner picks one when merging. */ }
+    if (!named) return { target: null };
+    try {
+      const path = pagePath(plainTarget(named), 'Target');
+      if (existsSync(join(root, path))) return { target: path };
+      if (dirname(path) === '.') return { target: null, missing: named };
+      // A page of that name somewhere else is more likely the one meant than a new one.
+      const elsewhere = listTargets().pages.some((page) => basename(page) === basename(path));
+      return { target: null, folder: dirname(path), ...(elsewhere ? { missing: named } : {}) };
+    } catch {
+      return { target: null, missing: named };
     }
-    return { target, ...(folder ? { folder } : {}) };
   };
 
   /**
@@ -305,23 +317,23 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
   const note = (id: string) => {
     const file = join(proposalsRoot, id);
     const raw = readFileSync(file, 'utf8');
-    const { target, folder } = aim(raw);
+    const { target, folder, missing } = aim(raw);
     // A meeting's stub is not a page: its edits are approved from the meeting's own records.
-    const completed = id.startsWith(`${MEETING_FOLDER}/`) ? { text: raw, filled: [], kept: [] } : completeHeader(raw, {
+    const completed: ReturnType<typeof completeHeader> = id.startsWith(`${MEETING_FOLDER}/`) ? { text: raw, filled: [], kept: [] } : completeHeader(raw, {
       path: id, written: DATED_NAME.exec(basename(id))?.[1] ?? today(statSync(file).mtime), current: target ? readText(target) : null,
       rewritesFields: sourceOf(id)?.via === 'review',
     });
-    return { raw, ...completed, target, folder };
+    return { raw, ...completed, target, folder, missing };
   };
 
   const describe = (id: string): Proposal => {
-    const { text, target, folder } = note(id);
+    const { text, target, folder, missing } = note(id);
     const fields = frontmatter(text);
     const date = DATED_NAME.exec(basename(id))?.[1] ?? null;
     const description = fields?.get('description')?.trim();
     const from = sourceOf(id);
     return {
-      path: id, date: date && DATE.test(date) ? date : null, ...(description ? { description } : {}), target, ...(folder ? { folder } : {}), ...(from ? { from } : {}),
+      path: id, date: date && DATE.test(date) ? date : null, ...(description ? { description } : {}), target, ...(folder ? { folder } : {}), ...(missing && !id.startsWith(`${MEETING_FOLDER}/`) ? { missingTarget: missing } : {}), ...(from ? { from } : {}),
     };
   };
 
@@ -368,6 +380,10 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     }
   };
 
+  /** The index after approving `page`'s rewrite: its row gets the words the description gained. */
+  const indexWith = (index: string, page: string, written: string, also: { topic: string; added: boolean } | undefined): string => (
+    also?.added && frontmatter(written)?.get('description')?.includes(also.topic) ? widenIndexRow(index, page, also.topic) : index);
+
   const checkNoDrift = (paths: string[]): void => {
     const { changed, removed } = journal.drift();
     const drifted = paths.filter((path) => changed.includes(path) || removed.includes(path));
@@ -385,13 +401,14 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
   const readProposal = (id: string): ProposalDiff => {
     proposalPath(id);
     const proposal = describe(id);
-    const { text, filled, kept } = note(id);
+    const { text, filled, kept, also } = note(id);
     return {
       proposal,
       current: proposal.target ? readText(proposal.target) : null,
       proposed: text,
       ...(filled.length > 0 ? { filled } : {}),
       ...(kept.length > 0 ? { kept } : {}),
+      ...(also ? { also } : {}),
     };
   };
 
@@ -453,7 +470,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     if (current !== null && destination !== target) {
       throw new Error(`${destination} already exists. Merge the proposal into it instead.`);
     }
-    const { raw, text } = note(id);
+    const { raw, text, also } = note(id);
     // Reviewed as a change to a page that is gone now: never fall back to creating some other page instead.
     if (reviewed && reviewed.path !== null && destination !== reviewed.path && readText(reviewed.path) === null) {
       throw new Error(`You reviewed this proposal as a change to ${reviewed.path}, which is gone now. Look at it again.`);
@@ -478,15 +495,16 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     if (indexBefore === null) throw new Error('knowledge/index.md is missing.');
     const indexed = current !== null && indexBefore.includes(`\`${destination}\``);
     const row = `| ${cell(when ?? description)} | \`${destination}\` | ${cell(gives ?? description)} |`;
-    const indexAfter = indexed ? indexBefore : `${indexBefore.trimEnd()}\n${row}\n`;
+    const indexAfter = indexed ? indexWith(indexBefore, destination, page, also) : `${indexBefore.trimEnd()}\n${row}\n`;
+    const indexChanges = indexAfter !== indexBefore;
     if (lineCount(indexAfter) > INDEX_MAX_LINES) {
       throw new Error(`index.md would be ${lineCount(indexAfter)} lines; the cap is ${INDEX_MAX_LINES}. Merge into an existing page instead.`);
     }
 
-    checkNoDrift([destination, ...(indexed ? [] : ['index.md'])]);
+    checkNoDrift([destination, ...(indexChanges ? ['index.md'] : [])]);
     return apply('promote', id, destination, [
       { path: destination, before: current, after: page },
-      ...(indexed ? [] : [{ path: 'index.md', before: indexBefore, after: indexAfter }]),
+      ...(indexChanges ? [{ path: 'index.md', before: indexBefore, after: indexAfter }] : []),
       logLine(at, current === null
         ? `promoted \`${source}\` to \`${destination}\`, confirmed by the owner in the app.`
         : `replaced \`${destination}\` with \`${source}\`, confirmed by the owner in the app.`),
@@ -509,7 +527,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     if (text === undefined && named !== target) {
       throw new Error(`The proposal isn't a whole page for ${target}. Edit the page as it should read, then merge.`);
     }
-    const { raw, text: completed } = note(id);
+    const { raw, text: completed, also } = note(id);
     checkReviewed(completed, reviewed, target, current);
     checkOthers(id, reviewed);
     const proposed = reviewed.proposal;
@@ -527,9 +545,14 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     const problems = [...pageProblems(target, merged, frontmatter(merged)), ...(budget ? [budget] : [])];
     if (problems.length > 0) throw new Error(`The merged page would fail the knowledge check:\n${problems.join('\n')}`);
 
-    checkNoDrift([target]);
+    const indexBefore = readText('index.md');
+    // Only into the page the words were worked out for.
+    const indexAfter = indexBefore === null || named !== target ? indexBefore : indexWith(indexBefore, target, merged, also);
+    const indexChanges = indexBefore !== null && indexAfter !== indexBefore;
+    checkNoDrift([target, ...(indexChanges ? ['index.md'] : [])]);
     return apply('merge', id, target, [
       { path: target, before: current, after: merged },
+      ...(indexChanges ? [{ path: 'index.md', before: indexBefore, after: indexAfter }] : []),
       logLine(at, `merged \`${source}\` into \`${target}\`, confirmed by the owner in the app.`),
       { path: source, before: raw, after: null },
     ]);

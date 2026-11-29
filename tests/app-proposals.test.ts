@@ -8,7 +8,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
   changeSummary, dateLabel, defaultFolder, diffRows, diffStats, folderLabel, folderOf, groupByDate, nextSelection, pendingLabel, proposalBody, proposalTitle,
-  withoutTarget, filledLine, keptLine, othersConfirmText, sourceLine,
+  withoutTarget, filledLine, keptLine, alsoLine, missingTargetLine, othersConfirmText, sourceLine,
 } from '../app/renderer/screens/proposals.logic.ts';
 import type { Proposal } from '../src/contracts.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
@@ -246,4 +246,12 @@ test('a note from a thread others wrote in names them, and asks again before app
   assert.deepEqual(sourceLine({ who: 'Alex (your owner)', owner: true, via: 'slack', others: ['Sam'] }), { text: 'From your Slack thread, where Sam also wrote', careful: true });
   assert.deepEqual(sourceLine({ who: 'Sam', owner: false, via: 'slack', others: ['Priya'] }), { text: 'From Sam\u2019s thread, where Priya also wrote', careful: true });
   assert.match(othersConfirmText('Sam'), /^Sam wrote in the thread/);
+});
+
+test('the review says what approving adds to the index, and when a note names no page', () => {
+  assert.equal(alsoLine(undefined), null);
+  assert.match(alsoLine({ topic: 'release days', added: true })!, /adds “release days”/);
+  assert.match(alsoLine({ topic: 'release days', added: false })!, /too long/);
+  assert.equal(missingTargetLine(undefined), null);
+  assert.match(missingTargetLine('role')!, /“role”, which isn’t a page/);
 });
