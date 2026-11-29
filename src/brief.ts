@@ -300,7 +300,7 @@ export const proposeBriefUpdate = (profileDir: string): boolean => {
 };
 
 /** The note header fields, as one more bullet for a brief written before its note lines named them. */
-const NOTE_HEADER_RULE = "- A note under `{{PROPOSALS_DIR}}/` needs a header with `type:` (`preference`, `rule`, `decision`, `voice`, `person`, or `offlimits` for what must never be shared), `description:` (one sentence saying when the page matters, naming nothing off-limits), `written:` (today), `verified: no` and `sources:`. With `target:`, write the path exactly as the index does and keep that page's `type:` and `description:`; if your rule is about something the description doesn't mention, add `also:` with a few words naming it (nothing off-limits).";
+const NOTE_HEADER_RULE = "- A note under `{{PROPOSALS_DIR}}/` needs a header with `type:` (`preference`, `rule`, `decision`, `voice`, `person`, or `offlimits` for what must never be shared), `description:` (one sentence saying when the page matters, naming nothing off-limits), `written:` (today), `verified: no` and `sources:`. With `target:`, write the path exactly as the index does and keep that page's `type:` and `description:`; if your rule is about something the description doesn't mention, add `also:` with a few words naming it (nothing off-limits). Write a note too, asked or not, when {{OWNER_NAME}} themselves states a lasting fact about their own role, duties, ownership or working hours; not for passing remarks, anything temporary or private, or what someone else says about them.";
 
 /**
  * The profile's own brief with that bullet added after its note lines, when it never names `also:`. Nothing of the
