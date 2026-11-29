@@ -384,7 +384,7 @@ export const Proposals = () => {
           hint={mergeStart !== null
             ? !undoes ? 'The proposal is below the page: edit them into one.'
               // Under Replaced is history: a rule pasted there would never be followed.
-              : /^##\s+Replaced\b/im.test(mergeBase ?? '') ? 'This is the page now. Add any rules you want to keep from the note above “Replaced”.' : 'This is the page now. Add what you want from the note below.'
+              : /^##\s+Replaced\b/im.test(mergeBase ?? '') ? 'This is the page now. Above “Replaced”, add any rules you want to keep from the note.' : 'This is the page now. Add what you want from the note below.'
             : mergeText !== null && mergeBase !== null && mergeText !== mergeBase && similar[0]?.disagrees && similar[0].path === mergeTarget ? 'The old rule is swapped for the proposed one.' : undefined}
           textareaClassName="min-h-64 max-h-none resize-y font-mono text-xs leading-5 [field-sizing:fixed]"
         />
@@ -448,7 +448,7 @@ const Notices = ({ diff, stale, canMerge }: { diff: ProposalDiff; stale: boolean
   const page = pageLine(diff.kept, diff.also);
   const filled = filledLine(diff.filled);
   const lines = [
-    stale && diff.since?.applied !== false ? { text: diff.since ? 'Page changed since this review. Check the red lines before approving.' : 'Page changed since. Approving undoes that change.', warn: true } : null,
+    stale ? { text: diff.since ? 'The page also changed after this weekly review: check the red lines before approving.' : 'Page changed since. Approving undoes that change.', warn: true } : null,
     sinceLine(diff.since),
     missing ? { text: missing, warn: true } : null,
     filled?.warn ? { text: filled.warn, warn: true } : null,
