@@ -9,7 +9,7 @@
  * Rate limits are per token per minute (100 on most plans). A 429 says when the window resets (`X-RateLimit-Reset`,
  * unix seconds): every call waits until then before it goes out, and the call that met the 429 is tried once more.
  */
-import type { Clock } from '../clock.ts';
+import { systemClock, type Clock } from '../clock.ts';
 import { isRecord } from '../lib/guards.ts';
 
 const CLICKUP_API = 'https://api.clickup.com';
@@ -151,14 +151,14 @@ const idOf = (body: unknown): { id: string } => {
   return { id };
 };
 
-export const createClickUpApi = (token: () => string, { fetch: fetchApi = fetch, clock, signal }: ClickUpApiOptions = {}): ClickUpApi => {
+export const createClickUpApi = (token: () => string, { fetch: fetchApi = fetch, clock = systemClock, signal }: ClickUpApiOptions = {}): ClickUpApi => {
   let blockedUntil = 0;
-  const now = (): number => clock?.now() ?? Date.now();
+  const now = (): number => clock.now();
   const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
     if (signal?.aborted) { resolve(); return; }
     const done = (): void => { signal?.removeEventListener('abort', abort); resolve(); };
-    const timer = clock ? clock.setTimeout(done, ms) : setTimeout(done, ms);
-    const abort = (): void => { if (clock) clock.clearTimeout(timer); else clearTimeout(Number(timer)); resolve(); };
+    const timer = clock.setTimeout(done, ms);
+    const abort = (): void => { clock.clearTimeout(timer); resolve(); };
     signal?.addEventListener('abort', abort, { once: true });
   });
 

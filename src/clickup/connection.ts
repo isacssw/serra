@@ -16,7 +16,7 @@ import type { ChatConnection, ConnectionState, Inbound } from '../chat/connectio
 import type { ChatAdapter } from '../chat/deliver.ts';
 import { takeChatPairingCode, updateChannel } from '../chat/pairing.ts';
 import { createThreadStore, type ThreadStore } from '../chat/threads.ts';
-import type { Clock, Timer } from '../clock.ts';
+import type { Clock } from '../clock.ts';
 import { errorMessage } from '../lib/errors.ts';
 import { createClickUpApi, isBadToken, type ClickUpApi } from './api.ts';
 import { createClickUpChat } from './chat.ts';
@@ -140,13 +140,11 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
     inOrder(channel, () => inbound.message(msg));
   };
 
-  let timer: Timer | undefined;
   let wake: (() => void) | null = null;
   const pause = (ms: number): Promise<void> => new Promise((resolve) => {
     if (stopped) { resolve(); return; }
+    const timer = clock.setTimeout(() => { wake = null; resolve(); }, ms);
     wake = () => { clock.clearTimeout(timer); wake = null; resolve(); };
-    const woke = wake;
-    timer = clock.setTimeout(() => woke(), ms);
   });
 
   const run = async (inbound: Inbound): Promise<void> => {
