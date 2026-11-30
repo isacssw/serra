@@ -967,7 +967,7 @@ const runCustomAcpAgentChecks = async (window: BrowserWindow): Promise<string[]>
   return failures;
 };
 
-interface ChannelsReport { slack: string | null; telegram: string | null; discord: string | null; buttons: string[]; discordButtons: string[]; code: string | null; dialog: string | null; error: string | null }
+interface ChannelsReport { slack: string | null; telegram: string | null; discord: string | null; clickup: string | null; buttons: string[]; discordButtons: string[]; clickupButtons: string[]; code: string | null; dialog: string | null; error: string | null }
 
 /** Settings › Channels as the owner sees it: each row's pill and buttons, and an open dialog's title and error. */
 const channelsScript = (action = ''): string => `(async () => {
@@ -979,9 +979,10 @@ const channelsScript = (action = ''): string => `(async () => {
   const pill = (name) => row(name)?.querySelector('span.rounded-md')?.textContent ?? null;
   const dialog = document.querySelector('dialog[open]');
   return {
-    slack: pill('Slack'), telegram: pill('Telegram'), discord: pill('Discord'),
+    slack: pill('Slack'), telegram: pill('Telegram'), discord: pill('Discord'), clickup: pill('ClickUp'),
     buttons: [...(row('Telegram')?.querySelectorAll('button') ?? [])].map((b) => b.textContent.trim()),
     discordButtons: [...(row('Discord')?.querySelectorAll('button') ?? [])].map((b) => b.textContent.trim()),
+    clickupButtons: [...(row('ClickUp')?.querySelectorAll('button') ?? [])].map((b) => b.textContent.trim()),
     code: document.querySelector('[data-serra-main] button[aria-label^="Copy the code"]')?.textContent?.trim() ?? null,
     dialog: dialog?.querySelector('h2')?.textContent ?? null,
     error: dialog?.querySelector('[class*="text-down"]')?.textContent?.split(' · ')[0] ?? null,
@@ -989,9 +990,9 @@ const channelsScript = (action = ''): string => `(async () => {
 })()`;
 
 /**
- * SB-5, SB-6: Settings › Channels in every state, against a fake status socket (Slack, Telegram and Discord, no real chat):
- * not connected, the Connect dialog refusing a bad token, waiting for the owner, connected, and Disconnect. No call
- * reaches Telegram or Discord. `SERRA_SMOKE_SHOTS` saves each state in light and dark.
+ * SB-5, SB-6: Settings › Channels in every state, against a fake status socket (Slack, Telegram, Discord and ClickUp, no
+ * real chat): not connected, the Connect dialog refusing a bad token, waiting for the owner, connected, and Disconnect.
+ * No call reaches Telegram, Discord or ClickUp. `SERRA_SMOKE_SHOTS` saves each state in light and dark.
  */
 const runChannelsChecks = async (window: BrowserWindow): Promise<string[]> => {
   const failures: string[] = [];
@@ -1001,7 +1002,8 @@ const runChannelsChecks = async (window: BrowserWindow): Promise<string[]> => {
   const run = async <T>(script: string): Promise<T> => await window.webContents.executeJavaScript(script) as T;
   const telegram = { bot: { id: '1111111', username: 'friday_serra_bot' } };
   const discord = { bot: { id: '1111111111111111111', username: 'friday-serra', applicationId: '1111111111111111111' } };
-  const setChannel = <K extends 'telegram' | 'discord'>(kind: K, value: NonNullable<ReturnType<typeof readProfileFile>['channels']>[K] | null): void => {
+  const clickup = { bot: { id: '1111111', username: 'Serra' }, workspaceId: '9000001' };
+  const setChannel = <K extends 'telegram' | 'discord' | 'clickup'>(kind: K, value: NonNullable<ReturnType<typeof readProfileFile>['channels']>[K] | null): void => {
     const { channels, ...rest } = readProfileFile(directory);
     const others = { ...channels };
     delete others[kind];
@@ -1010,11 +1012,13 @@ const runChannelsChecks = async (window: BrowserWindow): Promise<string[]> => {
   };
   const setTelegram = (value: typeof telegram & { ownerId?: string } | null): void => setChannel('telegram', value);
   const setDiscord = (value: typeof discord & { ownerId?: string } | null): void => setChannel('discord', value);
+  const setClickUp = (value: typeof clickup & { ownerId?: string; ownerDm?: string } | null): void => setChannel('clickup', value);
   let telegramUp = false;
   let discordUp = false;
+  let clickupUp = false;
   const status = (): Extract<BotStatus, { state: 'up' }> => ({
     state: 'up', pid: process.pid, startedAt: new Date().toISOString(), slackConnected: true,
-    chats: [{ kind: 'slack', connected: true }, ...(telegramUp ? [{ kind: 'telegram', connected: true }] : []), ...(discordUp ? [{ kind: 'discord', connected: true }] : [])],
+    chats: [{ kind: 'slack', connected: true }, ...(telegramUp ? [{ kind: 'telegram', connected: true }] : []), ...(discordUp ? [{ kind: 'discord', connected: true }] : []), ...(clickupUp ? [{ kind: 'clickup', connected: true }] : [])],
     counts: { needsYou: 0, running: 0 },
   });
   const server = await startStatusServer({ profileDir: directory, status });
@@ -1111,9 +1115,44 @@ const runChannelsChecks = async (window: BrowserWindow): Promise<string[]> => {
       setDiscord(null);
       discordUp = false;
       server.refresh();
+      // ClickUp: off, Connect refusing a Telegram token, waiting for the owner (the code to DM), connected.
+      setClickUp(null);
+      clickupUp = false;
+      server.refresh();
+      expect(`${theme} clickup off`, await run(channelsScript(open)), { clickup: 'Not connected', clickupButtons: ['Connect'], code: null });
+      expect(`${theme} clickup connect`, await run(channelsScript(`
+        [...(row('ClickUp')?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Connect')?.click();
+        await wait(() => document.querySelector('dialog[open] input'));
+        const field = document.querySelector('dialog[open] input');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '123456:not-a-clickup-token');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('dialog[open] button[type=submit]')?.click();
+        await wait(() => document.querySelector('dialog[open] [class*="text-down"]'));
+      `)), { dialog: 'Connect ClickUp', error: 'That doesn’t look like a ClickUp API token. It starts with pk_' });
+      await shot(`${theme}-channels-clickup-connect`);
+      await run(`(async () => { [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Cancel')?.click(); await new Promise((r) => setTimeout(r, 200)); })()`);
+      setClickUp(clickup);
+      const clickupPairing = await run<ChannelsReport>(channelsScript(open));
+      expect(`${theme} clickup pairing`, clickupPairing, { clickup: 'Waiting for you', clickupButtons: [] });
+      if (!/^[A-Z2-9]{4} [A-Z2-9]{4}$/.test(clickupPairing.code ?? '')) failures.push(`channels ${theme} clickup pairing: the code shows as ${JSON.stringify(clickupPairing.code)}`);
+      await shot(`${theme}-channels-clickup-pairing`);
+      setClickUp({ ...clickup, ownerId: '2222222', ownerDm: 'dm-owner' });
+      clickupUp = true;
+      server.refresh();
+      expect(`${theme} clickup connected`, await run(channelsScript(open)), { clickup: 'Connected', clickupButtons: ['Disconnect'], code: null });
+      await shot(`${theme}-channels-clickup-connected`);
+      expect(`${theme} clickup disconnect`, await run(channelsScript(`
+        [...(row('ClickUp')?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Disconnect')?.click();
+        await wait(() => document.querySelector('dialog[open]'));
+      `)), { dialog: 'Disconnect ClickUp?' });
+      await run(`(async () => { [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Cancel')?.click(); await new Promise((r) => setTimeout(r, 200)); })()`);
+      setClickUp(null);
+      clickupUp = false;
+      server.refresh();
     }
     // Disconnect for real, with the bot stopped (a running one would be restarted through launchd).
     setDiscord({ ...discord, ownerId: '3333333333333333333' });
+    setClickUp({ ...clickup, ownerId: '2222222', ownerDm: 'dm-owner' });
     await server.close();
     serverOpen = false;
     const disconnectFor = (name: string): string => `
@@ -1125,8 +1164,10 @@ const runChannelsChecks = async (window: BrowserWindow): Promise<string[]> => {
     `;
     expect('disconnected', await run(channelsScript(`location.hash = '#/settings/bot'; await new Promise((r) => setTimeout(r, 150)); location.hash = '#/settings/channels'; ${disconnectFor('Telegram')}`)), { slack: 'Bot stopped', telegram: 'Not connected', buttons: ['Connect'] });
     expect('discord disconnected', await run(channelsScript(disconnectFor('Discord'))), { discord: 'Not connected', discordButtons: ['Connect'] });
+    expect('clickup disconnected', await run(channelsScript(disconnectFor('ClickUp'))), { clickup: 'Not connected', clickupButtons: ['Connect'] });
     if (readProfileFile(directory).channels?.telegram) failures.push('channels: Disconnect left Telegram in the profile');
     if (readProfileFile(directory).channels?.discord) failures.push('channels: Disconnect left Discord in the profile');
+    if (readProfileFile(directory).channels?.clickup) failures.push('channels: Disconnect left ClickUp in the profile');
     await shot('dark-channels-disconnected');
   } finally {
     if (serverOpen) await server.close().catch(() => {});
