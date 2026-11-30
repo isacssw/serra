@@ -27,7 +27,6 @@ The profiles on this Mac, shown in three places that must agree: the switcher at
 ## Gotchas
 
 - Playwright's clicks reach the page without the window server, so they miss anything a title-bar drag area (`-webkit-app-region: drag`) does to a click. A bug about clicks near the title bar, or in a menu opened from it, needs `switcher-click-away`'s real clicks.
-
 - A window `focus` event rereads the list, which hides a missing live update. Count focus events around the check.
 - The menubar shows no agent, so `menus()` can only show that main redrew it, not which agent it knows.
 - With one profile the switcher shows "Serra" and no cloud mark: the seed makes two on purpose.

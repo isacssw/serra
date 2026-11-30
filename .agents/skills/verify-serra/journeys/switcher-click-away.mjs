@@ -30,7 +30,8 @@ export default async ({ app, page, assert, need, shot, go }) => {
   await switcher.waitFor({ timeout: 10_000 }).catch(() => {});
   need(await switcher.isVisible(), 'no profiles switcher in the sidebar');
 
-  // The window on the main screen, in front, so every point below lands on it.
+  // Ask for the window on the main screen and in front. A window manager may refuse; the points below come from
+  // window.screenX, so they follow the window wherever it is, but a window over it would take the clicks.
   await app.evaluate(({ app: electron, BrowserWindow, screen }) => {
     const window = BrowserWindow.getAllWindows().find((each) => each.isVisible());
     const area = screen.getPrimaryDisplay().workArea;
