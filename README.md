@@ -12,7 +12,7 @@
 
 <p align="center"><img src="assets/readme/slack-thread.png" alt="A Slack thread: a teammate asks the bot for an empty state, gets a draft PR, asks for a change, and the bot pushes it to the same PR" width="800"><br><sub>Demo workspace and data</sub></p>
 
-> **Alpha** (latest: `0.1.0-alpha.10`). macOS on Apple silicon (the bot also runs on Linux), Slack first, not notarized. Formats may change between
+> **Alpha** (latest: `0.1.0-alpha.11`). macOS on Apple silicon (the bot also runs on Linux), Slack first, not notarized. Formats may change between
 > versions. Read [Alpha limits](#alpha-limits) before you point it at a repository that matters.
 
 - [What it does](#what-it-does) · [Quick start](#quick-start) · [Agent backends](#agent-backends) · [Knowledge](#knowledge)
@@ -68,7 +68,7 @@ with Git `user.name` and `user.email` set.
 ### 1. Get the app
 
 1. Open [GitHub Releases](https://github.com/isacssw/serra/releases). Every alpha is a **pre-release**: take the newest
-   at the top (today `v0.1.0-alpha.10`), not one GitHub labels "Latest".
+   at the top (today `v0.1.0-alpha.11`), not one GitHub labels "Latest".
 2. Download `Serra-<version>-arm64.dmg` and `SHA256SUMS` into the same folder.
 3. Check the download:
 

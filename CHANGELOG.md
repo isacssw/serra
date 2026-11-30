@@ -4,17 +4,24 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
-- Added: **ClickUp Chat:** talk to your bot from ClickUp. ClickUp has no bots, so make a ClickUp member for Serra, then **Settings › Channels** › ClickUp › **Connect** and paste that member's API token (kept in the Keychain, or a 1Password reference); pick the workspace if it is in several. DM the member the code shown to make it yours. DM it for private jobs, or mention it in a channel and it answers in the message's thread; reply there to follow up, and answer questions and approvals by replying with the number. ClickUp's chat API is experimental and has no push, so Serra checks for messages every 10 seconds, within ClickUp's rate limit. No buttons or files there. Owner only for now. See `docs/clickup.md`.
-- Changed: the proposal review says each warning in one short sentence, leads with **Merge into…** when approving would undo a newer change, and a brief update folds its unchanged lines under a plain summary.
-- Changed: your bot also writes a note, for you to approve, when you state a lasting fact about your role, duties or hours without asking it to remember.
-- Fixed: with two notes waiting for the same page, approving the second could silently remove what the first had just added. The second's review now keeps it and says so.
-- Fixed: a rule added to an existing page could go unread, because the index line the bot searches never changed. The review now shows the words it adds to the page's description and index line.
-- Fixed: a note naming a page that doesn't exist was quietly added as a second page; the review now says so.
+## 0.1.0-alpha.11 (2026-11-30)
+
+- **ClickUp Chat:** talk to your bot from ClickUp. ClickUp has no bots, so make a ClickUp member for Serra, then **Settings › Channels** › ClickUp › **Connect** and paste that member's API token (kept in the Keychain, or a 1Password reference); pick the workspace if it is in several. DM the member the code shown to make it yours. DM it for private jobs, or mention it in a channel and it answers in the message's thread; reply there to follow up, and answer questions and approvals by replying with the number. ClickUp's chat API is experimental and has no push, so Serra checks for messages every 10 seconds, within ClickUp's rate limit. No buttons or files there. Owner only for now. See `docs/clickup.md`.
+- **Safer note reviews:** the review says each warning in one short sentence, and leads with **Merge into…** when approving would undo a newer change. A brief update folds its unchanged lines under a plain summary. A note from a chat thread that someone besides you wrote in names them and asks you to confirm a second time, since it may hold their words rather than yours.
+- **Notes that keep a page whole:** when your bot rewrites a page, the page keeps its own `type` and `description`, and the review shows the words a new rule adds to the page's description and index line, so the bot can find the rule later.
+- Your bot also writes a note, for you to approve, when you state a lasting fact about your role, duties or hours without asking it to remember.
 - Brief & policy offers a profile with an older brief one added line about writing notes, changing nothing else.
-- Changed: a note from a chat thread that someone besides you wrote in now names them and asks you to confirm a second time before it is approved, since it may hold their words rather than yours.
-- Changed: when your bot rewrites a page, the page keeps its own `type` and `description`, so adding one rule no longer narrows what the page says it is about. The review says so.
-- Fixed: a note your bot wrote without `type`, `description` or `written` in its header could not be approved. Serra now fills those in for review, says which it filled, and never adds sources or changes who may hear the page. The brief for new profiles also names the header fields; a profile's existing brief keeps its own text.
+- Fixed: with two notes waiting for the same page, approving the second could silently remove what the first had just added. The second's review now keeps it and says so.
+- Fixed: a note naming a page that doesn't exist was quietly added as a second page; the review now says so.
+- Fixed: a note your bot wrote without `type`, `description` or `written` in its header could not be approved. Serra now fills those in for review and says which it filled. The brief for new profiles names the header fields; an existing brief keeps its own text.
 - Fixed: the profiles menu at the top of the sidebar closed only with Esc or a click on its own button. A click anywhere else in the window now closes it.
+
+**Upgrading from alpha.10**
+
+- Nothing to set up again: your profile, jobs and chats carry on. The bot moves to alpha.11 once no job is running, or with **Update now** in Settings › Updates.
+- Until the bot has moved, connecting ClickUp says to update the bot first: alpha.10 can't run it.
+- If you roll the bot back to alpha.10 (**Undo last switch**, or `pnpm bot rollback`), ClickUp shows **Paused**. Nothing is disconnected: it comes back with the next update.
+- A note that was already waiting from alpha.10 shows no **Merge into…** warning for page changes made before the upgrade; check it against the page before you approve.
 
 ## 0.1.0-alpha.10 (2026-11-29)
 
