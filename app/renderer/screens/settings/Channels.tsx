@@ -1,18 +1,18 @@
 // Settings › Channels (SB-5, SB-6): where people reach the bot. Slack, set up in setup (not set up on a bot that began on
-// Telegram or Discord); Telegram and Discord, connected
+// Telegram or Discord); Telegram, Discord and ClickUp, connected
 // here: paste the bot's token, then make the bot yours (Telegram: open it from the link; Discord: add it to a server
-// and DM it the code). One row per chat, one action each.
+// and DM it the code; ClickUp: DM the member made for Serra the code). One row per chat, one action each.
 import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Copy, Plus, Send } from 'lucide-react';
 import type { BotStatus, ChannelsView } from '../../../../src/contracts.ts';
 import { serra } from '../../bridge.ts';
 import { useBotStatus } from '../../shell/live.ts';
 import { useSetup } from '../../setup/SetupState.tsx';
-import { Badge, BrandMark, Button, Dialog, Input, Page, useToast } from '../../ui/index.ts';
-import { channelDetail, discordRow, discordTokenProblem, slackRow, spacedCode, telegramRow, tokenProblem, type RowState } from './channels.logic.ts';
+import { Badge, BrandMark, Button, Dialog, Input, Page, Select, useToast } from '../../ui/index.ts';
+import { channelDetail, clickUpTokenProblem, clickupRow, discordRow, discordTokenProblem, slackRow, spacedCode, telegramRow, tokenProblem, type RowState } from './channels.logic.ts';
 
-type Chat = 'telegram' | 'discord';
-const CHAT_NAMES: Record<Chat, string> = { telegram: 'Telegram', discord: 'Discord' };
+type Chat = 'telegram' | 'discord' | 'clickup';
+const CHAT_NAMES: Record<Chat, string> = { telegram: 'Telegram', discord: 'Discord', clickup: 'ClickUp' };
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -41,18 +41,27 @@ const useApply = (status: BotStatus | null) => {
 const linkButton = 'font-medium text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink';
 
 /** What the Connect dialog asks for each chat. */
-const CONNECT: Record<Chat, { description: ReactNode; placeholder: string; problem: (token: string) => string | null; connect: (token: string) => Promise<ChannelsView> | undefined }> = {
+const CONNECT: Record<Chat, { description: ReactNode; label: string; placeholder: string; problem: (token: string) => string | null; connect: (token: string, workspace?: string) => Promise<ChannelsView> | undefined }> = {
   telegram: {
     description: <>Ask <button type="button" className={linkButton} onClick={() => { void serra()?.app.openExternal('https://t.me/BotFather'); }}>@BotFather</button> for a new bot, then paste its token.</>,
+    label: 'Bot token',
     placeholder: '123456:ABC…',
     problem: tokenProblem,
     connect: (token) => serra()?.channels.connectTelegram(token),
   },
   discord: {
     description: <>Make a bot in the <button type="button" className={linkButton} onClick={() => { void serra()?.app.openExternal('https://discord.com/developers/applications'); }}>Developer Portal</button>, turn on Message Content Intent, then paste its token.</>,
+    label: 'Bot token',
     placeholder: 'MTI…',
     problem: discordTokenProblem,
     connect: (token) => serra()?.channels.connectDiscord(token),
+  },
+  clickup: {
+    description: <>ClickUp has no bots: make a member for Serra in your workspace (not your own account), sign in as it, and paste its API token from <button type="button" className={linkButton} onClick={() => { void serra()?.app.openExternal('https://app.clickup.com/settings/apps'); }}>Settings › Apps</button>.</>,
+    label: 'API token',
+    placeholder: 'pk_…',
+    problem: clickUpTokenProblem,
+    connect: (token, workspace) => serra()?.channels.connectClickUp(token, workspace),
   },
 };
 
@@ -64,7 +73,10 @@ const ConnectDialog = ({ chat, onClose, onConnected }: { chat: Chat | null; onCl
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (open) { setToken(''); setTried(false); setError(null); } }, [open]);
+  /** ClickUp: the workspaces the token reaches, when it reaches several, and the one chosen. */
+  const [workspaces, setWorkspaces] = useState<{ id: string; name: string }[] | null>(null);
+  const [workspace, setWorkspace] = useState('');
+  useEffect(() => { if (open) { setToken(''); setTried(false); setError(null); setWorkspaces(null); setWorkspace(''); } }, [open]);
   const problem = ask.problem(token);
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -73,8 +85,14 @@ const ConnectDialog = ({ chat, onClose, onConnected }: { chat: Chat | null; onCl
     setBusy(true);
     setError(null);
     try {
-      const view = await ask.connect(token);
+      const view = await ask.connect(token, workspaces && workspace ? workspace : undefined);
       if (!view) return;
+      if (view.clickup.state === 'off' && view.clickup.workspaces) {
+        // The token reaches several workspaces: nothing was saved yet. Pick one, then Connect again.
+        setWorkspaces(view.clickup.workspaces);
+        setWorkspace(view.clickup.workspaces[0]?.id ?? '');
+        return;
+      }
       setToken('');
       onConnected(view);
     } catch (caught) {
@@ -96,7 +114,7 @@ const ConnectDialog = ({ chat, onClose, onConnected }: { chat: Chat | null; onCl
     >
       <form id={formId} onSubmit={(event) => { void submit(event); }}>
         <Input
-          label="Bot token"
+          label={ask.label}
           data-autofocus
           type="password"
           autoComplete="off"
@@ -106,8 +124,18 @@ const ConnectDialog = ({ chat, onClose, onConnected }: { chat: Chat | null; onCl
           value={token}
           error={error ?? (tried ? problem : null)}
           hint="Kept in your Keychain. A 1Password reference (op://…) works too."
-          onChange={(event) => { setToken(event.target.value); setError(null); }}
+          onChange={(event) => { setToken(event.target.value); setError(null); setWorkspaces(null); }}
         />
+        {workspaces && (
+          <Select
+            className="mt-3"
+            label="Workspace"
+            hint="This member is in several workspaces. Serra reads the chat of the one you choose."
+            value={workspace}
+            onChange={setWorkspace}
+            options={workspaces.map((each) => ({ value: each.id, label: each.name }))}
+          />
+        )}
       </form>
     </Dialog>
   );
@@ -135,10 +163,13 @@ export const Channels = () => {
   // While it waits for the owner, look again now and then: pairing happens in the chat.
   const telegram = view?.telegram ?? null;
   const discord = view?.discord ?? null;
+  const clickup = view?.clickup ?? null;
   // A paused chat (the bot is older) has nothing to pair or restart until the bot is updated.
   const telegramPaused = telegram !== null && telegram.state !== 'off' && telegram.paused === true;
   const discordPaused = discord !== null && discord.state !== 'off' && discord.paused === true;
-  const pairing = (telegram?.state === 'pairing' && !telegramPaused) || (discord?.state === 'pairing' && !discordPaused);
+  const clickupPaused = clickup !== null && clickup.state !== 'off' && clickup.paused === true;
+  const pairing = (telegram?.state === 'pairing' && !telegramPaused) || (discord?.state === 'pairing' && !discordPaused) || (clickup?.state === 'pairing' && !clickupPaused);
+  const paused: Record<Chat, boolean> = { telegram: telegramPaused, discord: discordPaused, clickup: clickupPaused };
   useEffect(() => {
     if (!pairing) return;
     const timer = setInterval(() => { void load(); }, 3_000);
@@ -150,8 +181,8 @@ export const Channels = () => {
     if (!bridge) return;
     setConfirming(null);
     try {
-      setView(await (which === 'telegram' ? bridge.channels.disconnectTelegram() : bridge.channels.disconnectDiscord()));
-      if (!(which === 'telegram' ? telegramPaused : discordPaused)) await apply();
+      setView(await (which === 'telegram' ? bridge.channels.disconnectTelegram() : which === 'discord' ? bridge.channels.disconnectDiscord() : bridge.channels.disconnectClickUp()));
+      if (!paused[which]) await apply();
       toast({ message: `${CHAT_NAMES[which]} disconnected.`, tone: 'success' });
     } catch (error) { toast({ message: errorText(error), tone: 'error' }); }
   };
@@ -190,6 +221,15 @@ export const Channels = () => {
           )}
           {(discord?.state === 'paired' || discordPaused) && <Button variant="ghost" size="sm" onClick={() => setConfirming('discord')}>Disconnect</Button>}
         </Row>
+        <Row
+          icon={<BrandMark brand="clickup" />}
+          name="ClickUp"
+          detail={clickup && clickup.state !== 'off' ? channelDetail(clickup.username, clickup.paused) : 'Mentions and DMs in your workspace’s chat.'}
+          state={clickupRow(clickup, status)}
+        >
+          {clickup?.state === 'off' && <Button variant="primary" size="sm" onClick={() => setConnecting('clickup')}>Connect</Button>}
+          {(clickup?.state === 'paired' || clickupPaused) && <Button variant="ghost" size="sm" onClick={() => setConfirming('clickup')}>Disconnect</Button>}
+        </Row>
       </ul>
       {telegram?.state === 'pairing' && !telegramPaused && (
         <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
@@ -209,6 +249,20 @@ export const Channels = () => {
             {spacedCode(discord.code)}<Copy size={12} aria-hidden />
           </button>
           <Button variant="ghost" size="sm" onClick={() => setConfirming('discord')}>Disconnect</Button>
+        </p>
+      )}
+      {clickup?.state === 'pairing' && !clickupPaused && (
+        <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
+          <span>DM <span className="font-medium text-ink">{clickup.username}</span> this code in ClickUp. That makes it yours.</span>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 rounded-md bg-control px-2 py-0.5 font-mono text-[13px] tracking-wider text-ink hover:bg-control-hover"
+            aria-label={`Copy the code ${clickup.code}`}
+            onClick={() => copy(clickup.code)}
+          >
+            {spacedCode(clickup.code)}<Copy size={12} aria-hidden />
+          </button>
+          <Button variant="ghost" size="sm" onClick={() => setConfirming('clickup')}>Disconnect</Button>
         </p>
       )}
       <ConnectDialog

@@ -6,8 +6,14 @@
 // Discord the same way: the token is checked with Discord (`/users/@me`, and `/applications/@me` for the Message
 // Content intent, which must be on), kept like Telegram's, and `channels.discord` names the bot. The owner adds the bot
 // to a server with the invite link and DMs it the one-time code (`src/chat/pairing.ts`).
+//
+// ClickUp has no bots: the token is the personal API token of a ClickUp member the owner made for Serra. It is checked
+// with ClickUp (`/v2/user`, `/v2/team`), kept like the others, and `channels.clickup` names the member and the
+// workspace whose chat it reads. A token that reaches several workspaces needs one chosen first: nothing is saved
+// until then. The owner then DMs the member the one-time code in ClickUp.
 import { readProfileFile } from '../config.ts';
-import type { ChannelsView, DiscordView, SecretName, SecretSource } from '../contracts.ts';
+import type { ChannelsView, ClickUpView, DiscordView, SecretName, SecretSource } from '../contracts.ts';
+import { clickUpWhoAmI, type ClickUpMember } from '../clickup/api.ts';
 import type { Handlers } from '../api.ts';
 import {
   checkSecret, checkShape, defaultKeychainSource, discordWhoAmI, resolveConfiguredSecretSync, scrub, setSecret, telegramGetMe,
@@ -21,6 +27,7 @@ import type { CoreContext } from './context.ts';
 
 const TOKEN = 'TELEGRAM_BOT_TOKEN';
 const DISCORD_TOKEN = 'DISCORD_BOT_TOKEN';
+const CLICKUP_TOKEN = 'CLICKUP_API_TOKEN';
 /**
  * What the bot may do in a server, and nothing more (no Administrator): view channels, send messages and send them in
  * threads, start public threads, attach files, read message history, add reactions. Scope `bot` only: no slash commands.
@@ -36,12 +43,14 @@ export interface ChannelsHandlerOptions extends SecretOptions {
   getMe?: (token: string) => Promise<TelegramBot>;
   /** Discord's answer about a token. Tests answer it themselves. */
   whoAmI?: (token: string) => Promise<DiscordBot>;
+  /** ClickUp's answer about a token. Tests answer it themselves. */
+  clickUpWhoAmI?: (token: string) => Promise<ClickUpMember>;
 }
 
 export const channelsView = (profileDir: string, now = Date.now()): ChannelsView => {
-  const { telegram, discord } = readProfileFile(profileDir).channels ?? {};
+  const { telegram, discord, clickup } = readProfileFile(profileDir).channels ?? {};
   const release = installedRelease(profileDir);
-  const paused = (chat: 'telegram' | 'discord'): { paused?: true } => (release !== null && releaseLacks(release, chat) ? { paused: true } : {});
+  const paused = (chat: 'telegram' | 'discord' | 'clickup'): { paused?: true } => (release !== null && releaseLacks(release, chat) ? { paused: true } : {});
   const discordView = ((): DiscordView => {
     if (!discord) return { state: 'off' };
     const { username, applicationId } = discord.bot;
@@ -49,10 +58,17 @@ export const channelsView = (profileDir: string, now = Date.now()): ChannelsView
     if (discord.ownerId) return { state: 'paired', username, invite, ...paused('discord') };
     return { state: 'pairing', username, invite, code: chatPairingCode(profileDir, 'discord', now), ...paused('discord') };
   })();
-  if (!telegram) return { telegram: { state: 'off' }, discord: discordView };
+  const clickupView = ((): ClickUpView => {
+    if (!clickup) return { state: 'off' };
+    const { username } = clickup.bot;
+    if (clickup.ownerId) return { state: 'paired', username, ...paused('clickup') };
+    return { state: 'pairing', username, code: chatPairingCode(profileDir, 'clickup', now), ...paused('clickup') };
+  })();
+  const others = { discord: discordView, clickup: clickupView };
+  if (!telegram) return { telegram: { state: 'off' }, ...others };
   const { username } = telegram.bot;
-  if (telegram.ownerId) return { telegram: { state: 'paired', username, ...paused('telegram') }, discord: discordView };
-  return { telegram: { state: 'pairing', username, link: `https://t.me/${username}?start=${pairingCode(profileDir, now)}`, ...paused('telegram') }, discord: discordView };
+  if (telegram.ownerId) return { telegram: { state: 'paired', username, ...paused('telegram') }, ...others };
+  return { telegram: { state: 'pairing', username, link: `https://t.me/${username}?start=${pairingCode(profileDir, now)}`, ...paused('telegram') }, ...others };
 };
 
 /** Discord's answer as the owner reads it: a refused token says so, anything else is a failed check. */
@@ -84,6 +100,27 @@ const keepToken = async <T>(dir: string, name: SecretName, value: string, ask: (
   return answer;
 };
 
+/** ClickUp's answer as the owner reads it: a refused token says so, anything else is a failed check. */
+const askedClickUp = async (whoAmI: (token: string) => Promise<ClickUpMember>, token: string): Promise<ClickUpMember> => {
+  try { return await whoAmI(token); }
+  catch (error) {
+    const refused = isRecord(error) && isRecord(error.data) ? error.data.error : undefined;
+    throw new Error(typeof refused === 'string' ? 'ClickUp didn’t accept that token. Copy it again from the Serra member’s ClickUp › Settings › Apps.' : 'Couldn’t reach ClickUp. Check the connection and try again.');
+  }
+};
+
+/** The token reaches several workspaces and none was chosen: nothing is kept, and Connect asks which. */
+class ChooseWorkspace extends Error {
+  readonly workspaces: { id: string; name: string }[];
+  constructor(workspaces: { id: string; name: string }[]) {
+    super('Choose the ClickUp workspace.');
+    this.workspaces = workspaces;
+  }
+}
+
+/** A member's name as the profile keeps it: only what can't read as markup. */
+const memberName = (username: string): string => username.replace(/[^\p{L}\p{N}_. '’-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Serra';
+
 /** Telegram's answer as the owner reads it: a refused token says so, anything else is a failed check. */
 const asked = async (getMe: (token: string) => Promise<TelegramBot>, token: string): Promise<TelegramBot> => {
   try { return await getMe(token); }
@@ -96,6 +133,7 @@ const asked = async (getMe: (token: string) => Promise<TelegramBot>, token: stri
 export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerOptions = {}): Handlers<'channels'> => {
   const getMe = options.getMe ?? ((token: string) => telegramGetMe(token));
   const whoAmI = options.whoAmI ?? ((token: string) => discordWhoAmI(token));
+  const askClickUp = options.clickUpWhoAmI ?? ((token: string) => clickUpWhoAmI(token));
   return {
     status: () => channelsView(context.profileDir()),
 
@@ -166,6 +204,47 @@ export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerO
       updateChannel(dir, 'discord', () => null);
       clearChatPairing(dir, 'discord');
       await setSecret(dir, DISCORD_TOKEN, { kind: 'env' }, undefined, options).catch(() => {});
+      return channelsView(dir);
+    },
+
+    async connectClickUp(input, workspaceId) {
+      if (typeof input !== 'string' || !input.trim()) throw new Error('Paste the API token of the ClickUp member you made for Serra.');
+      if (workspaceId !== undefined && (typeof workspaceId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(workspaceId))) throw new Error('Choose one of the workspaces listed.');
+      const dir = context.profileDir();
+      needsNewerBot(dir, 'clickup');
+      const value = input.trim();
+      try {
+        const { member, workspace } = await keepToken(dir, CLICKUP_TOKEN, value, async (token) => {
+          const who = await askedClickUp(askClickUp, token);
+          if (who.workspaces.length === 0) throw new Error('That ClickUp member isn’t in any workspace yet. Invite it to yours, then connect again.');
+          const chosen = workspaceId === undefined
+            ? (who.workspaces.length === 1 ? who.workspaces[0] : undefined)
+            : who.workspaces.find((each) => each.id === workspaceId);
+          if (workspaceId !== undefined && !chosen) throw new Error('That ClickUp member isn’t in the workspace you chose. Choose one of the workspaces listed.');
+          if (!chosen) throw new ChooseWorkspace(who.workspaces);
+          return { member: who, workspace: chosen };
+        }, options);
+        // Recorded as checked: ClickUp just accepted it.
+        await checkSecret(dir, CLICKUP_TOKEN, { ...options, verify: async () => ({}) }).catch(() => {});
+        // Reconnecting the same member in the same workspace keeps its owner; anything else pairs again.
+        updateChannel(dir, 'clickup', (current) => ({
+          bot: { id: member.id, username: memberName(member.username) }, workspaceId: workspace.id,
+          ...(current?.bot.id === member.id && current.workspaceId === workspace.id && current.ownerId
+            ? { ownerId: current.ownerId, ...(current.ownerDm ? { ownerDm: current.ownerDm } : {}) } : {}),
+        }));
+        clearChatPairing(dir, 'clickup');
+        return channelsView(dir);
+      } catch (error) {
+        if (error instanceof ChooseWorkspace) return { ...channelsView(dir), clickup: { state: 'off', workspaces: error.workspaces } };
+        throw new Error(scrub(error instanceof Error ? error.message : String(error), [value]));
+      }
+    },
+
+    async disconnectClickUp() {
+      const dir = context.profileDir();
+      updateChannel(dir, 'clickup', () => null);
+      clearChatPairing(dir, 'clickup');
+      await setSecret(dir, CLICKUP_TOKEN, { kind: 'env' }, undefined, options).catch(() => {});
       return channelsView(dir);
     },
   };

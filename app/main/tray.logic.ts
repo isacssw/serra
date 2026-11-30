@@ -13,7 +13,7 @@ const statusChat = (status: Extract<BotStatus, { state: 'up' }>): string => {
   if (kinds.length === 0 || kinds.includes('slack')) return 'Slack';
   // Down: the chat that dropped; up: the first one.
   const kind = (status.slackConnected ? undefined : status.chats?.find((chat) => !chat.connected)?.kind) ?? kinds[0]!;
-  return kind === 'telegram' ? 'Telegram' : kind === 'discord' ? 'Discord' : kind;
+  return kind === 'telegram' ? 'Telegram' : kind === 'discord' ? 'Discord' : kind === 'clickup' ? 'ClickUp' : kind;
 };
 
 

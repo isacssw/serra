@@ -1,6 +1,6 @@
 // Settings › Channels: where people reach the bot. Pure: what each row says, from the profile's view and the daemon's
 // live status. One line and one tone per row; the screen adds the one action that fits.
-import type { BotStatus, DiscordView, TelegramView } from '../../../../src/contracts.ts';
+import type { BotStatus, ClickUpView, DiscordView, TelegramView } from '../../../../src/contracts.ts';
 
 type RowTone = 'up' | 'warn' | 'down' | 'neutral';
 export interface RowState { tone: RowTone; label: string }
@@ -20,8 +20,8 @@ export const slackRow = (status: BotStatus | null, onSlack = true): RowState => 
   return reached(status, 'slack') ? { tone: 'up', label: 'Connected' } : { tone: 'down', label: 'Not reachable' };
 };
 
-/** A chat connected in Settings › Channels (Telegram, Discord): off, waiting for its owner, or as the running bot reaches it. */
-const channelRow = (kind: 'telegram' | 'discord', view: TelegramView | DiscordView | null, status: BotStatus | null): RowState => {
+/** A chat connected in Settings › Channels (Telegram, Discord, ClickUp): off, waiting for its owner, or as the running bot reaches it. */
+const channelRow = (kind: 'telegram' | 'discord' | 'clickup', view: TelegramView | DiscordView | ClickUpView | null, status: BotStatus | null): RowState => {
   if (view === null) return { tone: 'neutral', label: 'Checking…' };
   if (view.state === 'off') return { tone: 'neutral', label: 'Not connected' };
   if (view.paused) return { tone: 'neutral', label: 'Paused' };
@@ -38,6 +38,7 @@ export const channelDetail = (name: string, paused: boolean | undefined): string
 
 export const telegramRow = (view: TelegramView | null, status: BotStatus | null): RowState => channelRow('telegram', view, status);
 export const discordRow = (view: DiscordView | null, status: BotStatus | null): RowState => channelRow('discord', view, status);
+export const clickupRow = (view: ClickUpView | null, status: BotStatus | null): RowState => channelRow('clickup', view, status);
 
 /** What's wrong with a pasted token, before Telegram is asked; null when it may be one (or a 1Password reference). */
 export const tokenProblem = (input: string): string | null => {
@@ -53,6 +54,14 @@ export const discordTokenProblem = (input: string): string | null => {
   if (!value) return 'Paste your bot’s token from the Developer Portal.';
   if (value.startsWith('op://')) return null;
   return /^[A-Za-z0-9_-]{23,30}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,40}$/.test(value) ? null : 'That doesn’t look like a Discord bot token. Copy it from Bot › Reset Token.';
+};
+
+/** What's wrong with a pasted ClickUp API token, before ClickUp is asked; null when it may be one (or a 1Password reference). */
+export const clickUpTokenProblem = (input: string): string | null => {
+  const value = input.trim();
+  if (!value) return 'Paste the API token of the ClickUp member you made for Serra.';
+  if (value.startsWith('op://')) return null;
+  return /^pk_\d{1,20}_[A-Za-z0-9]{16,64}$/.test(value) ? null : 'That doesn’t look like a ClickUp API token. It starts with pk_';
 };
 
 /** A pairing code as the screen shows it: two groups of four, easier to read and retype. */

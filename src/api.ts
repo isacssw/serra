@@ -485,7 +485,7 @@ export interface SerraApi {
     /** Resolves the token and runs Slack's `auth.test`. */
     check(name: SecretName): SecretStatus;
   };
-  /** Channels (SB-5): chats the bot serves beside Slack. Telegram and Discord. Tokens go through `secrets`' sources, never back to the window. */
+  /** Channels (SB-5): chats the bot serves beside Slack. Telegram, Discord and ClickUp. Tokens go through `secrets`' sources, never back to the window. */
   channels: {
     status(): ChannelsView;
     /**
@@ -502,6 +502,14 @@ export interface SerraApi {
     connectDiscord(tokenOrReference: string): ChannelsView;
     /** Forgets the Discord bot and its owner. Applies when the bot restarts. */
     disconnectDiscord(): ChannelsView;
+    /**
+     * Checks a ClickUp member's personal API token with ClickUp and keeps it like Telegram's, then connects the member
+     * in `workspaceId`. A token that reaches several workspaces needs one chosen: without it, nothing is saved and the
+     * answer lists them (`ClickUpView.workspaces`). The owner then DMs the member the pairing code.
+     */
+    connectClickUp(tokenOrReference: string, workspaceId?: string): ChannelsView;
+    /** Forgets the ClickUp member and its owner. Applies when the bot restarts. */
+    disconnectClickUp(): ChannelsView;
   };
   /** Tools (APP-23, SERRA-39), read-only: what the worker can use. MCP servers by name, never their config. */
   tools: {
@@ -692,7 +700,7 @@ export const bridgeMethods = {
   brief: methods<'brief'>()(['read', 'save', 'check', 'preview', 'listProposed', 'readProposed', 'applyProposed']),
   settings: methods<'settings'>()(['read', 'sections', 'saveSection', 'addPerson', 'removePerson', 'peopleNames', 't3Providers']),
   secrets: methods<'secrets'>()(['list', 'setSource', 'check']),
-  channels: methods<'channels'>()(['status', 'connectTelegram', 'disconnectTelegram', 'connectDiscord', 'disconnectDiscord']),
+  channels: methods<'channels'>()(['status', 'connectTelegram', 'disconnectTelegram', 'connectDiscord', 'disconnectDiscord', 'connectClickUp', 'disconnectClickUp']),
   tools: methods<'tools'>()(['overview', 'clis']),
   updates: methods<'updates'>()([
     'status', 'runningJobs', 'prepare', 'activate', 'rollback', 'syncBot', 'followApp',

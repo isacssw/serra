@@ -153,7 +153,7 @@ export const AddSheet = () => {
       case 'add':
         return (
           <div className="flex flex-col gap-2">
-            <Choice autoFocus icon={<MessagesSquare size={17} strokeWidth={1.75} />} title="Chat" line="Telegram or Discord, beside the one you use" onClick={() => { close(); void navigate('/settings/channels'); }} />
+            <Choice autoFocus icon={<MessagesSquare size={17} strokeWidth={1.75} />} title="Chat" line="Telegram, Discord or ClickUp, beside the one you use" onClick={() => { close(); void navigate('/settings/channels'); }} />
             <Choice icon={<UserPlus size={17} strokeWidth={1.75} />} title="Profile" line="Another bot with its own chat, knowledge and agent" onClick={() => { close(); void navigate(ADD_PROFILE_PATH); }} />
             <Choice icon={<Server size={17} strokeWidth={1.75} />} title="Server" line="Keep profiles on another computer, always on" onClick={() => toAddress()} />
           </div>
