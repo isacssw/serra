@@ -22,22 +22,18 @@ Git worktree, and the answer, or a draft PR, comes back to the chat.</p>
 
 ## What it does
 
-- **Ask from the chats you use.** Mention or DM your bot in Slack, Telegram, Discord or ClickUp Chat, and reply in the
-  thread to keep going ([Telegram](docs/telegram.md), [Discord](docs/discord.md), [ClickUp](docs/clickup.md)).
-- **Pick your agent.** T3 Code, Claude Code, Codex, OpenCode, Gemini CLI, any ACP agent, or eve on Vercel.
-- **A fresh worktree per job.** The agent works in a new Git worktree of your repository, as you, with your GitHub
-  login and its own sign-in. No server to run and no API keys to hand over.
-- **Careful by default.** The default brief asks for **draft** PRs and never to merge, force-push or touch production.
+- **Any chat.** Mention or DM your bot in Slack, [Telegram](docs/telegram.md), [Discord](docs/discord.md) or
+  [ClickUp Chat](docs/clickup.md).
+- **Any agent.** T3 Code, Claude Code, Codex, OpenCode, Gemini CLI, any ACP agent, or eve on Vercel.
+- **Your machine, your logins.** Each job on your machine runs in a fresh Git worktree with your own GitHub and agent
+  sign-in. No API keys to hand over.
+- **Careful by default.** The default brief asks for draft PRs and never to merge, force-push or touch production.
   Change it in **Settings › Brief & policy**.
-- **Questions and approvals in the chat.** When the agent asks something, the chat gets a card with buttons (in ClickUp,
-  a numbered list you reply to). An approval for your own request also reaches your private chat with the bot on your
-  other chats; answer wherever you are.
-- **Jobs in a menubar app.** What needs you, what's running and what finished today, with each run's messages, tool
-  calls, images and PR, and a box to follow up.
-- **A knowledge base it learns.** Pages about you and how you work, which every job reads. Nothing is added without
-  your approval.
-- **More than one bot.** Each profile has its own chats, agent, knowledge and settings. Alert channels, tasks started
-  from the app and meeting notes are there too ([docs/meetings.md](docs/meetings.md)).
+- **Approve from anywhere.** Questions and approvals come as buttons in the chat (numbered replies in ClickUp). Tool
+  approvals for your own requests also reach your other chats.
+- **A menubar app.** What needs you, what's running and what finished today.
+- **It learns how you work.** A knowledge base every job reads. Nothing is added without your approval.
+- **Many bots, one app.** Each profile has its own chats, agent and knowledge, on your Mac or a Linux server.
 
 Each engineer runs their own bot, on their own Mac, with their own GitHub login.
 
