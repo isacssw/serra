@@ -319,7 +319,7 @@ export const startDaemon = async (deps: DaemonDeps): Promise<Daemon> => {
     if (untagged.length > 0) {
       logger.info(`${untagged.length} knowledge page(s) don't say who may hear them, so only your own replies use them. Choose in the app: Knowledge › About me.`);
     }
-    if (proposeBriefUpdate(config.profileDir)) logger.info('The shipped brief has new knowledge rules: review it in Brief & policy (proposed/knowledge-update).');
+    if (proposeBriefUpdate(config.profileDir)) logger.info('There is an update to the brief\'s knowledge rules: review it in Brief & policy (proposed/knowledge-update).');
     const checked = checkKnowledge({
       roots: [{ name: basename(config.project), path: config.project }, ...config.repositories.map(({ name, path }) => ({ name, path }))],
     });

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { codeRoot, writeFileAtomic, type Config } from './config.ts';
 import type { BriefKnowledge } from './knowledge.ts';
@@ -244,6 +244,8 @@ export const createBriefService = ({ profileDir, backupDir, now = () => new Date
    */
   const applyProposed = (name: string): string => {
     const dir = proposalDir(name);
+    // An offered line is the owner's brief plus that line: redone, and looked at again, when the brief changed since.
+    if (name === KNOWLEDGE_BRIEF_UPDATE && proposeBriefUpdate(profileDir)) throw new Error('Your brief changed since this was offered. Look at the update again, then apply it.');
     const proposed = readProposed(name);
     const documents = Object.keys(proposed) as BriefDocumentName[];
     if (!documents.length) throw new Error(`Proposal ${name} has no brief.md or policy.md.`);
@@ -273,6 +275,7 @@ const KNOWLEDGE_BRIEF_UPDATE = 'knowledge-update';
  * never reach it on their own. When a brief still lets the worker approve knowledge, or has no About me section, this
  * puts the shipped brief in `proposed/knowledge-update/` for the owner to review and apply in Brief & policy.
  * Until then, briefs still get About me (fillBrief adds it) and the code still refuses worker approvals.
+ * A brief that only predates the note header fields is offered with one bullet added and everything else kept.
  * Returns true when it wrote the proposal.
  */
 export const proposeBriefUpdate = (profileDir: string): boolean => {
@@ -283,8 +286,35 @@ export const proposeBriefUpdate = (profileDir: string): boolean => {
     // Meeting capture (SERRA-62): briefs from before it don't send transcripts to the owner's DM or say how to use meeting decisions.
     || !brief.includes('remember this meeting');
   const dir = join(profileDir, 'proposed', KNOWLEDGE_BRIEF_UPDATE);
-  if (!outdated || existsSync(dir)) return false;
+  const waiting = join(dir, 'brief.md');
+  // A whole shipped brief is offered once. An added bullet is redone when the owner has edited the brief since, so
+  // applying it never takes those edits back.
+  if (existsSync(dir) && (outdated || !existsSync(waiting))) return false;
+  const proposed = outdated ? readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8') : withNoteRule(brief);
+  // Nothing left to offer: an old copy would only take the owner's edits back.
+  if (proposed === brief) rmSync(dir, { recursive: true, force: true });
+  if (proposed === brief || (existsSync(waiting) && readFileSync(waiting, 'utf8') === proposed)) return false;
   mkdirSync(dir, { recursive: true });
-  writeFileAtomic(join(dir, 'brief.md'), readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8'));
+  writeFileAtomic(waiting, proposed);
   return true;
+};
+
+/** The note header fields, as one more bullet for a brief written before its note lines named them. */
+const NOTE_HEADER_RULE = "- A note under `{{PROPOSALS_DIR}}/` needs a header with `type:` (`preference`, `rule`, `decision`, `voice`, `person`, or `offlimits` for what must never be shared), `description:` (one sentence saying when the page matters, naming nothing off-limits), `written:` (today), `verified: no` and `sources:`. With `target:`, write the path exactly as the index does and keep that page's `type:` and `description:`; if your rule is about something the description doesn't mention, add `also:` with a few words naming it (nothing off-limits).";
+
+/** The same for facts the owner states about themselves, for a brief from before it asked. */
+const OWNER_FACT_RULE = '- Write a note too, asked or not, when {{OWNER_NAME}} themselves states a lasting fact about their own role, duties, ownership or working hours. Not for passing remarks, anything temporary or private, or what someone else says about them.';
+
+/**
+ * The profile's own brief with that bullet added after its note lines, when it never names `also:`. Nothing of the
+ * owner's is changed or removed. Unchanged when the brief has no line about writing notes to put it after.
+ */
+const withNoteRule = (brief: string): string => {
+  const missing = [...(brief.includes('`also:`') ? [] : [NOTE_HEADER_RULE]), ...(brief.includes('lasting fact') ? [] : [OWNER_FACT_RULE])];
+  if (!missing.length) return brief;
+  const lines = brief.split('\n');
+  const at = ['- Before you write that proposal', '- When {{OWNER_NAME}} corrects you']
+    .map((start) => lines.findIndex((line) => line.startsWith(start))).find((found) => found !== -1);
+  if (at === undefined) return brief;
+  return lines.toSpliced(at + 1, 0, ...missing).join('\n');
 };

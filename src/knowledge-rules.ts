@@ -187,6 +187,49 @@ const keepPageFields = (text: string, current: string): { text: string; kept: { 
   return { text: mine, kept };
 };
 
+/** Index rows ride in every brief, so a description grows by a few words at a time and only so far. */
+const ALSO_MAX_CHARS = 60;
+const WIDENED_MAX_CHARS = 200;
+
+/** What a rewrite's `also:` asks to add to its page's description, and whether there is room for it. */
+export interface Also { topic: string; added: boolean }
+
+/**
+ * The note with its `also:` line taken out and, for a rewrite, those words added after the page's description: a
+ * description that covers more, never less, so a later request about the new rule finds the page. Nothing is added to
+ * an off-limits page, or in wording that says what must not be shared, since the index shows it.
+ */
+const widenDescription = (text: string, { path, page, current }: { path: string; page: string; current: string | null }): { text: string; also?: Also } => {
+  const fields = frontmatter(text)!;
+  if (!fields.has('also')) return { text };
+  const bare = removeHeaderField(text, 'also');
+  // No backticks: in an index row they name a page.
+  const topic = fields.get('also')!.replace(/`/g, '').trim().replace(/[.;]+$/, '');
+  const description = fields.get('description')?.trim();
+  if (current === null || !topic || !description || description.toLowerCase().includes(topic.toLowerCase())) return { text: bare };
+  if (isOfflimits(path, fields) || isOfflimits(page, frontmatter(current)) || READS_AS_LIMIT.test(topic)) return { text: bare };
+  const widened = `${description}; ${topic}`;
+  if (topic.length > ALSO_MAX_CHARS || widened.length > WIDENED_MAX_CHARS) return { text: bare, also: { topic, added: false } };
+  return { text: setHeaderField(bare, 'description', widened), also: { topic, added: true } };
+};
+
+/**
+ * `index` with `topic` added to the "When the request" cell of `page`'s row (the one before the page, or after it in a
+ * row that starts with the page), which otherwise stays as the owner has it. Only the page's own row: one whose sole
+ * page cell is this page. Unchanged when there is none or the cell already says it.
+ */
+export const widenIndexRow = (index: string, page: string, topic: string): string => {
+  const words = topic.replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|');
+  return index.split('\n').map((line) => {
+    const cells = line.split(/(?<!\\)\|/);
+    const pages = cells.flatMap((cell, at) => (/^\s*`[^`\s]+\.md`\s*$/.test(cell) ? [at] : []));
+    if (cells.length < 4 || cells[0]!.trim() || pages.length !== 1 || cells[pages[0]!]!.trim() !== `\`${page}\``) return line;
+    const at = pages[0]! > 1 ? pages[0]! - 1 : pages[0]! + 1;
+    if (cells[at]!.toLowerCase().includes(words.toLowerCase())) return line;
+    return cells.map((cell, column) => (column === at ? `${cell.trimEnd()}; ${words} ` : cell)).join('|');
+  }).join('\n');
+};
+
 /**
  * A proposed note with the header fields it left out (or left blank) that say nothing about who may hear it or where it
  * came from: `type`, `description`, `written` and `verified: no`. A note that rewrites a page takes that page's values.
@@ -197,7 +240,7 @@ const keepPageFields = (text: string, current: string): { text: string; kept: { 
  * off-limits note's description never repeats its rules, since the index shows it.
  * `filled` lists the values Serra made up, for the owner to see; ones taken from the page for a missing field aren't news.
  */
-export const completeHeader = (text: string, { path, written, current, rewritesFields = false }: { path: string; written: string; current: string | null; rewritesFields?: boolean }): { text: string; filled: { key: string; value: string }[]; kept: { key: string; value: string }[] } => {
+export const completeHeader = (text: string, { path, written, current, page: target = path, rewritesFields = false }: { path: string; written: string; current: string | null; page?: string; rewritesFields?: boolean }): { text: string; filled: { key: string; value: string }[]; kept: { key: string; value: string }[]; also?: Also } => {
   const fields = frontmatter(text);
   if (!fields) return { text, filled: [], kept: [] };
   const page = current === null ? null : frontmatter(current);
@@ -216,8 +259,9 @@ export const completeHeader = (text: string, { path, written, current, rewritesF
   add('written', () => written);
   if (!fields.has('verified')) completed = setHeaderField(completed, 'verified', 'no');
   const own = current === null || rewritesFields ? { text: completed, kept: [] } : keepPageFields(completed, current);
+  const wide = widenDescription(own.text, { path, page: target, current: rewritesFields ? null : current });
   // In the page template's order, so a filled header reads like any other page's.
-  return { text: own.text === text ? text : alignHeader(own.text, `---\n${HEADER_ORDER.map((key) => `${key}:`).join('\n')}\n---\n`), filled, kept: own.kept };
+  return { text: wide.text === text ? text : alignHeader(wide.text, `---\n${HEADER_ORDER.map((key) => `${key}:`).join('\n')}\n---\n`), filled, kept: own.kept, ...(wide.also ? { also: wide.also } : {}) };
 };
 
 /**
@@ -228,4 +272,94 @@ export const othersIn = (from: ProposalSource | undefined): string | null => {
   if (from?.via !== 'slack') return null;
   const names = [...new Set([...(from.owner ? [] : [from.who]), ...(from.others ?? [])])];
   return names.length ? names.join(', ') : null;
+};
+
+/** What an approval changed in a page, line by line, for the other notes still waiting to rewrite it. */
+export interface PageChange {
+  /** New current rules, each with the heading it is under (null: before the first). */
+  added: { line: string; under: string | null }[];
+  /** Rules no longer current, as `ruleKey` reads them. */
+  gone: string[];
+  /** Lines new under `## Replaced`. */
+  history: string[];
+}
+
+/** What a note is shown with because its page changed since; `applied` false when Serra only says it. */
+export interface Since { added: string[]; removed: string[]; applied: boolean; historyOnly?: boolean }
+
+/** A line as a rule, whatever its list marker, spacing or case. */
+const ruleKey = (line: string): string => line.trim().replace(/^([-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').toLowerCase();
+const isHeading = (line: string): boolean => /^#{1,6}\s/.test(line);
+const isRule = (line: string): boolean => line.trim() !== '' && !isHeading(line);
+const ruleKeys = (lines: string[]): Set<string> => new Set(lines.filter(isRule).map(ruleKey));
+
+/** A page's current lines and the lines from its `## Replaced` heading on, without the header. */
+const sections = (text: string): { now: string[]; old: string[] } => {
+  const lines = text.replace(/^---\n[\s\S]*?\n---\n/, '').trimEnd().split('\n');
+  const at = lines.findIndex((line) => /^##\s+Replaced\b/i.test(line));
+  return at === -1 ? { now: lines, old: [] } : { now: lines.slice(0, at), old: lines.slice(at) };
+};
+
+/**
+ * `change` (or none yet) with what one more approval did, `before` to `after`. Nothing is forgotten when a later
+ * approval takes a line back out: undoing that one puts it back, so the page decides what still counts (`carryNewer`).
+ */
+export const addChange = (change: PageChange | undefined, before: string, after: string): PageChange => {
+  const [was, is] = [sections(before), sections(after)];
+  const [knew, has] = [ruleKeys(was.now), ruleKeys(is.now)];
+  let under: string | null = null;
+  const added = is.now.flatMap((line) => {
+    if (isHeading(line)) under = line.trim();
+    return isRule(line) && !knew.has(ruleKey(line)) ? [{ line, under }] : [];
+  });
+  const gone = was.now.filter((line) => isRule(line) && !has.has(ruleKey(line))).map(ruleKey);
+  const history = is.old.filter((line) => isRule(line) && !ruleKeys(was.old).has(ruleKey(line)));
+  const known = new Set((change?.added ?? []).map((each) => ruleKey(each.line)));
+  return {
+    added: [...(change?.added ?? []), ...added.filter((each) => !known.has(ruleKey(each.line)))],
+    gone: [...new Set([...(change?.gone ?? []), ...gone])],
+    history: [...new Set([...(change?.history ?? []), ...history])],
+  };
+};
+
+/** Markdown where a line means something only with its neighbours: code, tables, numbered or continued items. */
+const NOT_PLAIN = /^(\s*(```|~~~|\||\d+\.\s)|\s+\S)/;
+
+/**
+ * A rewrite waiting since before `change`, against its page as it is now (`current`). Serra adds to the note only in
+ * the one case it can do safely: bullets added since, under headings both have once each. Everything else (a rule
+ * replaced, history, other kinds of line, changed headings) leaves the note as written, and `since` says what
+ * approving it would drop or bring back, so the owner merges it.
+ */
+export const carryNewer = (text: string, change: PageChange, current: string): { text: string; since?: Since } => {
+  const [mine, is] = [sections(text), sections(current)];
+  // Only what the page says now, so an undone approval counts for nothing.
+  const [has, said] = [ruleKeys(is.now), ruleKeys([...mine.now, ...mine.old])];
+  const added = change.added.filter(({ line }) => has.has(ruleKey(line)) && !said.has(ruleKey(line)));
+  const removed = mine.now.filter((line) => isRule(line) && change.gone.includes(ruleKey(line)) && !has.has(ruleKey(line)));
+  const history = change.history.filter((line) => ruleKeys(is.old).has(ruleKey(line)) && !ruleKeys(mine.old).has(ruleKey(line)));
+  if (!added.length && !removed.length && !history.length) return { text };
+  // History alone is named only when no rule changed: listed beside one, the same words read as both dropped and back.
+  const historyOnly = !added.length && !removed.length;
+  const shown = { added: historyOnly ? history : added.map(({ line }) => line), removed, ...(historyOnly ? { historyOnly } : {}) };
+
+  const headings = (lines: string[]): string[] => lines.filter(isHeading).map((line) => line.trim());
+  const [ours, theirs] = [headings(mine.now), headings(is.now)];
+  const safe = !removed.length && !history.length
+    && added.every(({ line }) => /^[-*]\s/.test(line))
+    && new Set(ours).size === ours.length && ours.join('\n') === theirs.join('\n')
+    && ![...mine.now, ...is.now].some((line) => NOT_PLAIN.test(line));
+  if (!safe) return { text, since: { ...shown, applied: false } };
+
+  const now = [...mine.now];
+  for (const { line, under } of added) {
+    const start = under === null ? 0 : now.findIndex((each) => each.trim() === under) + 1;
+    const next = now.findIndex((each, at) => at >= start && isHeading(each));
+    let end = next === -1 ? now.length : next;
+    while (end > start && now[end - 1]!.trim() === '') end -= 1;
+    now.splice(end, 0, line);
+  }
+  while (now.at(-1)?.trim() === '') now.pop();
+  const header = /^---\n[\s\S]*?\n---\n/.exec(text)?.[0] ?? '';
+  return { text: `${header}${[...now, ...(mine.old.length ? ['', ...mine.old] : [])].join('\n')}\n`, since: { ...shown, applied: true } };
 };

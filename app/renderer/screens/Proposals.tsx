@@ -23,7 +23,7 @@ import { useSearchParams } from 'react-router';
 import { registerActions } from '../commands/registry.ts';
 import {
   defaultFolder, folderChoices, swapRule, folderLabel, groupByDate, interviewStartedText, nextSelection, PROPOSAL_PARAM, promoteProposalAction, proposalBody,
-  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine, keptLine, othersConfirmText,
+  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine, othersConfirmText, pageLine, missingTargetLine, sinceLine,
 } from './proposals.logic.ts';
 
 const unregister = registerActions([promoteProposalAction]);
@@ -92,7 +92,7 @@ export const Proposals = () => {
   /** Who may hear the merged page: the destination's own audience until the owner changes it. */
   const [mergeAudience, setMergeAudience] = useState<Audience>('owner');
   /** The approval waiting for the owner's separate yes, and who else wrote in its thread. */
-  const [confirm, setConfirm] = useState<{ others: string; run: () => void } | null>(null);
+  const [confirm, setConfirm] = useState<{ others: string; adds: boolean; run: () => void } | null>(null);
   /** Bumped to reread the selected proposal's diff, after an approval found its page had changed. */
   const [diffVersion, setDiffVersion] = useState(0);
 
@@ -160,13 +160,15 @@ export const Proposals = () => {
 
   // The merge dialog starts from the proposal when it is the whole page for the chosen page, and otherwise from the
   // page as it is now with the proposal's text below it, for the owner to edit into one page.
+  /** The note was written before its page changed, and approving it as shown would undo some of that. */
+  const undoes = diff?.since?.applied === false && diff.proposal.target === mergeTarget;
   useEffect(() => {
     const bridge = serra();
     setMergeText(null);
     setMergeBase(null);
     setMergeStart(null);
     if (!mergeOpen || !bridge || !diff || !mergeTarget) return;
-    if (diff.proposal.target === mergeTarget && diff.current !== null) {
+    if (diff.proposal.target === mergeTarget && diff.current !== null && !undoes) {
       setMergeBase(diff.current); setMergeText(withoutTarget(diff.proposed)); setMergeAudience(approvalAudience(diff.proposed, diff.current).audience);
       return;
     }
@@ -177,13 +179,15 @@ export const Proposals = () => {
         // A proposal that changes one rule on this page starts as the page with that rule swapped, ready to merge.
         const clash = similar.find((page) => page.path === mergeTarget)?.disagrees;
         const swapped = clash && current.includes(clash.page) ? swapRule(current, clash, proposalBody(diff.proposed), new Date().toISOString().slice(0, 10)) : null;
-        const start = swapped ?? `${current.trimEnd()}\n\n${proposalBody(diff.proposed)}\n`;
+        // A note that would undo part of this page is only shown beside it: appending it would repeat rules, or file
+        // new ones under Replaced.
+        const start = swapped ?? (undoes ? current : `${current.trimEnd()}\n\n${proposalBody(diff.proposed)}\n`);
         setMergeBase(current); setMergeText(start); setMergeStart(swapped ? null : start); setMergeAudience(approvalAudience(diff.proposed, current).audience);
       },
       (error) => { if (live) { setMergeOpen(false); toast({ message: message(error), tone: 'error' }); } },
     );
     return () => { live = false; };
-  }, [mergeOpen, mergeTarget, diff, toast, similar]);
+  }, [mergeOpen, mergeTarget, diff, toast, similar, undoes]);
 
   useEffect(() => {
     if (!diff) return;
@@ -228,7 +232,7 @@ export const Proposals = () => {
   const approving = (run: (confirmed: { others?: string }) => void) => {
     const others = othersIn(diff?.proposal.from);
     if (others === null) run({});
-    else setConfirm({ others, run: () => run({ others }) });
+    else setConfirm({ others, adds: diff !== null && !replaces(diff, folder), run: () => run({ others }) });
   };
 
   const bridge = serra();
@@ -258,17 +262,7 @@ export const Proposals = () => {
                   <h2 className="text-lg leading-7 font-semibold tracking-[-0.01em]">{title}</h2>
                   {(diff.proposal.from || sourcesOf(diff.proposed).length > 0) && <Meta diff={diff} />}
                 </header>
-                {stale && (
-                  <p role="status" className="flex items-center gap-2 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
-                    <AlertTriangle size={14} aria-hidden className="shrink-0" />The page changed since. Approving undoes that change.
-                  </p>
-                )}
-                {filledLine(diff.filled) && (
-                  <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
-                    <AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{filledLine(diff.filled)}
-                  </p>
-                )}
-                {keptLine(diff.kept) && <p role="status" className="text-xs text-muted">{keptLine(diff.kept)}</p>}
+                <Notices diff={diff} stale={stale} canMerge={targets.pages.length > 0} />
                 {!diff.proposal.target && similar[0] && (
                   <div className="flex flex-wrap items-start gap-3 rounded-xl border border-line bg-panel px-4 py-3 shadow-card">
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -321,16 +315,16 @@ export const Proposals = () => {
                       Discard
                     </Button>
                     <div className="ml-auto flex items-center gap-2">
-                      <Button disabled={busy || targets.pages.length === 0} onClick={() => setMergeOpen(true)}>Merge into…</Button>
+                      <Button variant={diff.since?.applied === false ? 'primary' : 'secondary'} disabled={busy || targets.pages.length === 0} onClick={() => setMergeOpen(true)}>Merge into…</Button>
                       <Button
-                        variant="primary"
+                        variant={diff.since?.applied === false ? 'secondary' : 'primary'}
                         disabled={busy || !folder}
                         onClick={() => approving((confirmed) => void act(
                           (path) => bridge.proposals.promote(path, folder, { proposal: diff.proposed, path: diff.proposal.target, page: diff.current, ...confirmed }, picked ?? undefined),
                           replaces(diff, folder) ? `Replaced ${diff.proposal.target}.` : `Promoted ${title} to ${folderLabel(folder)}.`,
                         ))}
                       >
-                        {replaces(diff, folder) ? 'Approve' : 'Add page'}
+                        {diff.since?.applied === false ? 'Approve anyway' : replaces(diff, folder) ? 'Approve' : 'Add page'}
                       </Button>
                     </div>
                   </div>
@@ -343,12 +337,12 @@ export const Proposals = () => {
       <Dialog
         open={confirm !== null}
         onClose={() => setConfirm(null)}
-        title="Others wrote in this thread"
+        title={`${confirm?.adds ? 'Add' : 'Approve'} “${title}”?`}
         description={confirm ? othersConfirmText(confirm.others) : ''}
         actions={(
           <>
             <Button onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button variant="primary" disabled={busy} onClick={() => { const run = confirm?.run; setConfirm(null); run?.(); }}>Approve anyway</Button>
+            <Button variant="primary" disabled={busy} onClick={() => { const run = confirm?.run; setConfirm(null); run?.(); }}>{confirm?.adds ? 'Add page anyway' : 'Approve anyway'}</Button>
           </>
         )}
       />
@@ -378,8 +372,8 @@ export const Proposals = () => {
           </>
         )}
       >
-        {othersIn(diff?.proposal.from) !== null && <p role="status" className="mb-3 text-xs text-warn">{othersConfirmText(othersIn(diff?.proposal.from)!)}</p>}
         <Select label="Page" value={mergeTarget} onChange={setMergeTarget} options={targets.pages.map((value) => ({ value, label: value }))} />
+        {othersIn(diff?.proposal.from) !== null && <p role="status" className="mt-3 text-[13px] text-warn">{othersConfirmText(othersIn(diff?.proposal.from)!)} Keep only what you agree with.</p>}
         <TextArea
           label="Page after the merge"
           className="mt-3"
@@ -388,11 +382,19 @@ export const Proposals = () => {
           disabled={mergeText === null}
           spellCheck={false}
           hint={mergeStart !== null
-            ? 'The proposal is below the page: edit them into one.'
+            ? !undoes ? 'The proposal is below the page: edit them into one.'
+              // Under Replaced is history: a rule pasted there would never be followed.
+              : /^##\s+Replaced\b/im.test(mergeBase ?? '') ? 'This is the page now. Above “Replaced”, add any rules you want to keep from the note.' : 'This is the page now. Add what you want from the note below.'
             : mergeText !== null && mergeBase !== null && mergeText !== mergeBase && similar[0]?.disagrees && similar[0].path === mergeTarget ? 'The old rule is swapped for the proposed one.' : undefined}
           textareaClassName="min-h-64 max-h-none resize-y font-mono text-xs leading-5 [field-sizing:fixed]"
         />
-        {mergeBase !== null && mergeText !== null && <div className="mt-1.5"><MergeStats before={mergeBase} after={mergeText} /></div>}
+        {undoes && diff && (
+          <div className="mt-2 flex flex-col gap-1">
+            <span className="text-xs font-medium text-muted">The note says</span>
+            <pre className="max-h-28 overflow-auto rounded-lg border border-line-subtle bg-hover px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap text-ink">{proposalBody(diff.proposed)}</pre>
+          </div>
+        )}
+        {mergeBase !== null && mergeText !== null && !(undoes && mergeText === mergeStart) && <div className="mt-1.5"><MergeStats before={mergeBase} after={mergeText} /></div>}
         <div className="mt-4 flex flex-col gap-1.5">
           <AudienceChoice id="merge-audience" label value={mergeAudience} disabled={mergeBase === null} onChange={setMergeAudience} />
           {mergeBase !== null && widens(pageAudience(frontmatter(mergeBase)), mergeAudience) && (
@@ -440,22 +442,50 @@ const withoutTitle = (body: string, title: string): string => {
   return card.body && (a === b || b.startsWith(a) || a.startsWith(b)) ? card.body : body;
 };
 
+/** What to know before approving: what needs a look in one box, then what Serra did by itself in quiet lines. */
+const Notices = ({ diff, stale, canMerge }: { diff: ProposalDiff; stale: boolean; canMerge: boolean }) => {
+  const missing = missingTargetLine(diff.proposal.missingTarget, canMerge);
+  const page = pageLine(diff.kept, diff.also);
+  const filled = filledLine(diff.filled);
+  const lines = [
+    stale ? { text: diff.since ? 'The page also changed after this weekly review: check the red lines before approving.' : 'Page changed since. Approving undoes that change.', warn: true } : null,
+    sinceLine(diff.since),
+    missing ? { text: missing, warn: true } : null,
+    filled?.warn ? { text: filled.warn, warn: true } : null,
+    filled?.info ? { text: filled.info, warn: false } : null,
+    page ? { text: page, warn: false } : null,
+  ].filter((line): line is { text: string; warn: boolean } => line !== null);
+  const warnings = lines.filter((line) => line.warn);
+  return (
+    <>
+      {warnings.length > 0 && (
+        <ul role="status" className="flex flex-col gap-1.5 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
+          {warnings.map(({ text }) => (
+            <li key={text} className="flex items-start gap-2"><AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{text}</li>
+          ))}
+        </ul>
+      )}
+      {lines.filter((line) => !line.warn).map(({ text }) => <p key={text} role="status" className="text-[13px] text-muted">{text}</p>)}
+    </>
+  );
+};
+
 /** Where the proposal came from and when, in one line; nothing for what wasn't recorded. Its sources on hover. */
 const Meta = ({ diff }: { diff: ProposalDiff }) => {
   const sources = sourcesOf(diff.proposed);
   const from = diff.proposal.from;
-  const careful = sourceLine(from)?.careful ?? false;
+  const source = sourceLine(from);
   const opened = (href: string) => (event: { preventDefault: () => void }) => { event.preventDefault(); void serra()?.app.openExternal(href); };
   return (
     <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-faint" title={sources.length ? `Sources: ${sources.join('; ')}` : undefined}>
       {proposalMeta(diff.proposal).map((part, at) => (
         <span key={part} className="contents">
           {at > 0 && <span aria-hidden>·</span>}
-          <span className={cx(at === 0 && careful && 'text-warn')}>{part}</span>
+          <span className={cx(at === 0 && source?.careful && 'text-warn')}>{part}</span>
+          {at === 0 && source?.warn && <><span aria-hidden>·</span><span className="text-warn">{source.warn}</span></>}
         </span>
       ))}
       {from?.link && <><span aria-hidden>·</span><a href={from.link} onClick={opened(from.link)} className="text-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus">Thread</a></>}
-      {careful && <span className="text-warn">· approve only what you said</span>}
     </p>
   );
 };

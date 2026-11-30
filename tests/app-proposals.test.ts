@@ -8,7 +8,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
   changeSummary, dateLabel, defaultFolder, diffRows, diffStats, folderLabel, folderOf, groupByDate, nextSelection, pendingLabel, proposalBody, proposalTitle,
-  withoutTarget, filledLine, keptLine, othersConfirmText, sourceLine,
+  withoutTarget, filledLine, pageLine, missingTargetLine, sinceLine, foldRows, briefSummary, othersConfirmText, sourceLine,
 } from '../app/renderer/screens/proposals.logic.ts';
 import type { Proposal } from '../src/contracts.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
@@ -230,20 +230,46 @@ test('a proposal reads as what it adds, replaces and drops, not as a diff', () =
   assert.deepEqual(changeSummary(null, '# New\n\n- One rule.\n'), [{ kind: 'adds', text: 'One rule.' }]);
 });
 
-test('the review says which header fields Serra filled in, and nothing when it filled none', () => {
+test('the review says what Serra filled in, warning only about the kind of page', () => {
   assert.equal(filledLine(undefined), null);
-  assert.equal(filledLine([{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }]),
-    'Serra filled in what the note left out: type note (an ordinary page, not off-limits) · description “Release notes” (how the bot finds this page) · date 2026-11-18');
+  const filled = filledLine([{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }])!;
+  assert.match(filled.warn!, /will be a normal page\. If it must never be shared/);
+  assert.equal(filled.info, 'Serra filled in the title and date.');
+  assert.deepEqual(filledLine([{ key: 'type', value: 'offlimits' }]), { warn: 'This will be an off-limits page.' });
+  assert.deepEqual(filledLine([{ key: 'written', value: '2026-11-18' }]), { info: 'Serra filled in the date.' });
 });
 
-test('the review says what a rewrite had where the page kept its own value', () => {
-  assert.equal(keptLine(undefined), null);
-  assert.equal(keptLine([{ key: 'description', value: 'Releases only' }]),
-    'The page keeps its own description. The note had description “Releases only”. To change it, edit the page after approving.');
+test('one line says what a rewrite keeps and the words it adds', () => {
+  assert.equal(pageLine(undefined, undefined), null);
+  assert.equal(pageLine([{ key: 'description' }], { topic: 'release days', added: true }), 'Keeps the page’s title and adds “release days” to it, so this rule can be found.');
+  assert.equal(pageLine([{ key: 'type' }], undefined), 'Keeps the page’s own type.');
+  assert.match(pageLine(undefined, { topic: 'release days', added: false })!, /^No room for “release days”/);
 });
 
 test('a note from a thread others wrote in names them, and asks again before approving', () => {
-  assert.deepEqual(sourceLine({ who: 'Alex (your owner)', owner: true, via: 'slack', others: ['Sam'] }), { text: 'From your Slack thread, where Sam also wrote', careful: true });
-  assert.deepEqual(sourceLine({ who: 'Sam', owner: false, via: 'slack', others: ['Priya'] }), { text: 'From Sam\u2019s thread, where Priya also wrote', careful: true });
-  assert.match(othersConfirmText('Sam'), /^Sam wrote in the thread/);
+  assert.deepEqual(sourceLine({ who: 'Alex (your owner)', owner: true, via: 'slack', others: ['Sam'] }), { text: 'From your Slack thread', careful: false, warn: 'Sam also wrote' });
+  assert.deepEqual(sourceLine({ who: 'Sam', owner: false, via: 'slack', others: ['Priya'] }), { text: 'From Sam\u2019s thread', careful: true, warn: 'Priya also wrote' });
+  assert.match(othersConfirmText('Sam, Priya'), /^Sam and Priya wrote in this thread/);
+});
+
+test('notices are short: a missing page, and what a changed page keeps or would lose', () => {
+  assert.equal(missingTargetLine(undefined, true), null);
+  assert.match(missingTargetLine('role', true)!, /Merge into…$/);
+  assert.match(missingTargetLine('role', false)!, /new one\.$/);
+  assert.equal(sinceLine(undefined), null);
+  assert.match(sinceLine({ added: ['- Old rule.'], removed: [], applied: false, historyOnly: true })!.text, /remove “Old rule” from the page’s history/);
+  assert.deepEqual(sinceLine({ added: ['- Ships on Tuesday.'], removed: [], applied: true }),
+    { text: 'Added to the page after this note was written: “Ships on Tuesday”. Approving keeps it.', warn: false });
+  assert.equal(sinceLine({ added: ['- A.', '- B.', '- C.'], removed: ['- D.'], applied: false })!.text,
+    'Page changed since. Approving would drop “A”, “B” and 1 more and bring back “D”. Use Merge into… to keep the newer page and choose what to add.');
+});
+
+test('a long diff folds what did not change, and an offered brief says in plain words what it does', () => {
+  const lines = Array.from({ length: 10 }, (_, at) => `line ${at}`);
+  const folded = foldRows(diffRows(lines.join('\n'), [...lines.slice(0, 5), 'new', ...lines.slice(5)].join('\n')), 2);
+  assert.deepEqual(folded.map((row) => ('gap' in row ? [row.from, row.gap] : row.proposed?.text)), [[0, 3], 'line 3', 'line 4', 'new', 'line 5', 'line 6', [8, 3]]);
+  assert.deepEqual(briefSummary('a', 'a\n- add `also:`', true), ['Only adds to your brief. Nothing is removed.', 'Your bot will include the details each note needs. When a rule adds a new topic to an existing page, it will suggest words to help find it.']);
+  assert.deepEqual(briefSummary('a', 'a\n- add `also:`', false), ['Only adds to your brief. Nothing is removed.']);
+  assert.deepEqual(briefSummary('a\nb', 'b\na', true), [], 'a reorder is not an addition');
+  assert.match(briefSummary('a', 'b', false)[0]!, /^Removes or rewrites/);
 });

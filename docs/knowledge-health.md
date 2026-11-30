@@ -55,9 +55,17 @@ Each item names its pages and opens them in Pages. The usual fixes:
 
 Proposals also says when a new proposal repeats a page you already have, or changes a rule on it ("On the page" / "Proposed"). **Merge into it…** then starts from the page with the old rule swapped for the new one, the old one under `## Replaced`, and anything else the proposal adds kept.
 
-A note whose header leaves out `type`, `description` or `written` is reviewed with them filled in, and the review says which ("Serra filled in: …"). The description comes from the note's first line and is what the index shows, so read it before approving; to change it, edit the file in `knowledge/proposals/` first. A note that reads like an off-limits rule gets no type, so it is refused until its file says `type: offlimits` (or another type). A rewrite of a page keeps that page's `type` and `description`, even when the note had others (the review says so; edit the page to change them; a note that makes a page off-limits does change its type, and the weekly review may change both). Serra changes no other field the note has, never adds `sources`, and still refuses a note with no header. Who may hear the page is still your choice in the review.
+A note whose header leaves out `type`, `description` or `written` is reviewed with them filled in, and the review says which ("Filled in for you: …"). The description comes from the note's first line and is what the index shows, so read it before approving; to change it, edit the file in `knowledge/proposals/` first. A note that reads like an off-limits rule gets no type, so it is refused until its file says `type: offlimits` (or another type). A rewrite of a page keeps that page's `type` and `description`, even when the note had others (the review says it keeps them; edit the page to change them; a note that makes a page off-limits does change its type, and the weekly review may change both). Serra changes no other field the note has, never adds `sources`, and still refuses a note with no header. Who may hear the page is still your choice in the review.
 
 A note from a chat thread that someone besides you wrote in, earlier or later, names them in the review, and approving or merging it asks you a second time: Serra can't tell whose words the bot wrote down. A teammate's words that you repeat or paste yourself look like yours, so still read the note.
+
+When your bot adds a rule about something new to an existing page, the review says which words approving adds to the page's description and index line, so a later request finds it. The words are only ever added after what is there, and nothing is added to an off-limits page. A note that names a page that doesn't exist is flagged before you add it as a second page.
+
+These depend on the brief asking the bot for the right header lines. A profile whose brief predates them is offered one added line about them in **Brief & policy**, to apply or leave; nothing you wrote is changed.
+
+When two notes wait to change the same page and you approve one, the other's review says so. If you only added bullets, Serra adds them to the other note and shows that. Otherwise (a rule replaced, code, tables, numbered steps, changed headings) it changes nothing and says what approving would drop, so you can keep both with **Merge into…**. This covers approvals in Proposals, not edits made in Pages or from meetings.
+
+The brief also asks for a note when you state a lasting fact about your own role, duties or hours, even if you didn't ask it to remember. Passing, temporary or private remarks and what others say about you are left out, and nothing counts until you approve it.
 
 ## What replies used
 

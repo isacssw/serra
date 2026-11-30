@@ -2,7 +2,7 @@
 // Pure data and functions: imported by `node --test` as well as the renderer.
 import type { Proposal, ProposalSource } from '../../../src/contracts.ts';
 import type { Action } from '../commands/registry.ts';
-import { removeHeaderField, othersIn } from '../../../src/knowledge-rules.ts';
+import { removeHeaderField } from '../../../src/knowledge-rules.ts';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -171,6 +171,19 @@ export const diffRows = (current: string | null, proposed: string): DiffRow[] =>
   return rows;
 };
 
+/** The rows with long unchanged stretches folded to their count, keeping `context` rows around each change. */
+export const foldRows = (rows: readonly DiffRow[], context: number): (DiffRow | { gap: number; from: number })[] => {
+  const changed = rows.map((row) => !row.current || !row.proposed || row.current.kind !== 'same');
+  const shown = rows.map((_, at) => changed.slice(Math.max(0, at - context), at + context + 1).some(Boolean));
+  return rows.reduce<(DiffRow | { gap: number; from: number })[]>((out, row, at) => {
+    const last = out.at(-1);
+    if (shown[at]) out.push(row);
+    else if (last && 'gap' in last) last.gap += 1;
+    else out.push({ gap: 1, from: at });
+    return out;
+  }, []);
+};
+
 /** How many lines each side changed, for the diff header. */
 export const diffStats = (rows: readonly DiffRow[]): { removed: number; added: number; moved: number } => ({
   removed: rows.filter((row) => row.current?.kind === 'removed').length,
@@ -218,26 +231,77 @@ export const promoteProposalAction: Action = {
   },
 };
 
-/** What the separate yes for a note from a thread others wrote in says. */
-export const othersConfirmText = (others: string): string =>
-  `${others} wrote in the thread this note came from, so it may hold their words, not yours. Approving makes it what your bot knows.`;
-
-/** The header values Serra filled in for a note that left them out, in one line, or null when it filled none. */
-export const filledLine = (filled: readonly { key: string; value: string }[] | undefined): string | null => {
-  if (!filled?.length) return null;
-  const words = filled.map(({ key, value }) => {
-    if (key === 'description') return `description “${value}” (how the bot finds this page)`;
-    if (key === 'type') return value === 'note' ? 'type note (an ordinary page, not off-limits)' : `type ${value}`;
-    return `date ${value}`;
+/** A rule as a notice quotes it: no list marker or full stop, and short. */
+const quoteRules = (lines: string[]): string => {
+  const quoted = lines.slice(0, 2).map((line) => {
+    const rule = Array.from(line.trim().replace(/^([-*]|\d+\.)\s+/, '').replace(/\.$/, ''));
+    return `“${rule.length > 60 ? `${rule.slice(0, 60).join('').trimEnd()}…` : rule.join('')}”`;
   });
-  return `Serra filled in what the note left out: ${words.join(' · ')}`;
+  return `${quoted.join(', ')}${lines.length > 2 ? ` and ${lines.length - 2} more` : ''}`;
 };
 
-/** What a rewrite wanted to change about the page itself and didn't, in one line, or null when it left both alone. */
-export const keptLine = (kept: readonly { key: string; value: string }[] | undefined): string | null => {
-  if (!kept?.length) return null;
-  const words = kept.map(({ key, value }) => `${key} “${value}”`);
-  return `The page keeps its own ${kept.map(({ key }) => key).join(' and ')}. The note had ${words.join(' and ')}. To change it, edit the page after approving.`;
+/**
+ * What changed in a note's page since it was written, or null. `warn` when approving as shown would undo some of it;
+ * otherwise Serra has already added it, and the line only says so.
+ */
+export const sinceLine = (since: { added: string[]; removed: string[]; applied: boolean; historyOnly?: boolean } | undefined): { text: string; warn: boolean } | null => {
+  if (!since) return null;
+  if (since.historyOnly) return { text: `Page changed since. Approving would remove ${quoteRules(since.added)} from the page’s history. Use Merge into… to keep it.`, warn: true };
+  if (since.applied) return { text: `Added to the page after this note was written: ${quoteRules(since.added)}. Approving keeps ${since.added.length === 1 ? 'it' : 'them'}.`, warn: false };
+  const undoes = [
+    since.added.length ? `drop ${quoteRules(since.added)}` : '',
+    since.removed.length ? `bring back ${quoteRules(since.removed)}` : '',
+  ].filter(Boolean).join(' and ');
+  return { text: `Page changed since. Approving would ${undoes}. Use Merge into… to keep the newer page and choose what to add.`, warn: true };
+};
+
+/** What the separate yes for a note from a thread others wrote in says. */
+export const othersConfirmText = (others: string): string =>
+  // `others` is also what the approval sends back, so names are only joined for reading.
+  `${others.replace(/, ([^,]+)$/, ' and $1')} wrote in this thread, so this may be their words, not yours.`;
+
+/** What a rewrite leaves as the page has it, and the search words it adds, or null. */
+export const pageLine = (kept: readonly { key: string }[] | undefined, also: { topic: string; added: boolean } | undefined): string | null => {
+  // The page's description is the title the review shows.
+  const title = kept?.some(({ key }) => key === 'description') ?? false;
+  const type = kept?.some(({ key }) => key === 'type') ? 'Keeps the page’s own type.' : '';
+  const words = !also ? (title ? 'Keeps the page’s title.' : '')
+    : !also.added ? `No room for “${also.topic}” in the title, so this rule may be harder to find.`
+      : title ? `Keeps the page’s title and adds “${also.topic}” to it, so this rule can be found.` : `Adds “${also.topic}” to the title so this rule can be found.`;
+  return [words, type].filter(Boolean).join(' ') || null;
+};
+
+/** The warning for a note whose `target:` names no page, or null. `canMerge`: there is a page to merge into. */
+export const missingTargetLine = (named: string | undefined, canMerge: boolean): string | null => (named
+  ? `There’s no page called “${named}”. Add page makes a new one.${canMerge ? ' To change an existing page, use Merge into…' : ''}`
+  : null);
+
+/**
+ * What Serra filled in for a note that left it out, or null. `warn` when it chose the kind of page, which decides
+ * whether the page is off-limits; `info` for the rest.
+ */
+export const filledLine = (filled: readonly { key: string; value: string }[] | undefined): { warn?: string; info?: string } | null => {
+  if (!filled?.length) return null;
+  const type = filled.find(({ key }) => key === 'type')?.value;
+  const rest = filled.filter(({ key }) => key !== 'type').map(({ key }) => (key === 'description' ? 'title' : 'date'));
+  const warn = type === undefined ? undefined : type === 'offlimits' ? 'This will be an off-limits page.'
+    : 'The note didn’t say what kind of page this is, so it will be a normal page. If it must never be shared, discard it and ask your bot for an off-limits note.';
+  return { ...(warn ? { warn } : {}), ...(rest.length ? { info: `Serra filled in the ${rest.join(' and ')}.` } : {}) };
+};
+
+/**
+ * The plain words above an offered brief change: whether anything goes, and, for Serra's own knowledge update, what
+ * the bot will do differently.
+ */
+export const briefSummary = (current: string, proposed: string, knowledgeUpdate: boolean): string[] => {
+  const rows = diffRows(current, proposed);
+  const stats = diffStats(rows);
+  const added = rows.flatMap((row) => (row.proposed?.kind === 'added' ? [row.proposed.text] : [])).join('\n');
+  return [
+    stats.removed ? 'Removes or rewrites some lines of your brief. Check the red lines.' : stats.added && !stats.moved ? 'Only adds to your brief. Nothing is removed.' : '',
+    knowledgeUpdate && added.includes('`also:`') ? 'Your bot will include the details each note needs. When a rule adds a new topic to an existing page, it will suggest words to help find it.' : '',
+    knowledgeUpdate && added.includes('lasting fact') ? 'Your bot will also write a note, even if you don’t ask, when you state a lasting fact about your role, duties, ownership or working hours, never anything temporary or private. Every note waits for your approval.' : '',
+  ].filter(Boolean);
 };
 
 /** A proposal as the page it would become: its `target:` line is for the queue, not the page. */
@@ -291,13 +355,13 @@ export const changeSummary = (current: string | null, proposed: string): { kind:
  * Where a proposal came from, in a few words, or null when it wasn't recorded (the screen then says nothing).
  * `careful` marks someone else's thread: the owner should approve only what they said there.
  */
-export const sourceLine = (from: ProposalSource | undefined): { text: string; careful: boolean } | null => {
+export const sourceLine = (from: ProposalSource | undefined): { text: string; careful: boolean; warn?: string } | null => {
   if (!from) return null;
   if (from.via === 'review') return { text: 'Weekly review', careful: false };
-  const others = othersIn(from);
-  if (from.owner) return others ? { text: `From your Slack thread, where ${others} also wrote`, careful: true } : { text: from.via === 'app' ? 'From your task' : 'From your Slack thread', careful: false };
   const rest = from.others?.filter((name) => name !== from.who) ?? [];
-  return { text: `From ${from.who}\u2019s thread${rest.length ? `, where ${rest.join(', ')} also wrote` : ''}`, careful: true };
+  const also = rest.length ? `${rest.join(', ')} also wrote` : undefined;
+  if (from.owner) return { text: from.via === 'app' ? 'From your task' : 'From your Slack thread', careful: false, ...(also ? { warn: also } : {}) };
+  return { text: `From ${from.who}\u2019s thread`, careful: true, ...(also ? { warn: also } : {}) };
 };
 
 /** The proposal's one meta line, empty parts left out: "From your task · Nov 25". What it changes is on its list row. */

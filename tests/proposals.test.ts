@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { createKnowledge } from '../src/knowledge.ts';
 import { runCli } from '../src/manage.ts';
-import { completeHeader, frontmatter } from '../src/knowledge-rules.ts';
+import { completeHeader, frontmatter, widenIndexRow } from '../src/knowledge-rules.ts';
 import { createProposals } from '../src/proposals.ts';
 
 /** What the app shows the owner before an approval: the proposal and the page it would change. */
@@ -391,4 +391,130 @@ test('a note that reads like an off-limits rule is not filed as an ordinary page
   assert.equal(frontmatter(limit.text)!.get('description'), 'Off-limits rules');
   const typed = fill(noted('Anything about Falcon.', ['type: offlimits', 'audience: team']));
   assert.equal(frontmatter(typed.text)!.get('description'), 'Off-limits rules');
+});
+
+const addition = (header: string[]): string => ['---', 'type: preference', 'description: The owner\'s role', 'written: 2026-11-18', 'verified: no', ...header, 'sources:', '  - Owner, 2026-11-18', '---', 'Owns the API. No releases on Friday.', ''].join('\n');
+
+test('a rule about something new widens the page\'s description and index row once approved, and undo takes it back', (t) => {
+  const { write, read, snapshot, service } = profile(t);
+  write('proposals/2026-11-18-friday.md', addition(['target: owner/role.md', 'also: release days.']));
+  const before = { index: read('index.md'), page: read('owner/role.md') };
+  const diff = service.readProposal('2026-11-18-friday.md');
+  assert.deepEqual(diff.also, { topic: 'release days', added: true });
+  assert.match(diff.proposed, /^description: The owner's role; release days$/m);
+  assert.doesNotMatch(diff.proposed, /^also:/m);
+  const change = service.promoteProposal('2026-11-18-friday.md', { reviewed: shown(service, '2026-11-18-friday.md'), folder: 'owner' });
+  assert.match(read('owner/role.md')!, /^description: The owner's role; release days$/m);
+  assert.match(read('index.md')!, /\| who owns what; release days \| `owner\/role\.md` \| The owner's role \|/);
+  service.undoProposalChange(change.id);
+  assert.deepEqual({ index: read('index.md'), page: read('owner/role.md') }, before);
+  assert.ok(snapshot());
+});
+
+test('a description too long to widen is left alone and said so, and off-limits words never reach the index', () => {
+  const current = `---\ntype: preference\ndescription: ${'a'.repeat(190)}\n---\nOld.\n`;
+  const full = completeHeader(addition(['also: release days']), { path: 'n.md', written: '2026-11-18', current });
+  assert.deepEqual(full.also, { topic: 'release days', added: false });
+  assert.doesNotMatch(full.text, /release days$/m);
+  const limit = completeHeader(addition(['also: never discuss the layoffs']), { path: 'n.md', written: '2026-11-18', current: '---\ndescription: Role\n---\nOld.\n' });
+  assert.equal(limit.also, undefined);
+  assert.doesNotMatch(limit.text, /layoffs/);
+});
+
+test('a target dressed up with folders or quotes finds its page; one that names no page is said so', (t) => {
+  const { write, knowledge, service } = profile(t);
+  for (const [name, target] of [['a', 'knowledge/owner/role.md'], ['b', '`owner/role.md`'], ['c', join(knowledge, 'owner/role.md')]]) {
+    write(`proposals/2026-11-18-${name}.md`, addition([`target: ${target}`]));
+    assert.equal(service.readProposal(`2026-11-18-${name}.md`).proposal.target, 'owner/role.md', target);
+  }
+  for (const target of ['role', 'ops/role.md', '../role.md']) {
+    write('proposals/2026-11-18-lost.md', addition([`target: ${target}`]));
+    const { proposal } = service.readProposal('2026-11-18-lost.md');
+    assert.deepEqual([proposal.target, proposal.missingTarget], [null, target]);
+  }
+  write('proposals/2026-11-18-new.md', addition(['target: ops/releases.md']));
+  assert.equal(service.readProposal('2026-11-18-new.md').proposal.missingTarget, undefined, 'a new page may name where it goes');
+});
+
+test('only the page\'s own index row is widened, and an off-limits page known by its name never is', () => {
+  const index = '| `w/rel.md` | releases |\n| hotfix \\| patch | `w/hot.md` | see `w/rel.md` too |\n| releases | `w/rel.md` | the steps |';
+  assert.equal(widenIndexRow(index, 'w/rel.md', 'freezes'), index.replace('| releases | `', '| releases; freezes | `').replace('| `w/rel.md` | releases |', '| `w/rel.md` | releases; freezes |'));
+  assert.equal(widenIndexRow('| `w/rel.md` | releases |', 'w/rel.md', 'freezes'), '| `w/rel.md` | releases; freezes |');
+  const secret = completeHeader(addition(['also: the `ops/pay.md` days']), { path: 'n.md', page: 'owner/off-limits.md', written: '2026-11-18', current: '---\ntype: rule\ndescription: Role\n---\nOld.\n' });
+  assert.equal(secret.also, undefined);
+  const plain = completeHeader(addition(['also: the `ops/pay.md` days']), { path: 'n.md', written: '2026-11-18', current: '---\ndescription: Role\n---\nOld.\n' });
+  assert.equal(plain.also?.topic, 'the ops/pay.md days');
+});
+
+test('a merge the owner turns off-limits adds nothing to the index', (t) => {
+  const { write, read, service } = profile(t);
+  write('proposals/2026-11-18-friday.md', addition(['target: owner/role.md', 'also: release days']));
+  const index = read('index.md');
+  const reviewed = shown(service, '2026-11-18-friday.md');
+  service.mergeProposal('2026-11-18-friday.md', { into: 'owner/role.md', reviewed, text: reviewed.proposal.replace('type: preference', 'type: offlimits') });
+  assert.equal(read('index.md'), index);
+});
+
+test('approving one of two notes for a page keeps its added bullet in the other', (t) => {
+  const { write, read, service } = profile(t);
+  const rewrite = (body: string) => page({ description: 'The owner\'s role', target: 'owner/role.md' }, body);
+  write('owner/role.md', page({ description: 'The owner\'s role', verified: '2026-11-10' }, '- Owns the API.'));
+  write('proposals/2026-11-18-a.md', rewrite('- Owns the API.\n- Ships on Tuesday.'));
+  write('proposals/2026-11-18-b.md', rewrite('- Owns the API.\n- Reviews every PR.'));
+  assert.equal(service.readProposal('2026-11-18-b.md').since, undefined);
+  service.promoteProposal('2026-11-18-a.md', { reviewed: shown(service, '2026-11-18-a.md'), folder: 'owner' });
+  assert.deepEqual(service.readProposal('2026-11-18-b.md').since, { added: ['- Ships on Tuesday.'], removed: [], applied: true });
+  service.promoteProposal('2026-11-18-b.md', { reviewed: shown(service, '2026-11-18-b.md'), folder: 'owner' });
+  assert.match(read('owner/role.md')!, /- Owns the API\.\n- Reviews every PR\.\n- Ships on Tuesday\.\n$/);
+});
+
+test('a rule replaced since is never merged by itself: the note stays as written and says what it would undo', (t) => {
+  const { write, service } = profile(t);
+  const rewrite = (body: string) => page({ description: 'x', target: 'owner/role.md' }, body);
+  write('owner/role.md', page({ description: 'x' }, '- Ships on Monday.'));
+  write('proposals/2026-11-18-a.md', rewrite('- Ships on Tuesday.\n\n## Replaced\n\n- Ships on Monday. (until 2026-11-18)'));
+  write('proposals/2026-11-18-b.md', rewrite('- Ships on Monday.\n- Reviews every PR.'));
+  const before = service.readProposal('2026-11-18-b.md').proposed;
+  service.promoteProposal('2026-11-18-a.md', { reviewed: shown(service, '2026-11-18-a.md'), folder: 'owner' });
+  const diff = service.readProposal('2026-11-18-b.md');
+  assert.equal(diff.proposed, before);
+  assert.deepEqual(diff.since, { added: ['- Ships on Tuesday.'], removed: ['- Ships on Monday.'], applied: false });
+});
+
+test('an approval that was undone carries nothing into the note still waiting', (t) => {
+  const { write, service } = profile(t);
+  write('owner/role.md', page({ description: 'x' }, '- Owns the API.'));
+  write('proposals/2026-11-18-a.md', page({ description: 'x', target: 'owner/role.md' }, '- Owns the API.\n- Also the SDKs.'));
+  write('proposals/2026-11-18-b.md', page({ description: 'x', target: 'owner/role.md' }, '- Owns the API.\n- Also the docs.'));
+  const before = service.readProposal('2026-11-18-b.md').proposed;
+  const change = service.promoteProposal('2026-11-18-a.md', { reviewed: shown(service, '2026-11-18-a.md'), folder: 'owner' });
+  assert.match(service.readProposal('2026-11-18-b.md').proposed, /Also the SDKs\./);
+  service.undoProposalChange(change.id);
+  assert.equal(service.readProposal('2026-11-18-b.md').proposed, before);
+});
+
+test('a newer rule goes under its heading; a rewritten or later note is left as written', (t) => {
+  const { write, service } = profile(t);
+  const rewrite = (body: string) => page({ description: 'The owner\'s role', target: 'owner/role.md' }, body);
+  write('owner/role.md', page({ description: 'The owner\'s role' }, '## Deploys\n\n- Monday.\n\n## Reviews\n\n- One.'));
+  write('proposals/2026-11-18-a.md', rewrite('## Deploys\n\n- Monday.\n- Freeze in December.\n\n## Reviews\n\n- One.'));
+  write('proposals/2026-11-18-b.md', rewrite('## Deploys\n\n- Monday.\n\n## Reviews\n\n- One.\n- Two.'));
+  service.promoteProposal('2026-11-18-a.md', { reviewed: shown(service, '2026-11-18-a.md'), folder: 'owner' });
+  assert.match(service.readProposal('2026-11-18-b.md').proposed, /- Monday\.\n- Freeze in December\.\n\n## Reviews\n\n- One\.\n- Two\./);
+  // The worker writes the note again: it is the worker's text now, and nothing is added to it.
+  write('proposals/2026-11-18-b.md', rewrite('## Deploys\n\n- Monday.\n\n## Reviews\n\n- Two.'));
+  assert.equal(service.readProposal('2026-11-18-b.md').since, undefined);
+});
+
+test('a page with code or tables is never merged line by line, only warned about', (t) => {
+  const { write, service } = profile(t);
+  const rewrite = (body: string) => page({ description: 'The owner\'s role', target: 'owner/role.md' }, body);
+  write('owner/role.md', page({ description: 'The owner\'s role' }, 'Run:\n\n```\nfoo\n```'));
+  write('proposals/2026-11-18-a.md', rewrite('Run:\n\n```\nfoo\n```\n\n- Ask first.'));
+  write('proposals/2026-11-18-b.md', rewrite('Run:\n\n```\nfoo --fast\n```'));
+  const before = service.readProposal('2026-11-18-b.md').proposed;
+  service.promoteProposal('2026-11-18-a.md', { reviewed: shown(service, '2026-11-18-a.md'), folder: 'owner' });
+  const diff = service.readProposal('2026-11-18-b.md');
+  assert.equal(diff.proposed, before);
+  assert.deepEqual([diff.since?.applied, diff.since?.added], [false, ['- Ask first.']]);
 });
