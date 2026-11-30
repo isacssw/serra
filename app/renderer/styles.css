@@ -78,9 +78,10 @@ body {
 }
 
 /* The integrated macOS title bar (window-options.ts): `drag` areas move the window. Controls never do, wherever they
-   sit, so a button under a drag area still takes its click. */
+   sit, so a button under a drag area still takes its click. Nor do popovers: one that inherits drag makes macOS drop
+   every click outside it while it is open, so a click away never closes it. */
 .drag { -webkit-app-region: drag; user-select: none; }
-.no-drag, button, a, input, select, textarea, summary, [role="tab"], [tabindex] { -webkit-app-region: no-drag; }
+.no-drag, button, a, input, select, textarea, summary, [role="tab"], [tabindex], [popover] { -webkit-app-region: no-drag; }
 
 /* Thin scrollbars that keep out of the way, like the system's overlay ones. */
 * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }

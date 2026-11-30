@@ -14,6 +14,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 - Changed: a note from a chat thread that someone besides you wrote in now names them and asks you to confirm a second time before it is approved, since it may hold their words rather than yours.
 - Changed: when your bot rewrites a page, the page keeps its own `type` and `description`, so adding one rule no longer narrows what the page says it is about. The review says so.
 - Fixed: a note your bot wrote without `type`, `description` or `written` in its header could not be approved. Serra now fills those in for review, says which it filled, and never adds sources or changes who may hear the page. The brief for new profiles also names the header fields; a profile's existing brief keeps its own text.
+- Fixed: the profiles menu at the top of the sidebar closed only with Esc or a click on its own button. A click anywhere else in the window now closes it.
 
 ## 0.1.0-alpha.10 (2026-11-29)
 
