@@ -160,6 +160,30 @@ test('the first start replays nothing; what comes after is handed over once, old
   await again.connection.stop();
 });
 
+test('a bot off for more than a day starts from now, and a shorter gap is caught up on', async (t) => {
+  const { clock, clickup, connect, tick } = alone(t);
+  clickup.addChannel({ id: DM, type: 'DM' });
+  const run = async (): Promise<string[]> => {
+    const seen = recorder();
+    const adapter = connect();
+    await adapter.connection.identify();
+    await adapter.connection.listen(seen.inbound);
+    await clickup.idle();
+    await tick();
+    await adapter.connection.stop();
+    return texts(seen.messages);
+  };
+  await run();
+  await clock.advance(60 * 60_000);
+  clickup.say({ from: ME, channel: DM, text: 'an hour later' });
+  assert.deepEqual(await run(), ['an hour later'], 'an hour off is caught up on');
+
+  clickup.say({ from: ME, channel: DM, text: 'stale by morning' });
+  await clock.advance(25 * 60 * 60_000);
+  clickup.say({ from: ME, channel: DM, text: 'after the long gap', at: clock.now() + 5_000 });
+  assert.deepEqual(await run(), ['after the long gap'], 'a day off skips what was said before it and keeps what comes after');
+});
+
 test('a backlog longer than a tick can read is read on over the next ticks: every message once, oldest first', async (t) => {
   for (const { count, budget } of [{ count: 25, budget: 2 }, { count: 130, budget: undefined }]) {
     const { clock, clickup, connect, tick } = alone(t, budget ? { budget } : {});
@@ -335,6 +359,20 @@ test('the owner pairs by DMing Serra\'s member the app\'s code; until then, and 
   await poll();
   assert.equal(h.t3.started.length, 1, 'the owner\'s message starts a job at once, without a restart');
   assert.equal(h.slack.callsTo('chat.postMessage').length, 0);
+});
+
+test('the code pairs only in a one-to-one DM: sent in a group DM or a channel, it makes no one the owner', async (t) => {
+  const { h, clickup, poll } = await withClickUp(t, { paired: false, dmType: 'GROUP_DM' });
+  const code = chatPairingCode(h.config.profileDir, 'clickup');
+  clickup.say({ from: ME, channel: DM, text: code });
+  clickup.say({ from: ME, channel: CHANNEL, text: `@Serra ${code}` });
+  await poll();
+  await poll();
+  assert.equal(readProfileFile(h.config.profileDir).channels?.clickup?.ownerId, undefined, 'nobody became the owner');
+  for (const channel of [DM, CHANNEL]) {
+    assert.ok(!clickup.postsIn({ channel }).some((post) => /You're connected/.test(post.content)), `no pairing answer in ${channel}`);
+  }
+  assert.equal(h.t3.started.length, 0);
 });
 
 test('a code DMed before the bot started with ClickUp still pairs; older DMs get no reply', async (t) => {

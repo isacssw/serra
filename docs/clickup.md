@@ -52,6 +52,8 @@ To revoke the token itself, regenerate it in the member's **Settings › Apps**.
   often. Serra keeps its polling within ClickUp's rate limit (100 requests a minute on most plans), and waits when
   ClickUp says it is over.
 - No buttons, no typing indicator, and no files in either direction: ClickUp's chat API has none.
+- Serra reads the first 300 channels and DMs its member follows. If the member follows more, the rest are never read, so
+  keep it in the channels you use it in.
 - A message has no link Serra can give, so a copy of an approval and the agent's brief don't link back to it.
 - Owner only: on ClickUp, Serra takes requests from you, not from the people allowed in Slack. Anyone else gets a short
   refusal.
