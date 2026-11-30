@@ -378,7 +378,11 @@ export const createBot = ({
         // The starter is named by `who`; the list is for everyone else.
         others.delete(requester);
         stampProposalsFolder(config.knowledgeDir, proposalsFolder, { who: requester, owner: !trigger && isOwner(msg.user), via: 'slack', ...(permalink ? { link: permalink } : {}), ...(others.size ? { others: [...others] } : {}) });
-      } catch (error) { logger.warn(`Could not record where ${msg.channel}:${msg.threadTs}'s proposals come from: ${errorMessage(error)}`); }
+      } catch (error) {
+        // Unmarked, a note from others' words would be approved as the owner's own, so their words aren't passed on.
+        if (others.size) throw error;
+        logger.warn(`Could not record where ${msg.channel}:${msg.threadTs}'s proposals come from: ${errorMessage(error)}`);
+      }
     }
     const input = jobThreadInput(config, {
       // The branch and title come from what the person wrote, not the request with its attachment notes.

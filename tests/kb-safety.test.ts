@@ -1125,6 +1125,17 @@ test('anyone else writing in the owner\'s thread, earlier or later, is recorded 
   await run.bot.drain();
 });
 
+test('a job whose thread can\'t be marked with who else wrote in it never hands their words to the worker', async (t) => {
+  const profileDir = fixture(t);
+  const run = await botOn(profileDir);
+  mkdirSync(join(profileDir, 'knowledge', 'proposals'), { recursive: true });
+  writeFileSync(join(profileDir, 'knowledge', 'proposals', 'from-slack'), 'not a folder');
+  run.hooks.history.push({ ts: '39.1', user: PRIYA, text: 'we ship on Fridays' });
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '39.1', messageTs: '39.2', user: ROBIN, text: '<@UMOSS> remember this', direct: true });
+  await run.bot.drain();
+  assert.ok(!run.started.some((brief) => /ship on Fridays/.test(brief)), 'Priya\'s words never reach a worker');
+});
+
 test('a contributor is named even when a start was replayed, and the starter is never listed twice', (t) => {
   const profileDir = fixture(t);
   const knowledgeDir = join(profileDir, 'knowledge');
