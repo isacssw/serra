@@ -1,0 +1,6 @@
+(version 1)
+; verify-serra drives run inside this: loopback and Unix sockets only, so nothing reaches Slack, Vercel, GitHub or npm.
+(allow default)
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote unix-socket))
