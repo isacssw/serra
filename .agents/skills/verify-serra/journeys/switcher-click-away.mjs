@@ -18,7 +18,7 @@ const clicker = () => {
   return BINARY;
 };
 
-export default async ({ app, page, assert, need, shot, go }) => {
+export default async ({ app, page, assert, need, note, shot, go }) => {
   const click = clicker();
   const chooser = page.getByRole('button', { name: 'Continue with Friday' });
   await chooser.waitFor({ timeout: 15_000 }).catch(() => {});
@@ -32,21 +32,28 @@ export default async ({ app, page, assert, need, shot, go }) => {
 
   // Ask for the window on the main screen and in front. A window manager may refuse; the points below come from
   // window.screenX, so they follow the window wherever it is, but a window over it would take the clicks.
-  await app.evaluate(({ app: electron, BrowserWindow, screen }) => {
+  const area = await app.evaluate(({ app: electron, BrowserWindow, screen }) => {
     const window = BrowserWindow.getAllWindows().find((each) => each.isVisible());
     const area = screen.getPrimaryDisplay().workArea;
     window.setBounds({ x: area.x + 20, y: area.y + 20, width: Math.min(1100, area.width - 40), height: Math.min(760, area.height - 40) });
     window.setAlwaysOnTop(true);
     electron.focus({ steal: true });
     window.focus();
+    return area;
   });
   await page.waitForTimeout(500);
 
-  const real = async ({ x, y }) => {
+  // The Dock and the menu bar sit outside the work area and would take a click meant for the window.
+  const real = async ({ x, y }, what) => {
     const [sx, sy] = await page.evaluate(([cx, cy]) => [Math.round(window.screenX + cx), Math.round(window.screenY + cy)], [x, y]);
+    note(`${what} at screen ${sx},${sy}`);
+    need(sx > area.x && sx < area.x + area.width && sy > area.y && sy < area.y + area.height, `${what} at ${sx},${sy} is outside the screen's work area`);
     const out = execFileSync(click, [String(sx), String(sy)]).toString().trim();
     need(out === 'trusted=true', 'this process has no Accessibility access, so macOS drops its clicks');
   };
+  // Whether a click reached the page tells a click macOS dropped from one the page got and ignored.
+  await page.evaluate(() => { window.__downs = []; document.addEventListener('pointerdown', (event) => window.__downs.push(event.target.tagName), true); });
+  const downs = () => page.evaluate(() => window.__downs.splice(0).join(' ') || 'none');
   const isOpen = () => page.evaluate(() => document.querySelector('[role=menu][aria-label=Profiles]')?.matches(':popover-open') ?? false);
   const until = async (want) => {
     const deadline = Date.now() + 1500;
@@ -63,11 +70,13 @@ export default async ({ app, page, assert, need, shot, go }) => {
     'the title bar over the screen': { x: main.x + 200, y: main.y - 20 },
   };
   for (const [where, point] of Object.entries(away)) {
-    await real(middle(await switcher.boundingBox()));
+    await real(middle(await switcher.boundingBox()), 'the switcher');
     need(await until(true), `a real click on the switcher did not open it (before ${where})`);
+    await downs();
     await page.waitForTimeout(300);
-    await real(point);
+    await real(point, where);
     const open = await until(false);
+    note(`pointerdown on the page: ${await downs()}`);
     await shot(where.replace(/\W+/g, '-'));
     assert(`a click on ${where} closes the switcher`, !open, open ? 'still open' : 'closed');
     if (open) await page.keyboard.press('Escape');
