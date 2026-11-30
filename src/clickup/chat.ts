@@ -85,7 +85,7 @@ export interface ClickUpChatOptions {
   owner: () => { id: string; dm: string } | null;
   /** Names of the workspace's members, by core ID. */
   names: ReadonlyMap<string, string>;
-  poller: Pick<Poller, 'track' | 'closeCopy'>;
+  poller: Pick<Poller, 'track' | 'closeCopy' | 'typeOf'>;
   logger: Logger;
   clock: Pick<Clock, 'now'>;
 }
@@ -98,7 +98,10 @@ export const createClickUpChat = ({ api, workspace, store, botId, username, owne
 
   const audienceOf = (target: Target): Audience => {
     const paired = owner();
-    return paired !== null && clickupRaw(target.conversation) === paired.dm ? 'owner' : 'external';
+    const conversation = clickupRaw(target.conversation);
+    // The DM the owner paired in, while ClickUp still lists it as a one-to-one DM: a channel it became (or one not
+    // listed yet) is outside.
+    return paired !== null && conversation === paired.dm && poller.typeOf(conversation) === 'DM' ? 'owner' : 'external';
   };
 
   /** Posts in a job's thread (as a reply to its first message), or in the conversation itself. Returns the message's ID. */

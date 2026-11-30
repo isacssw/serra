@@ -66,7 +66,7 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
   const api = options.api ?? createClickUpApi(options.token, { ...(options.fetch ? { fetch: options.fetch } : {}), clock, signal: abort.signal });
   const warn = (message: string): void => logger.warn(message);
   const store = options.store ?? createThreadStore(profileDir, CLICKUP, warn);
-  const poller = createPoller(profileDir, workspace, warn);
+  const poller = createPoller(profileDir, workspace, warn, options.bot?.id ?? '');
   let botId = options.bot?.id ?? '';
   let username = options.bot?.username ?? '';
   let owner: { id: string; dm: string } | null = options.ownerId && options.ownerDm ? { id: options.ownerId, dm: options.ownerDm } : null;

@@ -24,7 +24,8 @@ as that member.
 Connecting restarts the bot when it's running. Right after Serra updates, the bot may still run the older version for
 a while (it updates once no job is running): Connect then asks you to update the bot first, in **Settings › Updates**.
 If you roll the bot back to a version without ClickUp, ClickUp shows **Paused** and comes back, still connected, when
-the bot is updated. **Disconnect** forgets the member and its owner; the Keychain item stays until you connect again.
+the bot is updated. **Disconnect** forgets the member and its owner; the Keychain item stays until you connect again. Connecting again
+(or connecting another member or workspace) starts reading from then on: nothing said meanwhile is taken as a request.
 To revoke the token itself, regenerate it in the member's **Settings › Apps**.
 
 ## Using it
@@ -45,6 +46,8 @@ To revoke the token itself, regenerate it in the member's **Settings › Apps**.
 ## Limits (alpha)
 
 - ClickUp's chat API is marked experimental by ClickUp: it may change without notice.
+- If the bot was off for more than a day, it starts reading from when it comes back, so it doesn't answer a day of old
+  messages. A shorter gap is caught up on, oldest first.
 - Messages take a few seconds to arrive (Serra checks every 10 seconds), and a thread quiet for a while is checked less
   often. Serra keeps its polling within ClickUp's rate limit (100 requests a minute on most plans), and waits when
   ClickUp says it is over.

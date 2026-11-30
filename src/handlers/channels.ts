@@ -14,6 +14,7 @@
 import { readProfileFile } from '../config.ts';
 import type { ChannelsView, ClickUpView, DiscordView, SecretName, SecretSource } from '../contracts.ts';
 import { clickUpWhoAmI, type ClickUpMember } from '../clickup/api.ts';
+import { forgetPolling } from '../clickup/poller.ts';
 import type { Handlers } from '../api.ts';
 import {
   checkSecret, checkShape, defaultKeychainSource, discordWhoAmI, resolveConfiguredSecretSync, scrub, setSecret, telegramGetMe,
@@ -226,7 +227,10 @@ export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerO
         }, options);
         // Recorded as checked: ClickUp just accepted it.
         await checkSecret(dir, CLICKUP_TOKEN, { ...options, verify: async () => ({}) }).catch(() => {});
-        // Reconnecting the same member in the same workspace keeps its owner; anything else pairs again.
+        // Reconnecting the same member in the same workspace keeps its owner and where Serra read up to; anything else
+        // pairs again and starts reading from now, so nothing said meanwhile is taken as new.
+        const before = readProfileFile(dir).channels?.clickup;
+        if (before?.bot.id !== member.id || before.workspaceId !== workspace.id) forgetPolling(dir);
         updateChannel(dir, 'clickup', (current) => ({
           bot: { id: member.id, username: memberName(member.username) }, workspaceId: workspace.id,
           ...(current?.bot.id === member.id && current.workspaceId === workspace.id && current.ownerId
@@ -244,6 +248,8 @@ export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerO
       const dir = context.profileDir();
       updateChannel(dir, 'clickup', () => null);
       clearChatPairing(dir, 'clickup');
+      // Connected again later, Serra reads from then on: what was said while it was off isn't taken as new.
+      forgetPolling(dir);
       await setSecret(dir, CLICKUP_TOKEN, { kind: 'env' }, undefined, options).catch(() => {});
       return channelsView(dir);
     },

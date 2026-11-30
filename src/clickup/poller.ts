@@ -12,12 +12,15 @@
  *   so a restart neither replays nor misses what came meanwhile. The core's `heard` list makes any repeat harmless.
  * - **Budget.** A tick makes at most `budget` requests (10 by default, every 10 s: 60 a minute at most), so polling
  *   leaves room for replies under ClickUp's 100 requests per minute. Channels that didn't fit wait for the next tick,
- *   the ones read longest ago first.
+ *   the ones read longest ago first. A backlog longer than a tick can read is read on over the next ticks, from where
+ *   it stopped, and handed over once it reaches the watermark: every message once, oldest first.
+ * - **Stale.** Watermarks older than a day are dropped, as at a first start: a bot down that long doesn't answer a
+ *   day of old requests. Disconnecting, or connecting another member or workspace, forgets them too (`forgetPolling`).
  * - **Threads.** A thread Serra owns is read every tick while it was active in the last 10 minutes, every 30 s for two
  *   hours, then every 5 minutes for as long as the core owns it (a question can wait overnight). A copy of an approval
  *   in the owner's DM is read the same way while it waits for an answer.
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../lib/atomic.ts';
 import { isRecord } from '../lib/guards.ts';
@@ -51,6 +54,8 @@ const NEW_CHANNEL_SLACK_MS = 60_000;
 /** A copy of an approval is read for an answer this long. */
 const COPY_MS = 48 * 60 * 60_000;
 const IDS_KEPT = 30;
+/** Watermarks older than this are dropped, as at a first start. */
+const STALE_MS = 24 * 60 * 60_000;
 const THREADS_KEPT = 300;
 
 /** The newest date seen (ms) and the last IDs seen, to tell a new message from one handed over already. */
@@ -61,7 +66,15 @@ interface ChannelMark extends Mark {
   fetchedAt: number;
   /** Read at the first tick for a pairing code only: nothing else in it is new. */
   codesOnly?: true;
+  /**
+   * ClickUp's newest-activity time when it was last read through: the channel is read again only once that moves. Kept
+   * apart from `at` because the activity may be a reply, which the top-level messages don't show.
+   */
+  latest?: number;
 }
+
+/** A backlog being read over several ticks: the next page's cursor, and the new messages found so far. */
+interface Backlog { next: string; found: ClickUpMessage[] }
 
 /** A copy of an approval card posted in the owner's DM: answered by a reply with an option's number or label. */
 interface CopyCard { nonce: string; labels: string[] }
@@ -79,6 +92,8 @@ interface ThreadMark extends Mark {
 interface PollFile {
   version: 1;
   workspace: string;
+  /** Serra's member whose reading this is. */
+  member: string;
   /** When the channels were last listed; null before the first tick. */
   listedAt: number | null;
   channels: Record<string, ChannelMark>;
@@ -113,36 +128,44 @@ export interface Poller {
   typeOf(channel: string): ChannelType | undefined;
 }
 
-const fresh = (workspace: string): PollFile => ({ version: 1, workspace, listedAt: null, channels: {}, threads: {} });
+const pollPath = (profileDir: string): string => join(profileDir, 'clickup', 'poll.json');
+
+/** Forgets every watermark: the next start reads nothing old, as a first start. On disconnect, and another member or workspace. */
+export const forgetPolling = (profileDir: string): void => { rmSync(pollPath(profileDir), { force: true }); };
+
+const fresh = (workspace: string, member: string): PollFile => ({ version: 1, workspace, member, listedAt: null, channels: {}, threads: {} });
 
 const isMark = (value: unknown): value is Mark =>
   isRecord(value) && typeof value.at === 'number' && Array.isArray(value.ids) && value.ids.every((id) => typeof id === 'string');
 
-const readFile = (path: string, workspace: string, warn: (message: string) => void): PollFile => {
-  if (!existsSync(path)) return fresh(workspace);
+const readFile = (path: string, workspace: string, member: string, warn: (message: string) => void): PollFile => {
+  if (!existsSync(path)) return fresh(workspace, member);
   try {
     const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
     if (!isRecord(value) || value.version !== 1 || !isRecord(value.channels) || !isRecord(value.threads)) {
       warn('clickup/poll.json is not Serra\'s format; starting from now.');
-      return fresh(workspace);
+      return fresh(workspace, member);
     }
-    // Another workspace's watermarks mean nothing here.
-    if (value.workspace !== workspace) return fresh(workspace);
+    // Another workspace's, or another member's, watermarks mean nothing here.
+    if (value.workspace !== workspace || (value.member ?? member) !== member) return fresh(workspace, member);
     const channels = Object.fromEntries(Object.entries(value.channels).filter(([, mark]) => isMark(mark) && isRecord(mark) && typeof mark.type === 'string'));
     const threads = Object.fromEntries(Object.entries(value.threads).filter(([, mark]) => isMark(mark) && isRecord(mark) && typeof mark.channel === 'string' && typeof mark.active === 'number'));
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Serra's own file, each entry checked above
-    return { version: 1, workspace, listedAt: typeof value.listedAt === 'number' ? value.listedAt : null, channels, threads } as PollFile;
+    return { version: 1, workspace, member, listedAt: typeof value.listedAt === 'number' ? value.listedAt : null, channels, threads } as PollFile;
   } catch {
     warn('clickup/poll.json can\'t be read; starting from now.');
-    return fresh(workspace);
+    return fresh(workspace, member);
   }
 };
 
 /** `folder`: ClickUp's folder in the profile. */
-export const createPoller = (profileDir: string, workspace: string, warn: (message: string) => void = () => {}): Poller => {
+export const createPoller = (profileDir: string, workspace: string, warn: (message: string) => void = () => {}, member = ''): Poller => {
   const dir = join(profileDir, 'clickup');
-  const path = join(dir, 'poll.json');
-  const file = readFile(path, workspace, warn);
+  const path = pollPath(profileDir);
+  let file = readFile(path, workspace, member, warn);
+  /** Backlogs read on over ticks, by channel and by thread. In memory: after a restart the watermark is read from again. */
+  const channelBacklogs = new Map<string, Backlog>();
+  const threadBacklogs = new Map<string, Backlog>();
   const save = (): void => {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileAtomic(path, JSON.stringify(file), { mode: 0o600 });
@@ -152,6 +175,29 @@ export const createPoller = (profileDir: string, workspace: string, warn: (messa
     ids: [...mark.ids, ...messages.map((message) => message.id)].slice(-IDS_KEPT),
   });
   const isNew = (mark: Mark, message: ClickUpMessage): boolean => message.date >= mark.at && !mark.ids.includes(message.id);
+  /**
+   * Pages newest first from `backlog` (or the newest page) until `mark` is reached, the pages run out, or `more()` says
+   * stop. Done: the new messages, oldest first. Not done: the backlog to go on from.
+   */
+  const readDown = async (
+    mark: Mark, read: (cursor: string | undefined) => Promise<{ items: ClickUpMessage[]; next: string | null }>, backlog: Backlog | undefined, more: () => boolean,
+    seen: (message: ClickUpMessage) => void,
+  ): Promise<{ done: true; found: ClickUpMessage[] } | { done: false; backlog: Backlog }> => {
+    const found = [...(backlog?.found ?? [])];
+    let next = backlog?.next;
+    for (let page = 0; ; page++) {
+      if (page > 0 && !more()) return { done: false, backlog: { next: next ?? '', found } };
+      const got = await read(next);
+      let reached = false;
+      for (const message of got.items) {
+        seen(message);
+        if (!isNew(mark, message)) reached = true;
+        else if (!found.some((each) => each.id === message.id)) found.push(message);
+      }
+      if (reached || !got.next) return { done: true, found: found.sort((a, b) => a.date - b.date) };
+      next = got.next;
+    }
+  };
 
   return {
     typeOf: (channel) => file.channels[channel]?.type,
@@ -174,6 +220,12 @@ export const createPoller = (profileDir: string, workspace: string, warn: (messa
 
     async tick(context) {
       const { api, now, budget, self } = context;
+      if (file.listedAt !== null && now - file.listedAt > STALE_MS) {
+        warn('ClickUp: the last read was more than a day ago, so Serra starts from now and doesn\'t answer old messages.');
+        file = fresh(workspace, member);
+        channelBacklogs.clear();
+        threadBacklogs.clear();
+      }
       let requests = 0;
       const left = (): number => budget - requests;
       const hand = (polled: Polled): void => { if (polled.message.userId !== self) context.hand(polled); };
@@ -197,7 +249,7 @@ export const createPoller = (profileDir: string, workspace: string, warn: (messa
         const known = file.channels[channel.id];
         if (known) {
           channels[channel.id] = { ...known, type: channel.type };
-          if (known.codesOnly || channel.latestAt === null || channel.latestAt > known.at) due.push(channel);
+          if (known.codesOnly || channelBacklogs.has(channel.id) || channel.latestAt === null || channel.latestAt > (known.latest ?? known.at)) due.push(channel);
         } else if (first) {
           const lookBack = context.pairingCode !== null && channel.type === 'DM' && (channel.latestAt === null || channel.latestAt >= now - PAIRING_LOOKBACK_MS);
           channels[channel.id] = lookBack
@@ -217,7 +269,7 @@ export const createPoller = (profileDir: string, workspace: string, warn: (messa
       const threads = Object.entries(file.threads).filter(([id, thread]) => {
         const age = now - thread.active;
         if (thread.copy ? age >= COPY_MS : !context.owns(thread.channel, id)) return false;
-        const every = age < RECENT_MS ? 0 : age < ACTIVE_MS ? ACTIVE_EVERY_MS : IDLE_EVERY_MS;
+        const every = age < RECENT_MS || threadBacklogs.has(id) ? 0 : age < ACTIVE_MS ? ACTIVE_EVERY_MS : IDLE_EVERY_MS;
         return now - thread.polledAt >= every;
       }).sort(([, a], [, b]) => b.active - a.active).slice(0, MAX_THREADS);
       const reserve = Math.min(threads.length, THREAD_RESERVE);
@@ -228,46 +280,58 @@ export const createPoller = (profileDir: string, workspace: string, warn: (messa
         if (left() <= reserve) break;
         const mark = channels[channel.id];
         if (!mark) continue;
-        const found: ClickUpMessage[] = [];
-        let reached = false;
-        let next: string | undefined;
-        for (let page = 0; page < MESSAGE_PAGES && left() > reserve; page++) {
+        let pages = 0;
+        const read = await readDown(mark, async (cursor) => {
           requests += 1;
-          const got = await api.messages(workspace, channel.id, page === 0 ? FIRST_PAGE : MORE_PAGE, next);
-          for (const message of got.items) {
-            if (message.replies !== null) counts.set(message.id, message.replies);
-            if (isNew(mark, message)) found.push(message);
-            else reached = true;
-          }
-          if (reached || !got.next) break;
-          next = got.next;
+          pages += 1;
+          return api.messages(workspace, channel.id, cursor === undefined ? FIRST_PAGE : MORE_PAGE, cursor);
+        }, channelBacklogs.get(channel.id), () => pages < MESSAGE_PAGES && left() > reserve, (message) => {
+          if (message.replies !== null) counts.set(message.id, message.replies);
+        });
+        if (!read.done) {
+          // Not down to the watermark yet: the mark stays, and the next tick reads on from here.
+          channelBacklogs.set(channel.id, read.backlog);
+          channels[channel.id] = { ...mark, fetchedAt: now };
+          continue;
         }
-        found.sort((a, b) => a.date - b.date);
-        for (const message of found) {
+        channelBacklogs.delete(channel.id);
+        for (const message of read.found) {
           if (mark.codesOnly && !context.pairingCode?.(message.content)) continue;
           hand({ kind: 'top', channel: channel.id, type: channel.type, message });
         }
-        channels[channel.id] = { ...after(mark, found), type: channel.type, fetchedAt: now };
+        channels[channel.id] = {
+          ...after(mark, read.found), type: channel.type, fetchedAt: now,
+          ...(channel.latestAt === null ? {} : { latest: Math.max(channel.latestAt, mark.latest ?? 0) }),
+        };
       }
 
       for (const [id, thread] of threads) {
         if (left() <= 0) break;
         const count = counts.get(id);
-        if (!thread.copy && count !== undefined && count === thread.replies) {
+        if (!thread.copy && !threadBacklogs.has(id) && count !== undefined && count === thread.replies) {
           file.threads[id] = { ...thread, polledAt: now };
           continue;
         }
-        requests += 1;
-        const got = await api.replies(workspace, id, REPLY_PAGE);
-        const found = got.items.filter((message) => isNew(thread, message)).sort((a, b) => a.date - b.date);
-        const type = channels[thread.channel]?.type ?? 'CHANNEL';
-        for (const message of found) hand({ kind: 'reply', channel: thread.channel, type, thread: id, message, ...(thread.copy ? { copy: thread.copy } : {}) });
+        let pages = 0;
+        const read = await readDown(thread, async (cursor) => {
+          requests += 1;
+          pages += 1;
+          return api.replies(workspace, id, REPLY_PAGE, cursor);
+        }, threadBacklogs.get(id), () => pages < MESSAGE_PAGES && left() > 0, () => {});
         // Tracked or closed while the replies were read: what changed meanwhile stays.
         const latest = file.threads[id];
+        if (!read.done) {
+          threadBacklogs.set(id, read.backlog);
+          if (latest) file.threads[id] = { ...latest, polledAt: now };
+          continue;
+        }
+        threadBacklogs.delete(id);
+        const type = channels[thread.channel]?.type ?? 'CHANNEL';
+        for (const message of read.found) hand({ kind: 'reply', channel: thread.channel, type, thread: id, message, ...(thread.copy ? { copy: thread.copy } : {}) });
         if (!latest) continue;
         file.threads[id] = {
-          ...latest, ...after(latest, found), polledAt: now,
-          ...(found.some((message) => message.userId !== self) ? { active: now } : {}),
+          ...latest, ...after(latest, read.found), polledAt: now,
+          ...(read.found.some((message) => message.userId !== self) ? { active: now } : {}),
           ...(count === undefined ? {} : { replies: count }),
         };
       }

@@ -25,8 +25,11 @@ interface Message { id: string; user_id: string; content: string; date: number; 
 export interface Channel { id: string; type: 'CHANNEL' | 'DM' | 'GROUP_DM' }
 export interface Request { method: string; path: string; at: number; auth: string | null }
 
-export const createFakeClickUp = ({ token = CLICKUP_TOKEN, now, latest = 'both', members = [] as { id: string; username: string }[] }:
-  { token?: string; now: () => number; latest?: 'both' | 'none'; members?: { id: string; username: string }[] }) => {
+/**
+ * `repliesCount`: a reply moves its channel's newest-activity time too (ClickUp doesn't say whether it does).
+ */
+export const createFakeClickUp = ({ token = CLICKUP_TOKEN, now, latest = 'both', members = [] as { id: string; username: string }[], repliesCount = false }:
+  { token?: string; now: () => number; latest?: 'both' | 'none'; members?: { id: string; username: string }[]; repliesCount?: boolean }) => {
   let next = 100;
   const channels = new Map<string, Channel>();
   const messages = new Map<string, Message>();
@@ -46,7 +49,7 @@ export const createFakeClickUp = ({ token = CLICKUP_TOKEN, now, latest = 'both',
   const add = (message: Omit<Message, 'id'>): Message => {
     const made = { ...message, id: `msg-${next++}` };
     messages.set(made.id, made);
-    if (!made.parent_message) latestAt.set(made.channel, made.date);
+    if (!made.parent_message || repliesCount) latestAt.set(made.channel, made.date);
     return made;
   };
   const wire = (message: Message): Json => ({

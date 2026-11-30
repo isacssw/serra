@@ -127,14 +127,14 @@ const recorder = (owns: (conversation: string, thread: string) => boolean = () =
 /** What each handed-over message said. */
 const texts = (lines: readonly string[]): string[] => lines.map((line) => line.split(' ').slice(2).join(' '));
 
-const alone = (t: TestContext, options: { latest?: 'both' | 'none'; profileDir?: string; clock?: FakeClock; paired?: boolean } = {}) => {
+const alone = (t: TestContext, options: { latest?: 'both' | 'none'; profileDir?: string; clock?: FakeClock; paired?: boolean; budget?: number; repliesCount?: boolean } = {}) => {
   const clock = options.clock ?? fakeClock();
-  const clickup = createFakeClickUp({ now: () => clock.now(), ...(options.latest ? { latest: options.latest } : {}) });
+  const clickup = createFakeClickUp({ now: () => clock.now(), ...(options.latest ? { latest: options.latest } : {}), ...(options.repliesCount ? { repliesCount: true } : {}) });
   const profileDir = options.profileDir ?? tempDir(t);
   const warnings: string[] = [];
   const connect = () => createClickUpConnection({
     token: () => CLICKUP_TOKEN, profileDir, workspaceId: WORKSPACE, bot: CLICKUP_BOT, ...(options.paired === false ? {} : { ownerId: ME, ownerDm: DM }),
-    logger: { ...quiet, warn: (line: string) => warnings.push(line) }, clock, fetch: clickup.fetch, retryMs: 1_000,
+    logger: { ...quiet, warn: (line: string) => warnings.push(line) }, clock, fetch: clickup.fetch, retryMs: 1_000, ...(options.budget ? { budget: options.budget } : {}),
   });
   const tick = async (ms = POLL_MS): Promise<void> => { await clock.advance(ms); await clickup.idle(); };
   return { clock, clickup, profileDir, warnings, connect, tick };
@@ -170,6 +170,59 @@ test('the first start replays nothing; what comes after is handed over once, old
   const saved = JSON.parse(readFileSync(join(profileDir, 'clickup', 'poll.json'), 'utf8')) as { workspace: string };
   assert.equal(saved.workspace, WORKSPACE);
   await again.connection.stop();
+});
+
+test('a backlog longer than a tick can read is read on over the next ticks: every message once, oldest first', async (t) => {
+  for (const { count, budget } of [{ count: 25, budget: 2 }, { count: 130, budget: undefined }]) {
+    const { clock, clickup, connect, tick } = alone(t, budget ? { budget } : {});
+    clickup.addChannel({ id: DM, type: 'DM' });
+    const { inbound, messages } = recorder();
+    const adapter = connect();
+    await adapter.connection.identify();
+    await adapter.connection.listen(inbound);
+    await clickup.idle();
+    const sent = Array.from({ length: count }, (_, index) => `request ${index}`);
+    sent.forEach((text, index) => clickup.say({ from: ME, channel: DM, text, at: clock.now() + 1 + index }));
+    for (let round = 0; round < 6; round++) await tick();
+    assert.deepEqual(texts(messages), sent, `${count} messages at budget ${budget ?? POLL_BUDGET}`);
+    await adapter.connection.stop();
+  }
+});
+
+test('more replies in a thread than one page holds all reach the core, oldest first', async (t) => {
+  const { clock, clickup, connect, tick } = alone(t);
+  clickup.addChannel({ id: DM, type: 'DM' });
+  const { inbound, messages } = recorder();
+  const adapter = connect();
+  await adapter.connection.identify();
+  await adapter.connection.listen(inbound);
+  await clickup.idle();
+  const asked = clickup.say({ from: ME, channel: DM, text: 'start' });
+  await tick();
+  const replies = Array.from({ length: 75 }, (_, index) => `follow-up ${index}`);
+  replies.forEach((text, index) => clickup.say({ from: ME, channel: DM, replyTo: asked, text, at: clock.now() + 1 + index }));
+  for (let round = 0; round < 4; round++) await tick();
+  assert.deepEqual(texts(messages), ['start', ...replies]);
+  assert.ok(messages.slice(1).every((line) => line.split(' ')[1] === asked), 'each in the job\'s thread');
+  await adapter.connection.stop();
+});
+
+test('a channel whose newest activity is a reply is read once for it, not on every tick', async (t) => {
+  const { clock, clickup, connect, tick } = alone(t, { repliesCount: true });
+  clickup.addChannel({ id: DM, type: 'DM' });
+  const { inbound } = recorder();
+  const adapter = connect();
+  await adapter.connection.identify();
+  await adapter.connection.listen(inbound);
+  await clickup.idle();
+  const asked = clickup.say({ from: ME, channel: DM, text: 'start' });
+  await tick();
+  clickup.say({ from: ME, channel: DM, replyTo: asked, text: 'and this', at: clock.now() + 1 });
+  const before = clickup.requests.length;
+  for (let round = 0; round < 6; round++) await tick();
+  const reads = clickup.requests.slice(before).filter((request) => request.path.endsWith(`/channels/${DM}/messages`) && request.method === 'GET');
+  assert.equal(reads.length, 1, 'the reply moved the channel once, so it is read once');
+  await adapter.connection.stop();
 });
 
 test('a tick stays within its request budget, a busy workspace is read in turn, and a minute stays well under ClickUp\'s 100', async (t) => {
@@ -262,10 +315,10 @@ const clickupFor = (clickup: ReturnType<typeof createFakeClickUp>, clock: FakeCl
   });
 };
 
-const withClickUp = async (t: TestContext, { paired = true }: { paired?: boolean } = {}) => {
+const withClickUp = async (t: TestContext, { paired = true, dmType = 'DM' }: { paired?: boolean; dmType?: 'DM' | 'GROUP_DM' } = {}) => {
   const clock = fakeClock();
   const clickup = createFakeClickUp({ now: () => clock.now(), members: [{ id: ME, username: 'Alex' }] });
-  for (const channel of [{ id: DM, type: 'DM' }, { id: STRANGER_DM, type: 'DM' }, { id: CHANNEL, type: 'CHANNEL' }] as const) clickup.addChannel(channel);
+  for (const channel of [{ id: DM, type: dmType }, { id: STRANGER_DM, type: 'DM' }, { id: CHANNEL, type: 'CHANNEL' }] as const) clickup.addChannel(channel);
   const h = await startTestDaemon(t, { clock, profile: { channels: { clickup: clickupChannel(paired) } }, chats: (config) => [clickupFor(clickup, clock)(config)] });
   const settle = async (): Promise<void> => { for (let round = 0; round < 3; round++) { await clickup.idle(); await clock.settle(); } };
   /** A poll, then whatever it started. */
@@ -373,6 +426,14 @@ test('a mention in a channel works in its thread, counted as outside; chatter wi
   await poll();
   assert.equal(h.t3.started.length, 1);
   assert.match(clickup.postsIn({ channel: STRANGER_DM }).at(-1)?.content ?? '', /only take requests from my owner/);
+});
+
+test('a DM that ClickUp no longer lists as one-to-one is outside, even where the owner paired', async (t) => {
+  const { h, clickup, poll } = await withClickUp(t, { dmType: 'GROUP_DM' });
+  const asked = clickup.say({ from: ME, channel: DM, text: '@Serra which plans exist?' });
+  await poll();
+  assert.equal(h.t3.started.length, 1);
+  assert.equal(h.state()[`clickup:${DM}:${asked}`]?.visibility, 'external');
 });
 
 const approval: T3QuestionRequest = {
@@ -575,6 +636,51 @@ test('connecting ClickUp checks the token, asks which workspace when there are s
   assert.deepEqual((await handlers.disconnectClickUp()).clickup, { state: 'off' });
   assert.equal(readSecretsFile(dir).sources.CLICKUP_API_TOKEN, undefined);
   assert.ok(!readFileSync(join(dir, 'profile.json'), 'utf8').includes('clickup'));
+});
+
+test('disconnecting and connecting again starts reading from then: nothing said while ClickUp was off is taken as new', async (t) => {
+  const { root, dir } = clickupProfile(t);
+  const { writeFileSync, chmodSync, existsSync } = await import('node:fs');
+  const opBin = join(root, 'op');
+  writeFileSync(opBin, `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(CLICKUP_TOKEN)});\n`);
+  chmodSync(opBin, 0o755);
+  let member = CLICKUP_BOT.id;
+  const handlers = channelsHandlers(appContext(dir), {
+    clickUpWhoAmI: async () => ({ id: member, username: 'Serra', workspaces: [{ id: WORKSPACE, name: 'Acme' }] }),
+    tools: { security: join(root, 'no-security'), op: opBin, timeoutMs: 5_000 },
+  });
+  const reference = 'op://Private/ClickUp Serra/token';
+  const pollFile = join(dir, 'clickup', 'poll.json');
+  const { clock, clickup, connect, tick } = alone(t, { profileDir: dir });
+  clickup.addChannel({ id: DM, type: 'DM' });
+  await handlers.connectClickUp(reference);
+  const first = connect();
+  await first.connection.identify();
+  await first.connection.listen(recorder().inbound);
+  await clickup.idle();
+  await first.connection.stop();
+  assert.ok(existsSync(pollFile));
+
+  await handlers.disconnectClickUp();
+  assert.equal(existsSync(pollFile), false, 'disconnect forgets where Serra read up to');
+  for (let hour = 1; hour <= 3; hour++) clickup.say({ from: ME, channel: DM, text: `said while off ${hour}`, at: clock.now() + hour * 60_000 });
+  await clock.advance(5 * 60_000);
+  await handlers.connectClickUp(reference);
+  const second = recorder();
+  const again = connect();
+  await again.connection.identify();
+  await again.connection.listen(second.inbound);
+  await clickup.idle();
+  await tick();
+  assert.deepEqual(second.messages, [], 'a reconnect is a first start');
+  await again.connection.stop();
+
+  // The same member reconnecting keeps its place; another member starts afresh.
+  await handlers.connectClickUp(reference);
+  assert.ok(existsSync(pollFile));
+  member = '7777777';
+  await handlers.connectClickUp(reference);
+  assert.equal(existsSync(pollFile), false);
 });
 
 test('a bot still on a release from before ClickUp is never handed it, and ClickUp waits after a rollback', async (t) => {
