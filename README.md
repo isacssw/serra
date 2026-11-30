@@ -1,8 +1,9 @@
 <p align="center"><img src="assets/brand/serra-lockup.png" alt="Serra" width="360"></p>
 
-<h1 align="center">The coding agents on your Mac, in Slack</h1>
+<h1 align="center">Your coding agents, in the chats you use</h1>
 
-<p align="center">A Slack message becomes an agent run in its own worktree. The answer, or a draft PR, comes back to the thread.</p>
+<p align="center">Message your bot in Slack, Telegram, Discord or ClickUp. A coding agent on your Mac works on it in its own
+Git worktree, and the answer, or a draft PR, comes back to the chat.</p>
 
 <p align="center">
   <a href="https://github.com/isacssw/serra/releases"><img alt="Release" src="https://img.shields.io/github/v/release/isacssw/serra?include_prereleases&label=release&color=1a1a1c"></a>
@@ -10,74 +11,66 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/isacssw/serra?color=1a1a1c"></a>
 </p>
 
-<p align="center"><img src="assets/readme/slack-thread.png" alt="A Slack thread: a teammate asks the bot for an empty state, gets a draft PR, asks for a change, and the bot pushes it to the same PR" width="800"><br><sub>Demo workspace and data</sub></p>
+<p align="center"><img src="assets/readme/demo.gif" alt="Requests arrive in Slack, Telegram, Discord and ClickUp, run as jobs in the Serra app, and each answer or draft PR comes back to its chat" width="800"><br><sub>Demo workspace and data</sub></p>
 
-> **Alpha** (latest: `0.1.0-alpha.11`). macOS on Apple silicon (the bot also runs on Linux), Slack first, not notarized. Formats may change between
-> versions. Read [Alpha limits](#alpha-limits) before you point it at a repository that matters.
+> **Alpha** (latest: [`0.1.0-alpha.11`](https://github.com/isacssw/serra/releases/tag/v0.1.0-alpha.11)). The app is for Macs with Apple silicon and
+> isn't notarized: open it once with **Open Anyway** ([how](#2-install-it)). Expect rough edges, and read
+> [Alpha limits](#alpha-limits) before you point it at a repository that matters.
 
-- [What it does](#what-it-does) · [Quick start](#quick-start) · [Agent backends](#agent-backends) · [Knowledge](#knowledge)
+- [What it does](#what-it-does) · [Quick start](#quick-start) · [Agent backends](#agent-backends) · [Privacy and security](#privacy-and-security) · [Knowledge](#knowledge)
 - [Configuration](#configuration) · [Updating](#updating) · [Alpha limits](#alpha-limits) · [Troubleshooting](#troubleshooting) · [Uninstall](#uninstall) · [Development](#development)
 
 ## What it does
 
-- **Requests from Slack.** Mention the bot or DM it; reply in the thread to keep going. 👀 means it saw the message.
-- **And from your phone.** Connect a Telegram bot in **Settings › Channels** and message it from anywhere: same jobs,
-  same knowledge, approval buttons included ([docs/telegram.md](docs/telegram.md)).
-- **And from Discord.** Connect a Discord bot there too: mention it in a server and it works in a thread, or DM it
-  ([docs/discord.md](docs/discord.md)).
-- **And from ClickUp Chat.** Make a ClickUp member for Serra and connect it there: DM it, or mention it in a channel
-  and it answers in the message's thread ([docs/clickup.md](docs/clickup.md)).
-- **Approvals follow you.** With more than one chat connected, a tool approval for your own request also reaches your
-  private chat with the bot on the others. Answer wherever you are; every copy then says it's done.
+- **Ask from the chats you use.** Mention or DM your bot in Slack, Telegram, Discord or ClickUp Chat, and reply in the
+  thread to keep going ([Telegram](docs/telegram.md), [Discord](docs/discord.md), [ClickUp](docs/clickup.md)).
+- **Pick your agent.** T3 Code, Claude Code, Codex, OpenCode, Gemini CLI, any ACP agent, or eve on Vercel.
 - **A fresh worktree per job.** The agent works in a new Git worktree of your repository, as you, with your GitHub
-  login and your agent's own sign-in. No server, no provider keys.
+  login and its own sign-in. No server to run and no API keys to hand over.
 - **Careful by default.** The default brief asks for **draft** PRs and never to merge, force-push or touch production.
   Change it in **Settings › Brief & policy**.
-- **Questions and approvals as cards.** When the agent asks something, the thread gets a card with buttons. The
-  requester or the owner can answer; a permission request only the owner can.
-- **Jobs in the app.** The menubar app lists what needs you, what's running and what finished today. Each job links to
-  its Slack thread, its PR and its **Chat**: the run's messages as they stream, tool calls, approvals, images, and a
-  box to answer or follow up. A run that failed shows as **Failed** with the reason, under **Needs you**.
-- **Images both ways.** A screenshot sent in Slack reaches the agent; an image the agent saves and names in its reply
-  is uploaded to the thread and shown in Jobs › Chat.
-- **Pluggable agents.** T3 Code by default, or Claude Code, Codex, OpenCode, Gemini CLI or any ACP agent you add.
+- **Questions and approvals as buttons.** When the agent asks something, the chat gets a card. An approval for your own
+  request also reaches your private chat with the bot on your other chats; answer wherever you are.
+- **Jobs in a menubar app.** What needs you, what's running and what finished today, with each run's messages, tool
+  calls, images and PR, and a box to follow up.
 - **A knowledge base it learns.** Pages about you and how you work, which every job reads. Nothing is added without
   your approval.
-- **Beyond mentions.** Optional alert channels it investigates on its own, tasks started from the app (**New task**),
-  and meeting notes turned into proposals ([docs/meetings.md](docs/meetings.md)).
+- **More than one bot.** Each profile has its own chats, agent, knowledge and settings. Alert channels, tasks started
+  from the app and meeting notes are there too ([docs/meetings.md](docs/meetings.md)).
 
-Each engineer runs their own bot: their own Slack app, their own Mac, their own GitHub login.
-
-The bot can also run on a Linux machine, without the app, and the app can pair with it: [docs/linux.md](docs/linux.md).
+Each engineer runs their own bot, on their own Mac, with their own GitHub login.
 
 ## Quick start
+
+This is the Mac app. To run only the bot on a Linux machine or server, without the app, see
+[Linux](#linux-bot-only).
 
 ### What you need
 
 | What | Why | Check |
 |---|---|---|
 | A Mac with Apple silicon | Only an `arm64` build is published. On Intel, [build it yourself](CONTRIBUTING.md#build-the-app). | Apple menu › About This Mac |
-| [T3 Code](https://github.com/pingdotgg/t3code) running, with a provider signed in | The default backend. Serra starts T3 threads through the `t3` command line (default `~/.t3/bin/t3`). Setup and Diagnostics check it even if you then pick an [ACP agent](#agent-backends). | `~/.t3/bin/t3 thread list --project /path/to/repo --json` |
+| A coding agent, installed and signed in | One of the [agent backends](#agent-backends). Setup lists the ones it finds on this Mac. | `claude --version`, `codex --version`, … |
 | Node.js 24+, or 22.18+ on the 22 line, with pnpm | The app builds and runs the background bot with your Node. | `node -v`, `pnpm -v` (`corepack enable pnpm` if missing) |
 | Git and the GitHub CLI, signed in | The agent commits, pushes and opens PRs as you. | `gh auth status` |
-| Permission to create a Slack app | Each bot is its own Slack app. | — |
+| A chat for the bot | A Slack app you may create, a Telegram bot (@BotFather), a Discord bot, or a ClickUp member for Serra. | — |
 
-Your repository must be a Git checkout with a remote (normally `origin` on GitHub), added as a project in T3 Code,
-with Git `user.name` and `user.email` set.
+Your repository must be a Git checkout with a remote (normally `origin` on GitHub), with Git `user.name` and
+`user.email` set. With T3 Code, add it as a T3 project too.
 
 ### 1. Get the app
 
-1. Open [GitHub Releases](https://github.com/isacssw/serra/releases). Every alpha is a **pre-release**: take the newest
-   at the top (today `v0.1.0-alpha.11`), not one GitHub labels "Latest".
-2. Download `Serra-<version>-arm64.dmg` and `SHA256SUMS` into the same folder.
-3. Check the download:
+Download the [latest release](https://github.com/isacssw/serra/releases/tag/v0.1.0-alpha.11) and check it:
 
-   ```sh
-   cd ~/Downloads
-   shasum -a 256 -c SHA256SUMS --ignore-missing
-   ```
+```sh
+cd ~/Downloads
+curl -fLO https://github.com/isacssw/serra/releases/download/v0.1.0-alpha.11/Serra-0.1.0-alpha.11-arm64.dmg
+curl -fLO https://github.com/isacssw/serra/releases/download/v0.1.0-alpha.11/SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
 
-   You want `Serra-<version>-arm64.dmg: OK`. Anything else: delete it and download again.
+You want `Serra-0.1.0-alpha.11-arm64.dmg: OK`. Anything else: delete it and download again. Every alpha is a GitHub
+**pre-release**, so the [Releases](https://github.com/isacssw/serra/releases) page may label an older one "Latest".
 
 ### 2. Install it
 
@@ -92,7 +85,7 @@ Serra lives in the menubar. If macOS says the app "is damaged", see
 ### 3. First run
 
 Serra opens on setup until it's done. Its one question is where you want to talk to your agent: **Slack**,
-**Telegram** or **Discord**. Setup connects only that chat; add another later from **Settings › Add…**. It also finds
+**Telegram** or **Discord**. Setup connects only that chat; add another, ClickUp included, later from **Settings › Channels**. It also finds
 any existing profile (from `pnpm run setup`, an older app, or a setup left halfway) and resumes at the first missing step.
 
 | Step | Slack | Telegram or Discord |
@@ -109,13 +102,18 @@ says what to try first, such as `@friday what does this repository do?` in a Sla
 If something fails, **Settings › Diagnostics** lists failing checks first, each with a button to the fix. Setup stays
 under **Serra › Set Up Serra…** and ⌘K. Full setup details: [docs/app/install.md](docs/app/install.md#setup).
 
+### Linux (bot only)
+
+The bot also runs on a Linux machine or server, without the app, as a systemd user service. You set it up from a
+checkout on the command line, with Slack and T3 Code, and the Mac app can pair with it: [docs/linux.md](docs/linux.md).
+
 ## Agent backends
 
 Pick one in **Settings › Worker › Agent**; it applies to the next job, and a running job keeps the one it started on.
 
 | Backend | What you need |
 |---|---|
-| **T3 Code** (default) | T3 running with a provider signed in. Provider and model under **Settings › Worker**. |
+| **T3 Code** (default) | [T3 Code](https://github.com/pingdotgg/t3code) running with a provider signed in. Provider and model under **Settings › Worker**. |
 | Claude Code | `claude` installed and signed in. Serra ships the ACP adapter. |
 | Codex | `codex` installed and signed in. Serra ships the ACP adapter. |
 | OpenCode | `opencode` on your `PATH`. |
@@ -134,9 +132,26 @@ that folder and runs every job there instead of a worktree, and every approval w
 
 How ACP runs differ from T3 (restarts, steering, permissions, images): [docs/agent-backends.md](docs/agent-backends.md).
 
+## Privacy and security
+
+- **Runs on your machine.** The bot, its worktrees, the knowledge base, job state and logs stay in the profile folder
+  on your Mac. Serra has no server of its own and opens no port on your Mac: each chat is an outgoing connection.
+- **What leaves it:** messages, replies, images and cards go through the chats you connect (Slack, Telegram, Discord,
+  ClickUp). Each job goes to the agent you picked, which reads your repository and knowledge and sends what it needs to
+  its model provider under your own sign-in. With eve on Vercel, each request and the profile's knowledge index go to
+  your deployment ([what leaves](docs/eve-cloud.md#what-leaves-this-mac)). Branches and PRs go to GitHub as you.
+- **No telemetry.** No analytics, crash reports or usage data. The one call home is the app's update check, a read of
+  this repository's [releases list](https://api.github.com/repos/isacssw/serra/releases) on GitHub 15 seconds after
+  launch and every 6 hours. Nothing downloads without your click.
+- **Secrets** go to the macOS Keychain (service `dev.serra.<bot-id>`), or stay a 1Password reference, or sit in the
+  profile's `.env` (mode 600) if you choose.
+- **Nothing joins the knowledge base without your approval**, and only you and the people you allow can ask the bot.
+
+Report a vulnerability privately: [SECURITY.md](SECURITY.md).
+
 ## More than one bot
 
-Each bot is a **profile**: its own Slack app, knowledge, agent, settings and service. To add one, click the name at the
+Each bot is a **profile**: its own chats, knowledge, agent, settings and service. To add one, click the name at the
 top of the sidebar, or press ⌘⇧N, and pick **Add…**: a name, a colour and an agent, then the usual setup.
 
 With two or more, the top row shows the bot you're looking at. Its menu, ⌘1…⌘9 and ⌘K switch; every screen then
@@ -145,7 +160,7 @@ them live: the switcher shows each one's state, the menubar lists every bot (ope
 with its icon showing the worst state, notifications say which bot they're from, and Jobs shows a quiet line when
 another bot needs you. Each bot also follows the app's updates on its own. **Settings › Profiles**
 sets the order (which is ⌘1…⌘9) and colours, and **Remove** stops a bot, saves a checked backup in
-`~/.local/share/serra/backups/` (tokens are left out) and moves its folder to the Trash. Its Slack app stays in Slack.
+`~/.local/share/serra/backups/` (tokens are left out) and moves its folder to the Trash. Its Slack app and chat bots stay where they are.
 
 ## Knowledge
 
@@ -170,7 +185,7 @@ Most settings are in the app. Each bot has one private profile folder, `~/.local
 | `brief.md`, `policy.md` | The instructions every job gets, and your own rules |
 | `knowledge/` | Knowledge pages and pending proposals |
 | `agent-backend.json`, `agent-runs/` | The backend you picked, models, custom agents, and each ACP run's transcript |
-| `attachments/` | Images and files sent to the bot in Slack |
+| `attachments/` | Images and files sent to the bot |
 | `state.json`, `logs/` | Job state and logs (`logs/bot.log`) |
 | `telegram/`, `discord/`, `clickup/` | Telegram's and Discord's threads as Serra saw them, ClickUp's read position, and a pairing code while one waits |
 | `slack-owner-dm.json` | Which Slack DM is yours, learned from a message you wrote to the bot there, so approvals can follow you |
@@ -210,7 +225,7 @@ Replacing the app keeps your profile, tokens and service. Running Serra from a c
 - One bot per Slack app. Telegram, Discord and ClickUp take requests from the owner only.
 - The bot acts with **your** GitHub login and your agent's sign-in. Anyone on the allowed list can have it read your
   repository and open PRs as you. Keep the list short.
-- Your Mac and T3 Code must stay on. Messages sent while the bot is down aren't replayed.
+- Your Mac (and T3 Code, if you use it) must stay on. Messages sent while the bot is down aren't replayed.
 - The app is ad-hoc signed and not notarized.
 - The profile and state formats may change between alphas; the [CHANGELOG](CHANGELOG.md) says when.
 
@@ -260,4 +275,4 @@ pnpm app:dev    # build and run the app
 Running a bot from the checkout, building the `.dmg` and developer-mode updates: [CONTRIBUTING.md](CONTRIBUTING.md#development-setup).
 Releases: [docs/releasing.md](docs/releasing.md). Security issues: [SECURITY.md](SECURITY.md).
 
-Serra is released under the [MIT License](LICENSE). It isn't affiliated with Slack, T3 Code or any agent vendor.
+Serra is released under the [MIT License](LICENSE). It isn't affiliated with Slack, Telegram, Discord, ClickUp, T3 Code or any agent vendor.

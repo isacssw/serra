@@ -15,10 +15,10 @@ Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Security
 Serra has a clear direction, and these change it. Open an issue to discuss them instead. A PR for one of them without a maintainer asking for it will be closed.
 
 - New features or changes to how Serra behaves, even when the PR calls them a fix
-- New chat channels (Discord, Telegram and others are planned; the design comes first)
-- New coding providers or ways of talking to T3 Code
+- New chat channels beyond Slack, Telegram, Discord and ClickUp (the design comes first)
+- New built-in coding agents or ways of talking to them (any ACP agent can already be added in its settings)
 - UI overhauls of the app
-- Architecture rewrites, plugin systems, or support for platforms other than macOS
+- Architecture rewrites, plugin systems, or the app on platforms other than macOS (the bot already runs on Linux)
 - Wide refactors, formatting passes or dependency bumps (Dependabot opens security updates; other bumps are the maintainer's call)
 
 ## Reporting a problem
@@ -59,7 +59,7 @@ A PR that breaks a rule gets a comment saying which one and how to fix it, and t
 
 ## Development setup
 
-You need [what the README lists](README.md#what-you-need), except that tests don't need Slack, T3 Code or a GitHub login. Intel Macs are fine for development.
+You need [what the README lists](README.md#what-you-need), except that tests don't need a chat, a coding agent or a GitHub login. Intel Macs are fine for development, and the bot (not the app) builds on Linux too.
 
 ```sh
 git clone https://github.com/isacssw/serra.git
@@ -88,7 +88,7 @@ pnpm can skip Electron's download when it reuses a cached install, most often in
 
 `./scripts/install.sh --check` only checks prerequisites. Tests use temporary profiles, a fake `t3` and a simulated launchd driver.
 
-To try a change against a real bot, use a separate Slack app and profile from the one you rely on, run it in the foreground with `pnpm start --profile …`, and keep your service on its prepared release.
+To try a change against a real bot, use a separate chat bot (a second Slack app, Telegram or Discord bot) and profile from the one you rely on, run it in the foreground with `pnpm start --profile …`, and keep your service on its prepared release.
 
 ### Run a bot from the checkout, without the app
 
@@ -137,8 +137,10 @@ For an Intel Mac: `pnpm app:build && pnpm exec electron-builder --mac --x64`. Re
 | Path | What |
 |---|---|
 | `src/` | The daemon and CLI (`index.ts` starts the bot, `manage.ts` is `pnpm bot`, `setup.ts`, `doctor.ts`) |
+| `src/slack/`, `src/telegram/`, `src/discord/`, `src/clickup/` | One adapter per chat, behind `src/chat/` ([AGENTS.md](AGENTS.md) explains the layers) |
+| `src/agent/` | The agent backends: T3 Code, ACP agents and eve on Vercel |
 | `app/` | The Electron app: `main/` (bridge to `src/`), `preload.ts`, `renderer/` (React) |
-| `templates/` | What a new profile is seeded with: brief, interview, starter knowledge, Slack app manifest (the only chat channel so far) |
+| `templates/` | What a new profile is seeded with: brief, interview, starter knowledge, Slack app manifest |
 | `tests/` | `node --test` suites; they use temporary profiles, a fake `t3` and a simulated launchd driver |
 | `scripts/qa/` | Optional Playwright driver for the app, against a throwaway profile in `/tmp/serra-qa` |
 | `docs/` | Configuration, knowledge interview and app notes |
