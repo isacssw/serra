@@ -26,14 +26,14 @@ Git worktree, and the answer, or a draft PR, comes back to the chat.</p>
   [ClickUp Chat](docs/clickup.md).
 - **Any agent.** T3 Code, Claude Code, Codex, OpenCode, Gemini CLI, any ACP agent, or eve on Vercel.
 - **Your machine, your logins.** Each job on your machine runs in a fresh Git worktree with your own GitHub and agent
-  sign-in. No API keys to hand over.
+  sign-in. No model API keys to hand over.
 - **Careful by default.** The default brief asks for draft PRs and never to merge, force-push or touch production.
   Change it in **Settings › Brief & policy**.
 - **Approve from anywhere.** Questions and approvals come as buttons in the chat (numbered replies in ClickUp). Tool
   approvals for your own requests also reach your other chats.
-- **A menubar app.** What needs you, what's running and what finished today.
+- **A menubar app.** Its Jobs screen shows what needs you, what's running and what finished today.
 - **It learns how you work.** A knowledge base every job reads. Nothing is added without your approval.
-- **Many bots, one app.** Each profile has its own chats, agent and knowledge, on your Mac or a Linux server.
+- **Many bots, one app.** Each profile has its own chats, agent and knowledge, on your Mac, or bot-only on a Linux server.
 
 Each engineer runs their own bot, on their own Mac, with their own GitHub login.
 
@@ -132,7 +132,7 @@ How ACP runs differ from T3 (restarts, steering, permissions, images): [docs/age
 ## Privacy and security
 
 - **Runs on your machine.** The bot, its worktrees, the knowledge base, job state and logs stay in the profile folder
-  on your Mac. Serra has no server of its own and listens on no port other machines can reach: each chat is an outgoing connection.
+  on your Mac. Serra has no server of its own and, on your Mac, listens on no port other machines can reach: each chat is an outgoing connection.
 - **What leaves it:** messages, replies, images and cards go through the chats you connect (Slack, Telegram, Discord,
   ClickUp). Each job goes to the agent you picked, which reads your repository and knowledge and sends what it needs to
   its model provider under your own sign-in. With eve on Vercel, each request and the profile's knowledge index go to
