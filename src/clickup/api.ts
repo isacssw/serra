@@ -1,8 +1,4 @@
 /**
- * ClickUp's REST API, as far as Serra uses it: plain `fetch` to `https://api.clickup.com`, JSON in and out. Chat is
- * ClickUp's v3 Chat API (marked experimental by ClickUp); who the token is and its workspaces come from v2. Every call
- * Serra makes is listed in `ClickUpApi`; tests run this same code over a fake `fetch` (`tests/fakes/clickup.ts`).
- *
  * The token is a ClickUp member's personal API token (`pk_…`). It travels only in the Authorization header (as is, no
  * `Bearer`), never in a URL, and no error from here carries it: ClickUp's HTTP status, or a fixed sentence.
  *
@@ -14,7 +10,6 @@ import { isRecord } from '../lib/guards.ts';
 
 const CLICKUP_API = 'https://api.clickup.com';
 
-/** ClickUp refused a call: its HTTP status. */
 class ClickUpError extends Error {
   readonly status: number;
   constructor(status: number, what: string) {
@@ -24,7 +19,6 @@ class ClickUpError extends Error {
   }
 }
 
-/** ClickUp couldn't be reached, or answered with something that isn't its API. Asking again may work. */
 class ClickUpUnreachable extends Error {
   constructor(what: string) {
     super(`Couldn't reach ClickUp (${what})`);
@@ -34,7 +28,6 @@ class ClickUpUnreachable extends Error {
 
 /** The token is wrong or was revoked: the owner connects again in the app, retrying won't help. */
 export const isBadToken = (error: unknown): boolean => error instanceof ClickUpError && error.status === 401;
-/** The message is gone (deleted). */
 export const isGone = (error: unknown): boolean => error instanceof ClickUpError && error.status === 404;
 
 interface ClickUpUser { id: string; username: string }
@@ -75,9 +68,7 @@ export interface ClickUpApi {
   messages(workspace: string, channel: string, limit: number, cursor?: string): Promise<Page<ClickUpMessage>>;
   /** A message's replies, newest first. */
   replies(workspace: string, message: string, limit: number, cursor?: string): Promise<Page<ClickUpMessage>>;
-  /** Posts a top-level message in a channel. */
   post(workspace: string, channel: string, markdown: string): Promise<{ id: string }>;
-  /** Posts a reply to a message, in its thread. */
   reply(workspace: string, message: string, markdown: string): Promise<{ id: string }>;
   edit(workspace: string, message: string, markdown: string): Promise<void>;
   remove(workspace: string, message: string): Promise<void>;
@@ -87,13 +78,11 @@ export interface ClickUpApi {
 
 export interface ClickUpApiOptions {
   fetch?: typeof fetch;
-  /** For waiting out a rate limit. Tests pass a fake one. */
   clock?: Pick<Clock, 'now' | 'setTimeout' | 'clearTimeout'>;
   /** Aborts calls in flight and waits (the connection stopping). */
   signal?: AbortSignal;
 }
 
-/** The longest a rate limit is waited out, whatever the reset says (a clock far off must not stall the bot). */
 const MAX_RATE_WAIT_MS = 65_000;
 
 const string = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : null);
@@ -174,7 +163,6 @@ export const createClickUpApi = (token: () => string, { fetch: fetchApi = fetch,
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch {
-      // `fetch`'s own message never reaches a log: the request is ClickUp's, and its headers hold the token.
       throw new ClickUpUnreachable(timeout.aborted ? 'timed out' : 'network');
     }
   };
@@ -251,7 +239,6 @@ export const createClickUpApi = (token: () => string, { fetch: fetchApi = fetch,
   };
 };
 
-/** A ClickUp member as its token describes it, and the workspaces it can reach. */
 export interface ClickUpMember extends ClickUpUser { workspaces: { id: string; name: string }[] }
 
 /**

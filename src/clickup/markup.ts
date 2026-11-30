@@ -1,9 +1,3 @@
-/**
- * The worker's Markdown as a ClickUp chat message. ClickUp's chat takes Markdown (`content_format: text/md`), so little
- * changes: links to anything but http(s) become plain text, `@everyone`-style words can't reach everyone, and a reply
- * longer than ClickUp's 40,000 characters is cut at a line and says the rest is in T3. Pure.
- */
-
 /** ClickUp's cap on a chat message's content. */
 export const MESSAGE_LIMIT = 40_000;
 
@@ -11,7 +5,6 @@ export const MESSAGE_LIMIT = 40_000;
 export const link = (url: string, label: string): string =>
   (/^https?:\/\/[^\s<>()]+$/.test(url) ? `[${label.replace(/[[\]]/g, '')}](${url})` : label);
 
-/** Markdown links to anything but http(s) (`javascript:`, `file:`) as their label. */
 const safeLinks = (markdown: string): string =>
   markdown.replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (match, label: string, url: string) => (/^<?https?:\/\//.test(url) ? match : label));
 

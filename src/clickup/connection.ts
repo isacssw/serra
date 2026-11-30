@@ -3,14 +3,6 @@
  * personal API token of a ClickUp member the owner made for it, and everything it posts shows as that member. Its
  * chat API has no webhooks or socket either, so Serra polls (`poller.ts`) every few seconds, over outbound HTTPS only:
  * nothing listens on this machine and no server is needed.
- *
- * It signs in with `/v2/user`, hands the daemon each new message (`incoming.ts`), pairs the owner with the app's
- * one-time code (sent to Serra's member in a DM), and puts ⏳ on a request held for an update.
- *
- * Messages for one channel are handled in order; different channels don't wait for each other. A tick that fails is
- * tried again with a growing pause, and the app sees ClickUp as down after two failures in a row. A token ClickUp
- * refuses stops it for good, with the fix in the log, until the owner connects again and the bot restarts. Either way
- * the rest of the bot, other chats included, keeps working.
  */
 import type { ChatConnection, ConnectionState, Inbound } from '../chat/connection.ts';
 import type { ChatAdapter } from '../chat/deliver.ts';
@@ -30,7 +22,6 @@ export interface ClickUpConnectionOptions {
   /** Serra's member's personal API token, read on first use. */
   token: () => string;
   profileDir: string;
-  /** The workspace whose chat Serra reads. */
   workspaceId: string;
   /** The owner's ClickUp user ID and their DM with Serra's member, when already paired. */
   ownerId?: string;
@@ -42,7 +33,6 @@ export interface ClickUpConnectionOptions {
   bot?: { id: string; username: string };
   logger: Logger;
   clock: Clock;
-  /** ClickUp's API over this `fetch`. Tests pass a fake one. */
   fetch?: typeof fetch;
   api?: ClickUpApi;
   /** How often a tick runs, and the most requests it makes. */
@@ -85,7 +75,6 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
 
   let stopped = false;
   let loop: Promise<void> = Promise.resolve();
-  /** Each channel's messages, in order. */
   const queues = new Map<string, Promise<void>>();
   const inOrder = (key: string, work: () => Promise<void>): void => {
     const next = (queues.get(key) ?? Promise.resolve()).then(work).catch((error: unknown) => logger.error(`ClickUp message failed: ${errorMessage(error)}`));
@@ -93,7 +82,6 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
     void next.finally(() => { if (queues.get(key) === next) queues.delete(key); });
   };
 
-  /** A fixed line from Serra (pairing, a copy's hint), never the worker's words: in the DM, or in a thread. */
   const say = async (where: { channel: string } | { thread: string }, text: string): Promise<void> => {
     const sent = 'thread' in where ? api.reply(workspace, where.thread, text) : api.post(workspace, where.channel, text);
     await sent.then(() => {}, (error: unknown) => logger.warn(`Couldn't answer on ClickUp: ${errorMessage(error)}`));
@@ -121,7 +109,6 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
   const handle = (polled: Polled, inbound: Inbound): void => {
     const { channel, message } = polled;
     if (polled.kind === 'reply' && polled.copy) {
-      // A reply on a copy of an approval: the answer it names, as a press would give it. Whose it is, the core checks.
       const { copy, thread } = polled;
       const index = copyAnswer(message.content, copy.labels);
       if (index === null) { inOrder(channel, () => say({ thread }, PICK_ONE)); return; }
@@ -135,7 +122,6 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
       return;
     }
     const { msg } = translated;
-    // Its thread is read for replies from now on, from the message's own time; the core decides whether it owns it.
     poller.track(msg.threadTs, channel, { since: message.date, now: clock.now() });
     inOrder(channel, () => inbound.message(msg));
   };
@@ -168,7 +154,6 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
           return;
         }
         failures += 1;
-        // One failed tick can be a blip; two in a row, the app shows ClickUp as down.
         if (failures >= 2) report('disconnected');
         logger.warn(`ClickUp: ${errorMessage(error)}. Trying again.`);
         await pause(Math.min(retryMs * 2 ** (failures - 1), 60_000));
@@ -190,7 +175,6 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
         logger.warn(`ClickUp isn't reachable yet (${errorMessage(error)}); Serra keeps trying. Your other chats work meanwhile.`);
         report('disconnected');
       }
-      // The workspace's members, so the worker reads names: best effort.
       try {
         const found = (await api.workspaces()).find((each) => each.id === workspace);
         for (const member of found?.members ?? []) names.set(clickupId(member.id), member.username);
@@ -213,7 +197,6 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
       report('disconnected');
     },
 
-    // A state known already (a failed sign-in in identify) is told at once, so the daemon doesn't miss it.
     watch(listener) { listeners.push(listener); if (state !== null) listener(state); },
 
     async hold(ref, on) {
@@ -222,7 +205,6 @@ export const createClickUpConnection = (options: ClickUpConnectionOptions): Chat
 
     saw() {},
 
-    /** The owner's DM with Serra's member, where they paired: theirs alone. */
     ownerSpace: async () => (owner === null ? null : clickupId(owner.dm)),
   };
   return { connection, writer };

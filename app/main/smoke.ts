@@ -1143,7 +1143,6 @@ const runChannelsChecks = async (window: BrowserWindow): Promise<string[]> => {
       setDiscord(null);
       discordUp = false;
       server.refresh();
-      // ClickUp: off, Connect refusing a Telegram token, waiting for the owner (the code to DM), connected.
       setClickUp(null);
       clickupUp = false;
       server.refresh();

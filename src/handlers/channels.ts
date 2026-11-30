@@ -6,11 +6,6 @@
 // Discord the same way: the token is checked with Discord (`/users/@me`, and `/applications/@me` for the Message
 // Content intent, which must be on), kept like Telegram's, and `channels.discord` names the bot. The owner adds the bot
 // to a server with the invite link and DMs it the one-time code (`src/chat/pairing.ts`).
-//
-// ClickUp has no bots: the token is the personal API token of a ClickUp member the owner made for Serra. It is checked
-// with ClickUp (`/v2/user`, `/v2/team`), kept like the others, and `channels.clickup` names the member and the
-// workspace whose chat it reads. A token that reaches several workspaces needs one chosen first: nothing is saved
-// until then. The owner then DMs the member the one-time code in ClickUp.
 import { readProfileFile } from '../config.ts';
 import type { ChannelsView, ClickUpView, DiscordView, SecretName, SecretSource } from '../contracts.ts';
 import { clickUpWhoAmI, type ClickUpMember } from '../clickup/api.ts';
@@ -44,7 +39,6 @@ export interface ChannelsHandlerOptions extends SecretOptions {
   getMe?: (token: string) => Promise<TelegramBot>;
   /** Discord's answer about a token. Tests answer it themselves. */
   whoAmI?: (token: string) => Promise<DiscordBot>;
-  /** ClickUp's answer about a token. Tests answer it themselves. */
   clickUpWhoAmI?: (token: string) => Promise<ClickUpMember>;
 }
 
@@ -101,7 +95,6 @@ const keepToken = async <T>(dir: string, name: SecretName, value: string, ask: (
   return answer;
 };
 
-/** ClickUp's answer as the owner reads it: a refused token says so, anything else is a failed check. */
 const askedClickUp = async (whoAmI: (token: string) => Promise<ClickUpMember>, token: string): Promise<ClickUpMember> => {
   try { return await whoAmI(token); }
   catch (error) {
@@ -110,7 +103,6 @@ const askedClickUp = async (whoAmI: (token: string) => Promise<ClickUpMember>, t
   }
 };
 
-/** The token reaches several workspaces and none was chosen: nothing is kept, and Connect asks which. */
 class ChooseWorkspace extends Error {
   readonly workspaces: { id: string; name: string }[];
   constructor(workspaces: { id: string; name: string }[]) {
@@ -119,7 +111,6 @@ class ChooseWorkspace extends Error {
   }
 }
 
-/** A member's name as the profile keeps it: only what can't read as markup. */
 const memberName = (username: string): string => username.replace(/[^\p{L}\p{N}_. '’-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Serra';
 
 /** Telegram's answer as the owner reads it: a refused token says so, anything else is a failed check. */
@@ -225,10 +216,7 @@ export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerO
           if (!chosen) throw new ChooseWorkspace(who.workspaces);
           return { member: who, workspace: chosen };
         }, options);
-        // Recorded as checked: ClickUp just accepted it.
         await checkSecret(dir, CLICKUP_TOKEN, { ...options, verify: async () => ({}) }).catch(() => {});
-        // Reconnecting the same member in the same workspace keeps its owner and where Serra read up to; anything else
-        // pairs again and starts reading from now, so nothing said meanwhile is taken as new.
         const before = readProfileFile(dir).channels?.clickup;
         if (before?.bot.id !== member.id || before.workspaceId !== workspace.id) forgetPolling(dir);
         updateChannel(dir, 'clickup', (current) => ({
@@ -248,7 +236,6 @@ export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerO
       const dir = context.profileDir();
       updateChannel(dir, 'clickup', () => null);
       clearChatPairing(dir, 'clickup');
-      // Connected again later, Serra reads from then on: what was said while it was off isn't taken as new.
       forgetPolling(dir);
       await setSecret(dir, CLICKUP_TOKEN, { kind: 'env' }, undefined, options).catch(() => {});
       return channelsView(dir);

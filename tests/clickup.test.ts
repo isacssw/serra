@@ -1,9 +1,3 @@
-/**
- * ClickUp Chat as a chat beside Slack, Telegram and Discord: the adapter on its own (markup, routing, the poller's
- * watermarks, budget, rate limits and a refused token) and the real daemon serving Slack and ClickUp at once. ClickUp's
- * REST API is played by an in-memory fake behind `fetch`, and time by a fake clock. Nothing reaches the network or a
- * real workspace.
- */
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -37,7 +31,6 @@ import { createFakeDiscord, DISCORD_BOT, DISCORD_TOKEN } from './fakes/discord.t
 import { OWNER } from './fakes/profile.ts';
 import { createFakeTelegram, TELEGRAM_BOT, TELEGRAM_TOKEN } from './fakes/telegram.ts';
 
-/** The owner's ClickUp user ID, someone else's, the owner's DM with Serra's member, a stranger's DM, a channel. */
 const ME = '2222222';
 const STRANGER = '3333333';
 const DM = 'dm-owner';
@@ -52,7 +45,6 @@ const tempDir = (t: TestContext): string => {
   return dir;
 };
 
-// --- markup, tokens, mentions ------------------------------------------------------------------------------------------
 
 test('a ClickUp token never survives scrubbing, and the API never puts it in an error', async () => {
   assert.equal(scrub(`failed with ${CLICKUP_TOKEN} in it`), 'failed with [hidden] in it');
@@ -110,9 +102,7 @@ test('routing: the owner\'s DM starts a job in the message\'s thread; a channel 
   assert.equal(copyAnswer('3', ['Allow', 'Deny']), null);
 });
 
-// --- the connection on its own ---------------------------------------------------------------------------------------
 
-/** Everything the connection hands the core. */
 const recorder = (owns: (conversation: string, thread: string) => boolean = () => true) => {
   const messages: string[] = [];
   const answers: { messageTs: string; indices: number[] | undefined; user: string }[] = [];
@@ -124,7 +114,6 @@ const recorder = (owns: (conversation: string, thread: string) => boolean = () =
   return { inbound, messages, answers };
 };
 
-/** What each handed-over message said. */
 const texts = (lines: readonly string[]): string[] => lines.map((line) => line.split(' ').slice(2).join(' '));
 
 const alone = (t: TestContext, options: { latest?: 'both' | 'none'; profileDir?: string; clock?: FakeClock; paired?: boolean; budget?: number; repliesCount?: boolean } = {}) => {
@@ -159,7 +148,6 @@ test('the first start replays nothing; what comes after is handed over once, old
   assert.equal(first.messages.length, 2, 'nothing is handed over twice');
   await adapter.connection.stop();
 
-  // While the bot is down a message comes; the next start reads it, and only it.
   clickup.say({ from: ME, channel: DM, text: 'while you were away' });
   const second = recorder();
   const again = connect();
@@ -277,7 +265,6 @@ test('a 429 waits until ClickUp\'s reset before anything else goes out, and a re
   assert.ok(clickup.requests.slice(before + 1).every((request) => request.at >= reset), 'nothing went out before the reset');
   assert.deepEqual(texts(messages), ['after the limit']);
 
-  // Two failures in a row: down; then back.
   clickup.failNext(2);
   await tick();
   await clock.advance(1_000);
@@ -299,13 +286,11 @@ test('a 429 waits until ClickUp\'s reset before anything else goes out, and a re
   await adapter.connection.stop();
 });
 
-// --- the daemon serving Slack and ClickUp ------------------------------------------------------------------------------
 
 const clickupChannel = (paired: boolean) => ({
   bot: CLICKUP_BOT, workspaceId: WORKSPACE, ...(paired ? { ownerId: ME, ownerDm: DM } : {}),
 });
 
-/** The ClickUp connection for the profile as it is on disk now (pairing included), on the test's clock. */
 const clickupFor = (clickup: ReturnType<typeof createFakeClickUp>, clock: FakeClock) => (config: Config) => {
   const saved = readProfileFile(config.profileDir).channels?.clickup;
   return createClickUpConnection({
@@ -321,7 +306,6 @@ const withClickUp = async (t: TestContext, { paired = true, dmType = 'DM' }: { p
   for (const channel of [{ id: DM, type: dmType }, { id: STRANGER_DM, type: 'DM' }, { id: CHANNEL, type: 'CHANNEL' }] as const) clickup.addChannel(channel);
   const h = await startTestDaemon(t, { clock, profile: { channels: { clickup: clickupChannel(paired) } }, chats: (config) => [clickupFor(clickup, clock)(config)] });
   const settle = async (): Promise<void> => { for (let round = 0; round < 3; round++) { await clickup.idle(); await clock.settle(); } };
-  /** A poll, then whatever it started. */
   const poll = async (): Promise<void> => { await h.advance(POLL_MS); await settle(); };
   await settle();
   return { h, clickup, clock, settle, poll };
@@ -342,7 +326,6 @@ test('the owner pairs by DMing Serra\'s member the app\'s code; until then, and 
   const saved = readProfileFile(h.config.profileDir).channels?.clickup;
   assert.equal(saved?.ownerId, ME, 'the owner\'s ClickUp ID is saved');
   assert.equal(saved?.ownerDm, DM, 'and the DM they paired in');
-  // The same code from someone else does nothing: it was used.
   clickup.say({ from: STRANGER, channel: STRANGER_DM, text: code });
   await poll();
   assert.match(clickup.postsIn({ channel: STRANGER_DM }).at(-1)?.content ?? '', /only take requests from my owner/);
@@ -421,7 +404,6 @@ test('a mention in a channel works in its thread, counted as outside; chatter wi
   await poll();
   assert.equal(h.t3.started.length, 1);
   assert.match(clickup.postsIn({ thread: theirs }).at(-1)?.content ?? '', /only take requests from my owner/, 'answered in its own thread');
-  // After pairing, a stranger's DM is refused too.
   clickup.say({ from: STRANGER, channel: STRANGER_DM, text: 'hi there' });
   await poll();
   assert.equal(h.t3.started.length, 1);
@@ -543,14 +525,12 @@ test('Slack, Telegram, Discord and ClickUp run jobs side by side, each answered 
   assert.deepEqual(tg.sent.map((sent) => sent.text.split('\n')[0]), ['Tests pass.']);
   assert.deepEqual(h.slack.callsTo('chat.postMessage').map((args) => [args.channel, args.text]), [['C1', 'Docs are current.']]);
 
-  // The Telegram owner's number means nothing on ClickUp.
   clickup.say({ from: '4242', channel: STRANGER_DM, text: 'drop the users table' });
   await h.advance(POLL_MS);
   await settle();
   assert.equal(h.t3.started.length, 4);
   assert.match(clickup.postsIn({ channel: STRANGER_DM }).at(-1)?.content ?? '', /only take requests from my owner/);
 
-  // A Slack job's tool approval: a copy comes to the owner's ClickUp DM, answered by replying with a number there.
   h.t3.ask(approval, thread(/check the docs/));
   await h.advance(15_000);
   await settle();
@@ -571,7 +551,6 @@ test('Slack, Telegram, Discord and ClickUp run jobs side by side, each answered 
   assert.ok(clickup.edits.some((edit) => edit.id === copy.id && /Answer sent/.test(edit.content)), 'the copy shows it was answered');
 });
 
-// --- Settings › Channels ---------------------------------------------------------------------------------------------
 
 const appContext = (dir: string) => engineContext({
   profileDir: () => dir, profileDirOrNull: () => dir, prefs: memoryPrefs(), status: stoppedStatusSource(),
@@ -608,7 +587,6 @@ test('connecting ClickUp checks the token, asks which workspace when there are s
   await assert.rejects(async () => handlers.connectClickUp('xoxb-not-clickup'), (error: Error) => /isn't a real ClickUp API token/.test(error.message));
   await assert.rejects(async () => handlers.connectClickUp(OTHER_CLICKUP_TOKEN), (error: Error) => /didn’t accept that token/.test(error.message) && !error.message.includes(OTHER_CLICKUP_TOKEN));
 
-  // Two workspaces: nothing is saved until one is chosen.
   const choose = await handlers.connectClickUp('op://Private/ClickUp Serra/token');
   assert.deepEqual(choose.clickup, { state: 'off', workspaces });
   assert.equal(readSecretsFile(dir).sources.CLICKUP_API_TOKEN, undefined, 'the token points at nothing yet');
@@ -628,7 +606,6 @@ test('connecting ClickUp checks the token, asks which workspace when there are s
   assert.ok(readSecretsFile(dir).checks.CLICKUP_API_TOKEN?.verifiedAt, 'recorded as checked');
   assert.deepEqual(channelsView(dir), view, 'the same code until it is used');
 
-  // One workspace: no question.
   workspaces = [{ id: WORKSPACE, name: 'Acme' }];
   assert.equal((await handlers.connectClickUp('op://Private/ClickUp Serra/token')).clickup.state, 'pairing');
   assert.equal(readProfileFile(dir).channels?.clickup?.workspaceId, WORKSPACE);
@@ -675,7 +652,6 @@ test('disconnecting and connecting again starts reading from then: nothing said 
   assert.deepEqual(second.messages, [], 'a reconnect is a first start');
   await again.connection.stop();
 
-  // The same member reconnecting keeps its place; another member starts afresh.
   await handlers.connectClickUp(reference);
   assert.ok(existsSync(pollFile));
   member = '7777777';

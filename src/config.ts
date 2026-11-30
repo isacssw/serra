@@ -88,7 +88,6 @@ const TELEGRAM_ID = /^\d{1,20}$/;
 /** ClickUp's user IDs are numbers; workspace and chat channel IDs are kept to letters, digits, `-` and `_`. */
 const CLICKUP_USER = /^\d{1,20}$/;
 const CLICKUP_ID = /^[A-Za-z0-9_-]{1,64}$/;
-/** A ClickUp member's name: letters, digits, spaces and a little punctuation; nothing that reads as markup. */
 const CLICKUP_USERNAME = /^[\p{L}\p{N}_. '’-]{1,64}$/u;
 const SNOWFLAKE = /^\d{15,21}$/;
 /** A Discord username as Discord allows it, plus legacy bot names with spaces; nothing that reads as markup. */

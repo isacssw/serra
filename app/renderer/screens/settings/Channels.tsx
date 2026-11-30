@@ -73,7 +73,6 @@ const ConnectDialog = ({ chat, onClose, onConnected }: { chat: Chat | null; onCl
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** ClickUp: the workspaces the token reaches, when it reaches several, and the one chosen. */
   const [workspaces, setWorkspaces] = useState<{ id: string; name: string }[] | null>(null);
   const [workspace, setWorkspace] = useState('');
   useEffect(() => { if (open) { setToken(''); setTried(false); setError(null); setWorkspaces(null); setWorkspace(''); } }, [open]);
@@ -88,7 +87,6 @@ const ConnectDialog = ({ chat, onClose, onConnected }: { chat: Chat | null; onCl
       const view = await ask.connect(token, workspaces && workspace ? workspace : undefined);
       if (!view) return;
       if (view.clickup.state === 'off' && view.clickup.workspaces) {
-        // The token reaches several workspaces: nothing was saved yet. Pick one, then Connect again.
         setWorkspaces(view.clickup.workspaces);
         setWorkspace(view.clickup.workspaces[0]?.id ?? '');
         return;

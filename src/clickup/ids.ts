@@ -1,4 +1,3 @@
-/** ClickUp's IDs as the core keeps them: `clickup:<id>` for a channel or a member (`src/chat/connection.ts`). */
 import { chatId, rawId } from '../chat/connection.ts';
 
 export const CLICKUP = 'clickup';

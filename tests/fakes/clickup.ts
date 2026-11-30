@@ -1,16 +1,10 @@
 /**
- * ClickUp's REST API in memory, behind a `fetch`: the real `createClickUpApi` talks to it, so a test runs Serra's own
- * HTTP calls and its polling. People write with `say` (top level, or as a reply); every message, edit, reaction and
- * request the bot makes is recorded, with the time it was made, so a test can count requests per tick and minute.
- *
  * Nothing here reaches the network or a real workspace. The token is a fixture value built from its parts, so no
  * secret scanner reads it as a real one; the IDs are made up.
  */
 
-/** A token-shaped fixture, built from its parts. */
 const fixtureToken = (user: string, fill: string): string => ['pk', user, `FIXTUREVALUECLICKUP${fill.repeat(13)}`].join('_');
 export const CLICKUP_TOKEN = fixtureToken('1111111', '0');
-/** Another member's token: shaped right, but not the one the fake accepts. */
 export const OTHER_CLICKUP_TOKEN = fixtureToken('2222222', '1');
 export const CLICKUP_BOT = { id: '1111111', username: 'Serra' };
 export const WORKSPACE = '9000001';
@@ -39,7 +33,6 @@ export const createFakeClickUp = ({ token = CLICKUP_TOKEN, now, latest = 'both',
   const edits: { id: string; content: string }[] = [];
   const deleted: string[] = [];
   const reactions: { message: string; reaction: string; on: boolean }[] = [];
-  /** The next requests answered 429, until the window resets at this time (epoch ms). */
   let limited = 0;
   let resetAt = 0;
   let refused = false;
@@ -58,7 +51,6 @@ export const createFakeClickUp = ({ token = CLICKUP_TOKEN, now, latest = 'both',
     replies_count: [...messages.values()].filter((each) => each.parent_message === message.id).length, resolved: false,
     links: { reactions: '', replies: '', tagged_users: '' },
   });
-  /** Newest first, `limit` at a time from `cursor` (an offset). */
   const page = (items: Message[], query: URLSearchParams): Json => {
     const sorted = items.toSorted((a, b) => b.date - a.date || Number(b.id.slice(4)) - Number(a.id.slice(4)));
     const from = Number(query.get('cursor') ?? 0);
@@ -130,7 +122,6 @@ export const createFakeClickUp = ({ token = CLICKUP_TOKEN, now, latest = 'both',
     requests.push({ method, path: url.pathname, at: now(), auth });
     pending += 1;
     try {
-      // Answered on a later turn, as the network would.
       await new Promise((resolve) => setImmediate(resolve));
       if (refused || auth !== token) return fail(401, 'Token invalid');
       if (limited > 0) {
@@ -152,15 +143,12 @@ export const createFakeClickUp = ({ token = CLICKUP_TOKEN, now, latest = 'both',
       add({ user_id: from, content: text, date: at, channel, ...(replyTo ? { parent_message: replyTo } : {}) }).id,
     /** The next `count` requests get a 429 whose window resets at `at`. */
     rateLimit: (count: number, at: number) => { limited = count; resetAt = at; },
-    /** Every request from now is refused as a bad token. */
     refuseToken: () => { refused = true; },
-    /** The next `count` requests fail with a 500. */
     failNext: (count: number) => { failing = count; },
     /** The bot's own messages in a thread (or at the top of a channel), oldest first. */
     postsIn: (where: { channel?: string; thread?: string | null }) => posts.filter((post) => (where.channel === undefined || post.channel === where.channel) && (where.thread === undefined || post.thread === where.thread)),
     /** Lets every request in flight be answered. */
     idle: async (): Promise<void> => {
-      // Done once nothing has been in flight for a few turns in a row: a tick's next request follows the last one's answer.
       for (let round = 0, quiet = 0; round < 500 && quiet < 8; round++) {
         await new Promise((resolve) => setImmediate(resolve));
         quiet = pending > 0 ? 0 : quiet + 1;

@@ -1,11 +1,4 @@
 /**
- * ClickUp as a chat: the `ChatPort` the core calls freely and the `WorkerWriter` only `deliver` holds. Everything that
- * knows ClickUp's messages lives here: who can see a conversation, the copy of Serra's notices, Markdown, question
- * cards without buttons, and the 👀 and ⏳ reactions.
- *
- * Where things are. A conversation is a ClickUp chat channel (a channel, a DM or a group DM). A job's thread is the
- * reply thread of the message that started it: Serra answers there, and a reply there carries the job on.
- *
  * Who can see a conversation: the owner's DM with Serra's member is theirs alone; everything else counts as outside,
  * since ClickUp can't tell Serra who in a channel is on the owner's team.
  *
@@ -25,12 +18,9 @@ import { mentionsBot, withoutBotMention } from './incoming.ts';
 import { link, messageText } from './markup.ts';
 import type { Poller } from './poller.ts';
 
-/** How old an answer about who can see a conversation may be when worker words are written on it. */
 const CLEARED_TTL_MS = 60_000;
-/** How many earlier replies of a thread reach the worker. */
 const HISTORY = 50;
 
-/** What an upload answers: ClickUp's chat API takes no files, so the reply says so where the file would be. */
 export const NO_FILES = 'ClickUp chat can’t take files';
 
 type Logger = { warn(message: string): void; debug(message: string): void };
@@ -65,7 +55,6 @@ const noticeText = (notice: Notice): string => {
   }
 };
 
-/** What a question card asks for, by how it is answered. */
 const howToAnswer = (question: QuestionCard['questions'][number], copy: boolean): string => {
   const where = copy ? 'Reply to this message' : 'Reply in this thread';
   if (!question.options.length) return `${where} with your answer.`;
@@ -93,29 +82,23 @@ export interface ClickUpChatOptions {
 export const createClickUpChat = ({ api, workspace, store, botId, username, owner, names, poller, logger, clock }: ClickUpChatOptions): { chat: ChatPort; writer: WorkerWriter } => {
   const now = (): number => clock.now();
   const self = (): PersonId => clickupId(botId());
-  /** Never anyone's ID before pairing: a ClickUp user ID is a number. */
   const ownerId = (): PersonId => clickupId(owner()?.id ?? 'unpaired');
 
   const audienceOf = (target: Target): Audience => {
     const paired = owner();
     const conversation = clickupRaw(target.conversation);
-    // The DM the owner paired in, while ClickUp still lists it as a one-to-one DM: a channel it became (or one not
-    // listed yet) is outside.
     return paired !== null && conversation === paired.dm && poller.typeOf(conversation) === 'DM' ? 'owner' : 'external';
   };
 
-  /** Posts in a job's thread (as a reply to its first message), or in the conversation itself. Returns the message's ID. */
   const post = async (target: Target, content: string): Promise<string> => {
     const channel = clickupRaw(target.conversation);
     const sent = target.thread ? await api.reply(workspace, target.thread, content) : await api.post(workspace, channel, content);
-    // Serra's own post keeps its thread read for replies.
     if (target.thread) poller.track(target.thread, channel, { since: now(), now: now() });
     return sent.id;
   };
 
   const footer = (link_: string | null, notify: OwnerNotify): string => {
     const t3 = link_ ? link(link_, 'T3 thread') : 'T3 thread';
-    // The owner is named, never mentioned: nothing Serra posts notifies anyone by name.
     return `_${notify === 'cc' ? 'cc my owner · ' : ''}${t3}_`;
   };
   const replyText = (body: string, link_: string | null, notify: OwnerNotify): string =>
@@ -200,7 +183,6 @@ export const createClickUpChat = ({ api, workspace, store, botId, username, owne
         return null;
       }
     },
-    // ClickUp's chat API carries no attachments: nothing comes in with a message.
     receiveFiles: async () => '',
     // ClickUp gives a message no web link in its API.
     permalink: async () => null,
@@ -227,11 +209,9 @@ export const createClickUpChat = ({ api, workspace, store, botId, username, owne
       // A reaction ClickUp doesn't take (or one already there) is a 400: best effort, so it passes quietly.
       await api.react(workspace, ref.id, REACTIONS.seen, on).catch((error: unknown) => logger.debug(`👀 on ClickUp message ${ref.id} failed: ${errorMessage(error)}`));
     },
-    // ClickUp's chat has no typing indicator.
     setWorking: async () => {},
   };
 
-  /** A proof is for one conversation and a short while, as Slack's writer checks. */
   const check = (proof: Cleared, conversation = proof.target.conversation): void => {
     if (proof.target.conversation !== conversation) throw new Error(`Cleared for ${proof.target.conversation}, not ${conversation}`);
     if (now() - proof.at > CLEARED_TTL_MS) throw new Error(`Who can see ${conversation} was checked too long ago to post on`);
@@ -245,7 +225,6 @@ export const createClickUpChat = ({ api, workspace, store, botId, username, owne
       check(proof);
       const id = await post(proof.target, render(out));
       if (out.kind === 'reply' || out.kind === 'status') store.recordReply(out.runId, clickupRaw(proof.target.conversation), id);
-      // A copy of an approval is answered by a reply to it: its replies are read from now on.
       if (out.kind === 'question' && out.copyOf && !proof.target.thread) {
         const question = out.card.questions[out.card.index];
         poller.track(id, clickupRaw(proof.target.conversation), { since: now() - 5_000, now: now() }, { nonce: out.card.nonce, labels: question?.options.map((option) => option.label) ?? [] });
