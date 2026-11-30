@@ -29,8 +29,9 @@ Git worktree, and the answer, or a draft PR, comes back to the chat.</p>
   login and its own sign-in. No server to run and no API keys to hand over.
 - **Careful by default.** The default brief asks for **draft** PRs and never to merge, force-push or touch production.
   Change it in **Settings › Brief & policy**.
-- **Questions and approvals as buttons.** When the agent asks something, the chat gets a card. An approval for your own
-  request also reaches your private chat with the bot on your other chats; answer wherever you are.
+- **Questions and approvals in the chat.** When the agent asks something, the chat gets a card with buttons (in ClickUp,
+  a numbered list you reply to). An approval for your own request also reaches your private chat with the bot on your
+  other chats; answer wherever you are.
 - **Jobs in a menubar app.** What needs you, what's running and what finished today, with each run's messages, tool
   calls, images and PR, and a box to follow up.
 - **A knowledge base it learns.** Pages about you and how you work, which every job reads. Nothing is added without
@@ -50,7 +51,7 @@ This is the Mac app. To run only the bot on a Linux machine or server, without t
 | What | Why | Check |
 |---|---|---|
 | A Mac with Apple silicon | Only an `arm64` build is published. On Intel, [build it yourself](CONTRIBUTING.md#build-the-app). | Apple menu › About This Mac |
-| A coding agent, installed and signed in | One of the [agent backends](#agent-backends). Setup lists the ones it finds on this Mac. | `claude --version`, `codex --version`, … |
+| A coding agent, installed and signed in | One of the [agent backends](#agent-backends). Setup lists the ones it finds on this Mac. | `claude --version`, `codex --version`, `~/.t3/bin/t3 --help` |
 | Node.js 24+, or 22.18+ on the 22 line, with pnpm | The app builds and runs the background bot with your Node. | `node -v`, `pnpm -v` (`corepack enable pnpm` if missing) |
 | Git and the GitHub CLI, signed in | The agent commits, pushes and opens PRs as you. | `gh auth status` |
 | A chat for the bot | A Slack app you may create, a Telegram bot (@BotFather), a Discord bot, or a ClickUp member for Serra. | — |
@@ -135,7 +136,7 @@ How ACP runs differ from T3 (restarts, steering, permissions, images): [docs/age
 ## Privacy and security
 
 - **Runs on your machine.** The bot, its worktrees, the knowledge base, job state and logs stay in the profile folder
-  on your Mac. Serra has no server of its own and opens no port on your Mac: each chat is an outgoing connection.
+  on your Mac. Serra has no server of its own and listens on no port other machines can reach: each chat is an outgoing connection.
 - **What leaves it:** messages, replies, images and cards go through the chats you connect (Slack, Telegram, Discord,
   ClickUp). Each job goes to the agent you picked, which reads your repository and knowledge and sends what it needs to
   its model provider under your own sign-in. With eve on Vercel, each request and the profile's knowledge index go to
@@ -196,10 +197,10 @@ Most settings are in the app. Each bot has one private profile folder, `~/.local
 | Worker | The agent backend, model, branch names, and developer updates |
 | Alerts | Channels whose messages it investigates without a mention (`messageTriggers`) |
 | Brief & policy, Meetings | Its instructions, and meeting capture (off by default) |
-| Secrets, Tools | Where the Slack tokens are, and the MCP servers and CLIs jobs will have |
+| Secrets, Tools | Where the chat tokens are, and the MCP servers and CLIs jobs will have |
 | Profiles, Appearance, Updates, Diagnostics | The app itself: your bots' order and colours, and more |
 
-Other places: Slack tokens in the Keychain (service `dev.serra.<bot-id>`), the service at
+Other places: chat tokens in the Keychain (service `dev.serra.<bot-id>`), the service at
 `~/Library/LaunchAgents/dev.serra.<bot-id>.plist`, the app's preferences in
 `~/Library/Application Support/serra/prefs.json`, and the order and colours of your bots in
 `~/.local/share/serra/profiles.json` (written only once you change one). Every field and file: [docs/configuration.md](docs/configuration.md).
@@ -252,13 +253,14 @@ Start with **Settings › Diagnostics**.
 BOT=friday                                                  # your bot ID (the profile's folder name)
 launchctl bootout "gui/$(id -u)/dev.serra.$BOT"             # stop the background service
 rm -f "$HOME/Library/LaunchAgents/dev.serra.$BOT.plist"
-security delete-generic-password -s "dev.serra.$BOT" -a SLACK_BOT_TOKEN   # only if you used the Keychain
-security delete-generic-password -s "dev.serra.$BOT" -a SLACK_APP_TOKEN
+for TOKEN in SLACK_BOT_TOKEN SLACK_APP_TOKEN TELEGRAM_BOT_TOKEN DISCORD_BOT_TOKEN CLICKUP_API_TOKEN; do
+  security delete-generic-password -s "dev.serra.$BOT" -a "$TOKEN"         # tokens kept in the Keychain
+done
 rm -rf "$HOME/.local/share/serra/$BOT"                      # the profile: settings, knowledge, state
 ```
 
-Then quit Serra (⌘Q), move it to the Trash, remove `~/Library/Application Support/serra/`, and delete the Slack app at
-[api.slack.com/apps](https://api.slack.com/apps). If you set `serviceLabel` in `profile.json`, use it instead of
+Then quit Serra (⌘Q), move it to the Trash, remove `~/Library/Application Support/serra/`, and delete the Slack app
+([api.slack.com/apps](https://api.slack.com/apps)) or the chat bots you made for it. If you set `serviceLabel` in `profile.json`, use it instead of
 `dev.serra.$BOT`. Worktrees stay behind: `git worktree list`, then `git worktree remove <path>` (ACP jobs make theirs
 under `~/.serra/worktrees/`).
 
