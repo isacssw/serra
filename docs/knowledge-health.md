@@ -55,6 +55,10 @@ Each item names its pages and opens them in Pages. The usual fixes:
 
 Proposals also says when a new proposal repeats a page you already have, or changes a rule on it ("On the page" / "Proposed"). **Merge into it…** then starts from the page with the old rule swapped for the new one, the old one under `## Replaced`, and anything else the proposal adds kept.
 
+A note whose header leaves out `type`, `description` or `written` is reviewed with them filled in, and the review says which ("Serra filled in: …"). The description comes from the note's first line and is what the index shows, so read it before approving; to change it, edit the file in `knowledge/proposals/` first. A note that reads like an off-limits rule gets no type, so it is refused until its file says `type: offlimits` (or another type). A rewrite of a page keeps that page's `type` and `description`, even when the note had others (the review says so; edit the page to change them; a note that makes a page off-limits does change its type, and the weekly review may change both). Serra changes no other field the note has, never adds `sources`, and still refuses a note with no header. Who may hear the page is still your choice in the review.
+
+A note from a chat thread that someone besides you wrote in, earlier or later, names them in the review, and approving or merging it asks you a second time: Serra can't tell whose words the bot wrote down. A teammate's words that you repeat or paste yourself look like yours, so still read the note.
+
 ## What replies used
 
 The brief asks the worker to end a reply with one line naming the pages it used, and another naming anything it needed that no page says. Serra takes that line out before anything is posted and records it, for every T3 provider, since it's plain text in the reply. **Used in replies** shows the share of replies in the last 30 days that used knowledge, the pages used most, and, after ten replies, the pages none used. A task started in the app shows that line in its T3 thread, since Serra doesn't post those replies.

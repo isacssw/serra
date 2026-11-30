@@ -74,7 +74,7 @@ export const createSlackConnection = (options: SlackConnectionOptions): ChatAdap
   let botUserId = '';
   let botId = '';
   const { chat, writer, sawDm, sawOwnerWrite, ownerDm } = createSlackChat({
-    client, owner, botUserId: () => botUserId, botToken, profileDir, logger, clock, ...(options.receive ? { receive: options.receive } : {}),
+    client, owner, botUserId: () => botUserId, botId: () => botId, botToken, profileDir, logger, clock, ...(options.receive ? { receive: options.receive } : {}),
   });
 
   const meetings: MeetingSeam = {

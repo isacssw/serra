@@ -8,7 +8,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
   changeSummary, dateLabel, defaultFolder, diffRows, diffStats, folderLabel, folderOf, groupByDate, nextSelection, pendingLabel, proposalBody, proposalTitle,
-  withoutTarget,
+  withoutTarget, filledLine, keptLine, othersConfirmText, sourceLine,
 } from '../app/renderer/screens/proposals.logic.ts';
 import type { Proposal } from '../src/contracts.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
@@ -210,6 +210,7 @@ test('the merge dialog starts from the proposal as a page, or from its text unde
   const proposal = '---\ntype: preference\ndescription: Releases\ntarget: owner/role.md\nverified: no\n---\n# Robin\n\n- Ship on Tuesday.\n';
   assert.equal(withoutTarget(proposal), '---\ntype: preference\ndescription: Releases\nverified: no\n---\n# Robin\n\n- Ship on Tuesday.\n');
   assert.equal(proposalBody(proposal), '# Robin\n\n- Ship on Tuesday.');
+  assert.equal(withoutTarget('---\ntype: preference\ntarget: owner/role.md\n---\nShip.\n'), '---\ntype: preference\n---\nShip.\n', 'a last header line goes too');
 });
 
 test('a rule that only moved shows as moved, never as deleted and added', () => {
@@ -227,4 +228,22 @@ test('a proposal reads as what it adds, replaces and drops, not as a diff', () =
     { kind: 'removes', text: 'Old habit.' },
   ]);
   assert.deepEqual(changeSummary(null, '# New\n\n- One rule.\n'), [{ kind: 'adds', text: 'One rule.' }]);
+});
+
+test('the review says which header fields Serra filled in, and nothing when it filled none', () => {
+  assert.equal(filledLine(undefined), null);
+  assert.equal(filledLine([{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }]),
+    'Serra filled in what the note left out: type note (an ordinary page, not off-limits) · description “Release notes” (how the bot finds this page) · date 2026-11-18');
+});
+
+test('the review says what a rewrite had where the page kept its own value', () => {
+  assert.equal(keptLine(undefined), null);
+  assert.equal(keptLine([{ key: 'description', value: 'Releases only' }]),
+    'The page keeps its own description. The note had description “Releases only”. To change it, edit the page after approving.');
+});
+
+test('a note from a thread others wrote in names them, and asks again before approving', () => {
+  assert.deepEqual(sourceLine({ who: 'Alex (your owner)', owner: true, via: 'slack', others: ['Sam'] }), { text: 'From your Slack thread, where Sam also wrote', careful: true });
+  assert.deepEqual(sourceLine({ who: 'Sam', owner: false, via: 'slack', others: ['Priya'] }), { text: 'From Sam\u2019s thread, where Priya also wrote', careful: true });
+  assert.match(othersConfirmText('Sam'), /^Sam wrote in the thread/);
 });

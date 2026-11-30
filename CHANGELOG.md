@@ -4,7 +4,10 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
-- **ClickUp Chat:** talk to your bot from ClickUp. ClickUp has no bots, so make a ClickUp member for Serra, then **Settings › Channels** › ClickUp › **Connect** and paste that member's API token (kept in the Keychain, or a 1Password reference); pick the workspace if it is in several. DM the member the code shown to make it yours. DM it for private jobs, or mention it in a channel and it answers in the message's thread; reply there to follow up, and answer questions and approvals by replying with the number. ClickUp's chat API is experimental and has no push, so Serra checks for messages every 10 seconds, within ClickUp's rate limit. No buttons or files there. Owner only for now. See `docs/clickup.md`.
+- Added: **ClickUp Chat:** talk to your bot from ClickUp. ClickUp has no bots, so make a ClickUp member for Serra, then **Settings › Channels** › ClickUp › **Connect** and paste that member's API token (kept in the Keychain, or a 1Password reference); pick the workspace if it is in several. DM the member the code shown to make it yours. DM it for private jobs, or mention it in a channel and it answers in the message's thread; reply there to follow up, and answer questions and approvals by replying with the number. ClickUp's chat API is experimental and has no push, so Serra checks for messages every 10 seconds, within ClickUp's rate limit. No buttons or files there. Owner only for now. See `docs/clickup.md`.
+- Changed: a note from a chat thread that someone besides you wrote in now names them and asks you to confirm a second time before it is approved, since it may hold their words rather than yours.
+- Changed: when your bot rewrites a page, the page keeps its own `type` and `description`, so adding one rule no longer narrows what the page says it is about. The review shows what the note had instead.
+- Fixed: a note your bot wrote without `type`, `description` or `written` in its header could not be approved. Serra now fills those in for review, says which it filled, and never adds sources or changes who may hear the page. The brief for new profiles also names the header fields; a profile's existing brief keeps its own text.
 
 ## 0.1.0-alpha.10 (2026-11-29)
 

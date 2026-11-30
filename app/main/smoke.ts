@@ -342,7 +342,19 @@ const wordsScript = `(() => {
 /** The least contrast text may have with what is behind it (WCAG AA for normal text). */
 const MIN_CONTRAST = 4.5;
 
-interface ContrastReport { route: string; checked: number; low: { text: string; ratio: number; color: string; background: string }[] }
+interface ContrastReport {
+  route: string;
+  checked: number;
+  low: { text: string; ratio: number; color: string; background: string }[];
+  /** Texts left out, by reason, so a read that finds none says which filter took them. */
+  skipped: Record<'box' | 'hidden' | 'disabled' | 'faded', number>;
+  /** On a read that finds no text: where the window was and what its dialogs were doing. */
+  state?: unknown;
+}
+
+/** The failure for a read that found no text, with why, so a one-off on CI can be explained from its log. */
+const noText = (theme: string, name: string, report: ContrastReport): string =>
+  `${theme}: no text found on ${name} (skipped ${JSON.stringify(report.skipped)}, state ${JSON.stringify(report.state)})`;
 
 /**
  * Opens one screen and measures every visible bit of text against the colours behind it (alpha layers composited,
@@ -382,6 +394,9 @@ const contrastScript = (route: string, scopes = '[data-serra-sidebar], [data-ser
   const seen = new Set();
   const low = [];
   let checked = 0;
+  const skipped = { box: 0, hidden: 0, disabled: 0, faded: 0 };
+  const fadedBy = [];
+  const animations = (node) => node.getAnimations().map((a) => a.animationName + ' ' + a.playState + ' at ' + Math.round(Number(a.currentTime ?? -1)) + 'ms');
   for (const scope of document.querySelectorAll('${scopes}')) {
     const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
@@ -390,8 +405,16 @@ const contrastScript = (route: string, scopes = '[data-serra-sidebar], [data-ser
       seen.add(el);
       const box = el.getBoundingClientRect();
       const style = getComputedStyle(el);
-      if (box.width <= 1 || box.height <= 1 || style.visibility === 'hidden') continue;
-      if (el.closest(':disabled, [aria-disabled="true"]') || faded(el)) continue;
+      if (box.width <= 1 || box.height <= 1) { skipped.box += 1; continue; }
+      if (style.visibility === 'hidden') { skipped.hidden += 1; continue; }
+      if (el.closest(':disabled, [aria-disabled="true"]')) { skipped.disabled += 1; continue; }
+      if (faded(el)) {
+        skipped.faded += 1;
+        let node = el;
+        while (Number(getComputedStyle(node).opacity) >= 1) node = node.parentElement;
+        if (fadedBy.length < 3) fadedBy.push({ tag: node.tagName, opacity: getComputedStyle(node).opacity, animations: animations(node) });
+        continue;
+      }
       const background = behind(el);
       const color = over(rgba(style.color), background);
       const value = ratio(color, background);
@@ -399,7 +422,12 @@ const contrastScript = (route: string, scopes = '[data-serra-sidebar], [data-ser
       if (value < ${MIN_CONTRAST}) low.push({ text: text.textContent.trim().slice(0, 40), ratio: Math.round(value * 100) / 100, color: hex(color), background: hex(background) });
     }
   }
-  return { route: '${route}', checked, low };
+  const state = checked > 0 ? undefined : {
+    hash: location.hash, scopes: document.querySelectorAll('${scopes}').length, visibility: document.visibilityState, focused: document.hasFocus(),
+    h1: document.querySelector('[data-serra-main] h1')?.textContent ?? null, fadedBy,
+    dialogs: [...document.querySelectorAll('dialog')].map((d) => ({ open: d.open, title: d.querySelector('h2')?.textContent ?? null, opacity: getComputedStyle(d).opacity, animations: animations(d) })),
+  };
+  return { route: '${route}', checked, low, skipped, state };
 })()`;
 
 /** The screens the contrast check visits: every sidebar item but Diagnostics (its checks reach T3, GitHub, Slack). */
@@ -473,7 +501,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
             writeFileSync(join(shots, `${theme}-${route}-end.png`), (await window.webContents.capturePage()).toPNG());
           }
         }
-        if (report.checked === 0) failures.push(`${theme}: no text found on ${route}`);
+        if (report.checked === 0) failures.push(noText(theme, route, report));
         for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${route} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
       }
       const setupPass = async (hashes: string[], tag: string): Promise<void> => {
@@ -482,7 +510,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
           const name = `${tag}${hash.slice(2).replaceAll('/', '-')}`;
           reports.push({ ...report, route: name });
           if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), (await window.webContents.capturePage()).toPNG());
-          if (report.checked === 0) failures.push(`${theme}: no text found on ${name}`);
+          if (report.checked === 0) failures.push(noText(theme, name, report));
           for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${name} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
         }
       };
@@ -504,7 +532,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         const name = `add-${step}`;
         reports.push({ ...report, route: name });
         if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), (await window.webContents.capturePage()).toPNG());
-        if (report.checked === 0) failures.push(`${theme}: no text found on ${name}`);
+        if (report.checked === 0) failures.push(noText(theme, name, report));
         for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${name} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
         await run(`(async () => { document.querySelector('dialog[open] button[aria-label="Close"]')?.click(); await new Promise((r) => setTimeout(r, 200)); })()`);
       }
@@ -517,7 +545,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         const report = await run<ContrastReport>(contrastScript(hash, scope));
         reports.push({ ...report, route: name });
         if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), (await window.webContents.capturePage()).toPNG());
-        if (report.checked === 0) failures.push(`${theme}: no text found on ${name}`);
+        if (report.checked === 0) failures.push(noText(theme, name, report));
         for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${name} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
       };
       const type = `const type = (input, value) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); };

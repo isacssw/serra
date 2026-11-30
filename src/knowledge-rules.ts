@@ -1,7 +1,7 @@
 // The rules a knowledge page must follow, as pure functions with no Node imports. The service (`knowledge.ts`), the
 // proposals queue, `pnpm knowledge` and the app's page editor all use these, so the editor blocks a save with exactly
 // the message the service would refuse it with.
-import type { PageBadge } from './contracts.ts';
+import type { PageBadge, ProposalSource } from './contracts.ts';
 
 /** The index rides in every brief, so its size is a cost every job pays. */
 export const INDEX_MAX_LINES = 60;
@@ -144,4 +144,88 @@ export const setHeaderField = (text: string, key: string, value: string): string
     kept.splice(HEADER_ORDER.includes(key) && after !== -1 ? after + 1 : kept.length, 0, `${key}: ${value}`);
   } else kept[kept.indexOf(lines[index]!)] = `${key}: ${value}`;
   return `---\n${kept.join('\n')}\n---\n${text.slice(match[0].length)}`;
+};
+
+const DESCRIPTION_MAX_CHARS = 100;
+/** Wording that says what must not be repeated. Such a note may need `type: offlimits`, which is no one's to guess. */
+const READS_AS_LIMIT = /\b(never|don['’]?t|do not|must not)\b[^.\n]{0,40}\b(discuss|mention|share|tell|disclose|reveal|talk about|bring up)\b|\bconfidential\b|\boff[- ]limits\b/i;
+
+/** What a note is about, in its own words: its first line (a heading or a rule), else its file name. */
+const describeNote = (text: string, path: string): string => {
+  const prose = pageBody(text).split(/^##\s+Replaced\b/im)[0]!.replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, '');
+  const line = prose.split('\n').map((each) => each.trim()).find(Boolean) ?? '';
+  const first = line.replace(/^(#+|[-*]|\d+\.)\s+/, '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
+  if (!first) return (path.split('/').pop() ?? path).replace(/\.md$/, '').replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/[-_]+/g, ' ');
+  // By code point, so a cut never splits a character.
+  const points = Array.from(first);
+  if (points.length <= DESCRIPTION_MAX_CHARS) return first;
+  const cut = points.slice(0, DESCRIPTION_MAX_CHARS).join('');
+  const words = cut.replace(/\s+\S*$/, '');
+  // A long link would leave next to nothing if the cut went back to a space.
+  return `${words.length > DESCRIPTION_MAX_CHARS / 2 ? words : cut}…`;
+};
+
+/** A rewrite keeps these from its page: they say what the whole page is, and a worker adding one rule narrows them. */
+const PAGE_OWN_KEYS = ['type', 'description'];
+
+/**
+ * `text` with the page's own `type` and `description` wherever the note changed them, and what the note had there.
+ * A note that makes a page off-limits keeps that type: it only ever shares less.
+ */
+const keepPageFields = (text: string, current: string): { text: string; kept: { key: string; value: string }[] } => {
+  const fields = frontmatter(text)!;
+  const page = frontmatter(current);
+  const kept: { key: string; value: string }[] = [];
+  let mine = text;
+  for (const key of PAGE_OWN_KEYS) {
+    const value = fields.get(key)?.trim();
+    const own = page?.get(key)?.trim();
+    if (!value || !own || value === own || (key === 'type' && value === 'offlimits')) continue;
+    kept.push({ key, value });
+    mine = setHeaderField(mine, key, own);
+  }
+  return { text: mine, kept };
+};
+
+/**
+ * A proposed note with the header fields it left out (or left blank) that say nothing about who may hear it or where it
+ * came from: `type`, `description`, `written` and `verified: no`. A note that rewrites a page takes that page's values.
+ * Never adds `audience` or `sources`, and leaves a note with no header alone. The one value it changes: a rewrite
+ * keeps its page's `type` and `description` (`kept` says what the note had), unless `rewritesFields` (the weekly
+ * review, which may rename a page it reorganised).
+ * A note that reads like an off-limits rule gets no made-up `type`, so it is refused until someone picks one, and an
+ * off-limits note's description never repeats its rules, since the index shows it.
+ * `filled` lists the values Serra made up, for the owner to see; ones taken from the page for a missing field aren't news.
+ */
+export const completeHeader = (text: string, { path, written, current, rewritesFields = false }: { path: string; written: string; current: string | null; rewritesFields?: boolean }): { text: string; filled: { key: string; value: string }[]; kept: { key: string; value: string }[] } => {
+  const fields = frontmatter(text);
+  if (!fields) return { text, filled: [], kept: [] };
+  const page = current === null ? null : frontmatter(current);
+  const filled: { key: string; value: string }[] = [];
+  let completed = text;
+  const add = (key: string, made: () => string | null): void => {
+    if (fields.get(key)?.trim()) return;
+    const kept = page?.get(key)?.trim();
+    const value = kept || made();
+    if (value === null) return;
+    if (!kept) filled.push({ key, value });
+    completed = setHeaderField(completed, key, value);
+  };
+  add('type', () => (isOfflimits(path, fields) ? 'offlimits' : READS_AS_LIMIT.test(pageBody(text)) ? null : 'note'));
+  add('description', () => (isOfflimits(path, frontmatter(completed)) || READS_AS_LIMIT.test(pageBody(text)) ? 'Off-limits rules' : describeNote(text, path)));
+  add('written', () => written);
+  if (!fields.has('verified')) completed = setHeaderField(completed, 'verified', 'no');
+  const own = current === null || rewritesFields ? { text: completed, kept: [] } : keepPageFields(completed, current);
+  // In the page template's order, so a filled header reads like any other page's.
+  return { text: own.text === text ? text : alignHeader(own.text, `---\n${HEADER_ORDER.map((key) => `${key}:`).join('\n')}\n---\n`), filled, kept: own.kept };
+};
+
+/**
+ * Who besides the owner wrote in the chat thread a note came from, as one phrase, or null. Serra can't tell whose
+ * words the worker wrote down, so approving such a note takes the owner's separate yes.
+ */
+export const othersIn = (from: ProposalSource | undefined): string | null => {
+  if (from?.via !== 'slack') return null;
+  const names = [...new Set([...(from.owner ? [] : [from.who]), ...(from.others ?? [])])];
+  return names.length ? names.join(', ') : null;
 };

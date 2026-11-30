@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { createKnowledge } from '../src/knowledge.ts';
 import { runCli } from '../src/manage.ts';
+import { completeHeader, frontmatter } from '../src/knowledge-rules.ts';
 import { createProposals } from '../src/proposals.ts';
 
 /** What the app shows the owner before an approval: the proposal and the page it would change. */
@@ -54,7 +55,7 @@ const profile = (t: TestContext) => {
 test('lists proposals newest first, skipping the README and onboarding progress, with dates and targets', (t) => {
   const { service } = profile(t);
   assert.deepEqual(service.listProposals(), [
-    { path: '2026-11-18-reviews.md', date: '2026-11-18', description: 'Review style', target: 'owner/role.md' },
+    { path: '2026-11-18-reviews.md', date: '2026-11-18', description: 'The owner\'s role', target: 'owner/role.md' },
     { path: '2026-11-16-deploys.md', date: '2026-11-16', description: 'How deploys work', target: null },
     { path: 'notes.md', date: null, description: 'Undated', target: null },
   ]);
@@ -103,7 +104,7 @@ test('promote replaces the page a proposal targets and keeps its index row; undo
   assert.equal(change.page, 'owner/role.md');
   const page = read('owner/role.md')!;
   assert.match(page, /^verified: 2026-11-19$/m);
-  assert.match(page, /^description: Review style$/m);
+  assert.match(page, /^description: The owner's role$/m, 'a rewrite keeps the page\'s own description');
   assert.match(page, /Also reviews every PR\.\n$/);
   assert.doesNotMatch(page, /Owns the API/, 'the proposal is the whole page, not an addition');
   assert.doesNotMatch(page, /^target:/m, 'a confirmed page no longer names a target');
@@ -231,7 +232,7 @@ test('pnpm bot proposals lists and shows, and refuses to approve: that is the ow
   };
   const list = await run();
   assert.equal(list.code, 0);
-  assert.match(list.out, /^3 proposals waiting:\n {2}2026-11-18-reviews\.md \(changes owner\/role\.md\) - Review style/);
+  assert.match(list.out, /^3 proposals waiting:\n {2}2026-11-18-reviews\.md \(changes owner\/role\.md\) - The owner's role/);
   assert.match((await run('show', '2026-11-18-reviews.md')).out, /--- current: knowledge\/owner\/role\.md/);
   for (const action of [['promote', '2026-11-16-deploys.md', '--folder', 'ops'], ['merge', '2026-11-16-deploys.md', '--into', 'owner/role.md'], ['discard', '2026-11-16-deploys.md'], ['undo', 'x']]) {
     const refused = await run(...action);
@@ -306,4 +307,88 @@ test('approving a weekly-review rewrite keeps the page\'s own confirmed date; an
 
   service.promoteProposal('2026-11-18-reviews.md', { reviewed: shown(service, '2026-11-18-reviews.md'), folder: 'owner' });
   assert.match(read('owner/role.md')!, /^verified: 2026-11-19$/m);
+});
+
+const BARE = '---\nverified: no\nsources:\n  - Owner, 2026-11-18\n---\n# Release notes\n\n- One line per change.\n';
+
+test('a note that left out header fields is shown and approved with them filled in, and nothing else added', (t) => {
+  const { write, read, service } = profile(t);
+  write('proposals/2026-11-18-release-notes.md', BARE);
+  const diff = service.readProposal('2026-11-18-release-notes.md');
+  assert.deepEqual(diff.filled, [{ key: 'type', value: 'note' }, { key: 'description', value: 'Release notes' }, { key: 'written', value: '2026-11-18' }]);
+  assert.equal(diff.proposal.description, 'Release notes');
+  assert.equal(read('proposals/2026-11-18-release-notes.md'), BARE, 'reading never rewrites the note');
+  const change = service.promoteProposal('2026-11-18-release-notes.md', { reviewed: shown(service, '2026-11-18-release-notes.md'), folder: 'ops' });
+  const made = read('ops/release-notes.md')!;
+  assert.match(made, /^---\ntype: note\ndescription: Release notes\naudience: owner\nwritten: 2026-11-18\nverified: 2026-11-19\nsources:/, 'a new page stays the owner\'s only');
+  assert.match(read('index.md')!, /\| Release notes \| `ops\/release-notes\.md` \| Release notes \|/);
+  service.undoProposalChange(change.id);
+  assert.equal(read('proposals/2026-11-18-release-notes.md'), BARE, 'undo brings back the note as written');
+});
+
+test('a rewrite that left out header fields keeps the page\'s own, and reports none as made up', (t) => {
+  const { write, read, service } = profile(t);
+  write('proposals/2026-11-18-role.md', '---\nverified: no\ntarget: owner/role.md\nsources:\n  - Owner, 2026-11-18\n---\nOwns the app.\n');
+  assert.equal(service.readProposal('2026-11-18-role.md').filled, undefined);
+  service.promoteProposal('2026-11-18-role.md', { reviewed: shown(service, '2026-11-18-role.md'), folder: 'owner' });
+  assert.match(read('owner/role.md')!, /^type: preference\ndescription: The owner's role\nwritten: 2026-11-16$/m);
+});
+
+test('a rewrite keeps the page\'s type and description, and says what the note had instead', (t) => {
+  const { write, read, service } = profile(t);
+  write('proposals/2026-11-18-role.md', '---\ntype: rule\ndescription: Releases only\nwritten: 2026-11-18\nverified: no\ntarget: owner/role.md\nsources:\n  - Owner, 2026-11-18\n---\nOwns the app.\n');
+  const diff = service.readProposal('2026-11-18-role.md');
+  assert.deepEqual(diff.kept, [{ key: 'type', value: 'rule' }, { key: 'description', value: 'Releases only' }]);
+  assert.equal(diff.proposal.description, "The owner's role");
+  service.promoteProposal('2026-11-18-role.md', { reviewed: shown(service, '2026-11-18-role.md'), folder: 'owner' });
+  assert.match(read('owner/role.md')!, /^type: preference\ndescription: The owner's role\n/m);
+  assert.match(read('owner/role.md')!, /Owns the app\./);
+});
+
+test('a rewrite may still make a page off-limits, and the weekly review may rename it', () => {
+  const current = '---\ntype: preference\ndescription: Releases\n---\nOld.\n';
+  const rewrite = noted('New.', ['type: offlimits', 'description: Everything', 'written: 2026-11-18', 'verified: no']);
+  const limit = completeHeader(rewrite, { path: '2026-11-18-rule.md', written: '2026-11-18', current });
+  assert.equal(frontmatter(limit.text)!.get('type'), 'offlimits');
+  assert.equal(frontmatter(limit.text)!.get('description'), 'Releases');
+  const review = completeHeader(rewrite, { path: '2026-11-18-rule.md', written: '2026-11-18', current, rewritesFields: true });
+  assert.deepEqual([review.text, review.kept], [rewrite, []]);
+});
+
+test('a merge into a page at the top of knowledge/ keeps that page\'s fields too', (t) => {
+  const { write, read, service } = profile(t);
+  write('style.md', '---\ntype: voice\ndescription: How replies read\nwritten: 2026-11-16\nverified: no\nsources:\n  - Owner, 2026-11-16\n---\nShort.\n');
+  write('proposals/2026-11-18-style.md', '---\ntype: rule\ndescription: Greetings\nwritten: 2026-11-18\nverified: no\ntarget: style.md\nsources:\n  - Owner, 2026-11-18\n---\nShort, no greeting.\n');
+  service.mergeProposal('2026-11-18-style.md', { into: 'style.md', reviewed: { ...shown(service, '2026-11-18-style.md'), path: 'style.md' } });
+  assert.match(read('style.md')!, /^type: voice\ndescription: How replies read\n/m);
+});
+
+test('filling never invents a source or a header, and a changed note is still refused', (t) => {
+  const { write, service } = profile(t);
+  write('proposals/2026-11-18-unsourced.md', '---\nverified: no\n---\nA rule.\n');
+  assert.throws(() => service.promoteProposal('2026-11-18-unsourced.md', { reviewed: shown(service, '2026-11-18-unsourced.md'), folder: 'ops' }), /missing `sources`/);
+  write('proposals/2026-11-18-release-notes.md', BARE);
+  const reviewed = shown(service, '2026-11-18-release-notes.md');
+  write('proposals/2026-11-18-release-notes.md', BARE.replace('One line', 'Two lines'));
+  assert.throws(() => service.promoteProposal('2026-11-18-release-notes.md', { reviewed, folder: 'ops' }), /changed since you reviewed/);
+});
+
+const noted = (body: string, header: string[] = []): string => ['---', ...header, 'sources:', '  - Owner, 2026-11-18', '---', body, ''].join('\n');
+const fill = (text: string, path = '2026-11-18-rule.md') => completeHeader(text, { path, written: '2026-11-18', current: null });
+const description = (body: string): string => frontmatter(fill(noted(body)).text)!.get('description')!;
+
+test('a made-up description is the note\'s first line, not a later heading or code', () => {
+  assert.equal(description('Never deploy on Fridays.\n\n## Why\n\nBecause.'), 'Never deploy on Fridays.');
+  assert.equal(description('```sh\n# install deps\n```\nDelete build/*.log only.'), 'Delete build/*.log only.');
+  assert.equal(description(`Runbook: https://example.test/${'a'.repeat(120)}`), `Runbook: https://example.test/${'a'.repeat(70)}…`);
+  assert.equal(description(`${'a'.repeat(99)}😀 more`), `${'a'.repeat(99)}😀…`);
+  assert.equal(frontmatter(fill(noted('Rule.', ['description:', 'written:'])).text)!.get('written'), '2026-11-18', 'a blank field is a missing one');
+});
+
+test('a note that reads like an off-limits rule is not filed as an ordinary page, and its rules stay out of the index', () => {
+  const limit = fill(noted('Never discuss the Acme layoffs.'));
+  assert.equal(frontmatter(limit.text)!.get('type'), undefined, 'refused until someone picks a type');
+  assert.equal(frontmatter(limit.text)!.get('description'), 'Off-limits rules');
+  const typed = fill(noted('Anything about Falcon.', ['type: offlimits', 'audience: team']));
+  assert.equal(frontmatter(typed.text)!.get('description'), 'Off-limits rules');
 });

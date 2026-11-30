@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { writeFileAtomic } from './config.ts';
 import type { Proposal, ProposalDiff, ProposalSource } from './contracts.ts';
@@ -8,7 +8,7 @@ import { insideKnowledge, knowledgePagePath, offlimitsBudgetAfter } from './know
 import { createJournal } from './knowledge-journal.ts';
 import { withKnowledgeLock } from './knowledge-lock.ts';
 import { isArrayOf, isBoolean, isOneOf, isOptional, isRecord, isString, isStringOrNull, readJsonFile, readJsonOrNull } from './lib/guards.ts';
-import { alignHeader, ARCHIVE_DIR, DATE, frontmatter, INDEX_MAX_LINES, isOfflimits, lineCount, NOT_PAGES, pageProblems, PROPOSALS_DIR, removeHeaderField, setHeaderField } from './knowledge-rules.ts';
+import { alignHeader, ARCHIVE_DIR, completeHeader, DATE, frontmatter, INDEX_MAX_LINES, isOfflimits, lineCount, NOT_PAGES, othersIn, pageProblems, PROPOSALS_DIR, removeHeaderField, setHeaderField } from './knowledge-rules.ts';
 
 /**
  * The owner's review queue for `knowledge/proposals/`: list, read, promote, merge, discard and undo.
@@ -44,11 +44,37 @@ export const APP_PROPOSALS_FOLDER = 'from-app';
 /** Where a meeting's edits wait, one folder per meeting (meeting-store.ts). */
 const MEETING_FOLDER = 'from-meeting';
 
-/** Stamp a proposals folder with who started the thread that writes to it. Written by Serra, before the worker starts. */
-export const stampProposalsFolder = (knowledgeDir: string, folder: string, source: ProposalSource): void => {
-  const dir = join(knowledgeDir, PROPOSALS_DIR, folder);
+/** A folder's stamp as written, or null. */
+const readStamp = (dir: string): ProposalSource | null => readJsonOrNull(join(dir, PROPOSAL_SOURCE_FILE), isProposalSource);
+
+const writeStamp = (dir: string, source: ProposalSource): void => {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileAtomic(join(dir, PROPOSAL_SOURCE_FILE), JSON.stringify(source, null, 2) + '\n', { mode: 0o600 });
+};
+
+/**
+ * Stamp a proposals folder with who started the thread that writes to it, and who else wrote there. Written by Serra,
+ * before the worker starts. A thread stamped again keeps everyone it already named: their words are still in the folder.
+ */
+export const stampProposalsFolder = (knowledgeDir: string, folder: string, source: ProposalSource): void => {
+  const dir = join(knowledgeDir, PROPOSALS_DIR, folder);
+  const before = readStamp(dir);
+  const others = [...new Set([...(before && !before.owner ? [before.who] : []), ...(before?.others ?? []), ...(source.others ?? [])])]
+    .filter((name) => source.owner || name !== source.who);
+  writeStamp(dir, { ...source, ...(others.length ? { others } : {}) });
+};
+
+/**
+ * Record that people besides the owner wrote in a thread, before their words reach its worker. A thread that has no
+ * stamp yet (a job from before stamps) gets `starter` as one.
+ */
+export const addThreadSpeakers = (knowledgeDir: string, folder: string, names: Iterable<string>, starter: ProposalSource): void => {
+  const dir = join(knowledgeDir, PROPOSALS_DIR, folder);
+  const before = readStamp(dir);
+  const stamp = before ?? starter;
+  const others = [...new Set([...(stamp.others ?? []), ...names])].filter((name) => stamp.owner || name !== stamp.who);
+  if (before && others.join('\n') === (before.others ?? []).join('\n')) return;
+  writeStamp(dir, { ...stamp, ...(others.length ? { others } : {}) });
 };
 
 /** What a promote, merge or discard did, and everything `undoProposalChange` needs to reverse it. */
@@ -76,7 +102,8 @@ const isProposalChange = (value: unknown): value is ProposalChange =>
 
 /** A folder's `.from.json` stamp. */
 const isProposalSource = (value: unknown): value is ProposalSource =>
-  isRecord(value) && isString(value.who) && isBoolean(value.owner) && isOneOf('slack', 'app', 'review')(value.via) && isOptional(isString)(value.link);
+  isRecord(value) && isString(value.who) && isBoolean(value.owner) && isOneOf('slack', 'app', 'review')(value.via) && isOptional(isString)(value.link)
+  && isOptional(isArrayOf(isString))(value.others);
 
 /** What the owner was shown when they approved: the proposal's text, and which page it changes and its text then. */
 export interface Reviewed {
@@ -85,6 +112,8 @@ export interface Reviewed {
   path: string | null;
   /** That page's text as shown, or null when it didn't exist. */
   page: string | null;
+  /** The other people in the note's thread (`othersIn`), when the owner confirmed approving it anyway. */
+  others?: string;
 }
 
 export interface PromoteOptions {
@@ -246,18 +275,18 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
       const item = fields?.get('item')?.trim();
       return meeting && item ? { who: 'a meeting', owner: false, via: 'meeting', meeting: { id: meeting, item } } : { who: 'unknown', owner: false, via: 'meeting' };
     }
-    const stamp = readJsonOrNull(join(proposalsRoot, folder, PROPOSAL_SOURCE_FILE), isProposalSource);
+    // The nearest stamp up the path: a worker may file a note in a sub-folder of its thread's folder.
+    const parts = folder.split('/');
+    const stamp = parts.reduceRight<ProposalSource | null>((found, _part, at) => found ?? readStamp(join(proposalsRoot, ...parts.slice(0, at + 1))), null);
     if (!stamp) return undefined;
-    return { who: stamp.who, owner: stamp.owner, via: stamp.via, ...(stamp.link !== undefined ? { link: stamp.link } : {}) };
+    return { who: stamp.who, owner: stamp.owner, via: stamp.via, ...(stamp.link !== undefined ? { link: stamp.link } : {}), ...(stamp.others?.length ? { others: stamp.others } : {}) };
   };
 
-  const describe = (id: string): Proposal => {
-    const text = readFileSync(join(proposalsRoot, id), 'utf8');
-    const fields = frontmatter(text);
-    const date = DATED_NAME.exec(basename(id))?.[1] ?? null;
+  /** Where a note's `target:` points: an existing page, or the folder a new one asks to go in. */
+  const aim = (raw: string): { target: string | null; folder?: string } => {
     let target: string | null = null;
     let folder: string | undefined;
-    const named = fields?.get('target')?.trim();
+    const named = frontmatter(raw)?.get('target')?.trim();
     if (named) {
       try {
         const path = pagePath(named, 'Target');
@@ -265,6 +294,30 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
         else if (dirname(path) !== '.') folder = dirname(path);
       } catch { /* A target outside knowledge/ is ignored; the owner picks one when merging. */ }
     }
+    return { target, ...(folder ? { folder } : {}) };
+  };
+
+  /**
+   * The file as written, and the note the owner reviews and approves: the same, with missing header fields filled in
+   * and a rewrite's page keeping its own type and description (`completeHeader`).
+   * Both come from the files alone (an undated name takes the file's own date), so it reads the same until one changes.
+   */
+  const note = (id: string) => {
+    const file = join(proposalsRoot, id);
+    const raw = readFileSync(file, 'utf8');
+    const { target, folder } = aim(raw);
+    // A meeting's stub is not a page: its edits are approved from the meeting's own records.
+    const completed = id.startsWith(`${MEETING_FOLDER}/`) ? { text: raw, filled: [], kept: [] } : completeHeader(raw, {
+      path: id, written: DATED_NAME.exec(basename(id))?.[1] ?? today(statSync(file).mtime), current: target ? readText(target) : null,
+      rewritesFields: sourceOf(id)?.via === 'review',
+    });
+    return { raw, ...completed, target, folder };
+  };
+
+  const describe = (id: string): Proposal => {
+    const { text, target, folder } = note(id);
+    const fields = frontmatter(text);
+    const date = DATED_NAME.exec(basename(id))?.[1] ?? null;
     const description = fields?.get('description')?.trim();
     const from = sourceOf(id);
     return {
@@ -298,15 +351,23 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
    * replaces or merges into, as they are now. A worker or an editor that changes either in between makes the owner
    * look again. Approving also never writes over a file that changed outside Serra: that is reviewed in Pages first.
    */
-  const checkReviewed: (source: string, reviewed: Reviewed | undefined, page: string | null, current: string | null) => asserts reviewed is Reviewed = (source, reviewed, page, current) => {
+  const checkReviewed: (proposed: string, reviewed: Reviewed | undefined, page: string | null, current: string | null) => asserts reviewed is Reviewed = (proposed, reviewed, page, current) => {
     if (!reviewed) throw new Error('Review the proposal in the app before approving it.');
-    if (readText(source) !== reviewed.proposal) throw new Error('The proposal changed since you reviewed it. Look at it again, then approve it.');
+    if (proposed !== reviewed.proposal) throw new Error('The proposal changed since you reviewed it. Look at it again, then approve it.');
     // The page the screen showed is the one this approval writes, and it still reads (or is still missing) as shown.
     // A page the owner didn't see must not exist: approving never writes over text nobody reviewed.
     if (reviewed.path === page ? current !== reviewed.page : current !== null) {
       throw new Error(`${page} changed since you reviewed this proposal. Look at the refreshed diff, then approve it again.`);
     }
   };
+  /** A note from a thread others wrote in needs the owner's yes for exactly those people, on top of the review. */
+  const checkOthers = (id: string, reviewed: Reviewed): void => {
+    const others = othersIn(sourceOf(id));
+    if (others !== null && reviewed.others !== others) {
+      throw new Error(`${others} also wrote in the thread this note came from. Approve it in the app and confirm it there.`);
+    }
+  };
+
   const checkNoDrift = (paths: string[]): void => {
     const { changed, removed } = journal.drift();
     const drifted = paths.filter((path) => changed.includes(path) || removed.includes(path));
@@ -322,12 +383,15 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
 
   /** The proposal's text next to the page it would change (its `target`), or null when it is a new page. */
   const readProposal = (id: string): ProposalDiff => {
-    const path = proposalPath(id);
+    proposalPath(id);
     const proposal = describe(id);
+    const { text, filled, kept } = note(id);
     return {
       proposal,
       current: proposal.target ? readText(proposal.target) : null,
-      proposed: readFileSync(join(root, path), 'utf8'),
+      proposed: text,
+      ...(filled.length > 0 ? { filled } : {}),
+      ...(kept.length > 0 ? { kept } : {}),
     };
   };
 
@@ -389,11 +453,13 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     if (current !== null && destination !== target) {
       throw new Error(`${destination} already exists. Merge the proposal into it instead.`);
     }
-    checkReviewed(source, reviewed, destination, current);
+    const { raw, text } = note(id);
     // Reviewed as a change to a page that is gone now: never fall back to creating some other page instead.
-    if (reviewed.path !== null && destination !== reviewed.path && readText(reviewed.path) === null) {
+    if (reviewed && reviewed.path !== null && destination !== reviewed.path && readText(reviewed.path) === null) {
       throw new Error(`You reviewed this proposal as a change to ${reviewed.path}, which is gone now. Look at it again.`);
     }
+    checkReviewed(text, reviewed, destination, current);
+    checkOthers(id, reviewed);
 
     const at = today(now());
     // The text the owner reviewed, which checkReviewed found unchanged: not a second read that could differ.
@@ -424,7 +490,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
       logLine(at, current === null
         ? `promoted \`${source}\` to \`${destination}\`, confirmed by the owner in the app.`
         : `replaced \`${destination}\` with \`${source}\`, confirmed by the owner in the app.`),
-      { path: source, before: proposed, after: null },
+      { path: source, before: raw, after: null },
     ]);
   });
 
@@ -443,7 +509,9 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     if (text === undefined && named !== target) {
       throw new Error(`The proposal isn't a whole page for ${target}. Edit the page as it should read, then merge.`);
     }
-    checkReviewed(source, reviewed, target, current);
+    const { raw, text: completed } = note(id);
+    checkReviewed(completed, reviewed, target, current);
+    checkOthers(id, reviewed);
     const proposed = reviewed.proposal;
     // The merge dialog's starting text keeps both the old page and the proposal: merging it unchanged is the old append.
     if (text !== undefined && named !== target && text.trim() === `${current.trimEnd()}\n\n${body(proposed).trim()}`.trim()) {
@@ -463,7 +531,7 @@ export const createProposals = ({ knowledgeDir, backupDir, now = () => new Date(
     return apply('merge', id, target, [
       { path: target, before: current, after: merged },
       logLine(at, `merged \`${source}\` into \`${target}\`, confirmed by the owner in the app.`),
-      { path: source, before: proposed, after: null },
+      { path: source, before: raw, after: null },
     ]);
   });
 

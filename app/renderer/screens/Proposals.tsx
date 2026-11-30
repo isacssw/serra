@@ -16,14 +16,14 @@ import { aboutCard, sectionTitle } from './about.logic.ts';
 import { RuleDiff } from './proposals/RuleDiff.tsx';
 import { MeetingReview } from './proposals/MeetingReview.tsx';
 import { AudienceChoice } from './AudienceChoice.tsx';
-import { alignHeader, frontmatter, pageBody, removeHeaderField, setHeaderField } from '../../../src/knowledge-rules.ts';
+import { alignHeader, frontmatter, othersIn, pageBody, removeHeaderField, setHeaderField } from '../../../src/knowledge-rules.ts';
 import { localDate } from './pages.logic.ts';
 import { approvalAudience, pageAudience, type Audience } from '../../../src/owner-model.ts';
 import { useSearchParams } from 'react-router';
 import { registerActions } from '../commands/registry.ts';
 import {
   defaultFolder, folderChoices, swapRule, folderLabel, groupByDate, interviewStartedText, nextSelection, PROPOSAL_PARAM, promoteProposalAction, proposalBody,
-  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine,
+  proposalTitle, withoutTarget, diffRows, diffStats, proposalMeta, sourceLine, filledLine, keptLine, othersConfirmText,
 } from './proposals.logic.ts';
 
 const unregister = registerActions([promoteProposalAction]);
@@ -91,6 +91,8 @@ export const Proposals = () => {
   const [mergeStart, setMergeStart] = useState<string | null>(null);
   /** Who may hear the merged page: the destination's own audience until the owner changes it. */
   const [mergeAudience, setMergeAudience] = useState<Audience>('owner');
+  /** The approval waiting for the owner's separate yes, and who else wrote in its thread. */
+  const [confirm, setConfirm] = useState<{ others: string; run: () => void } | null>(null);
   /** Bumped to reread the selected proposal's diff, after an approval found its page had changed. */
   const [diffVersion, setDiffVersion] = useState(0);
 
@@ -140,6 +142,8 @@ export const Proposals = () => {
     const bridge = serra();
     setDiff(null);
     setDiffError(null);
+    // A confirmation is for the note on screen: never one that was switched away from.
+    setConfirm(null);
     if (!bridge || !selected) return;
     let live = true;
     bridge.proposals.diff(selected).then(
@@ -220,6 +224,13 @@ export const Proposals = () => {
     }
   };
 
+  /** Approve or merge now, or first ask for the separate yes a note from a thread others wrote in needs. */
+  const approving = (run: (confirmed: { others?: string }) => void) => {
+    const others = othersIn(diff?.proposal.from);
+    if (others === null) run({});
+    else setConfirm({ others, run: () => run({ others }) });
+  };
+
   const bridge = serra();
   const title = diff ? proposalTitle(diff.proposal) : '';
   const folders = diff ? folderChoices(diff.proposal, targets.folders) : targets.folders;
@@ -252,6 +263,12 @@ export const Proposals = () => {
                     <AlertTriangle size={14} aria-hidden className="shrink-0" />The page changed since. Approving undoes that change.
                   </p>
                 )}
+                {filledLine(diff.filled) && (
+                  <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/5 px-4 py-2.5 text-[13px] text-warn">
+                    <AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />{filledLine(diff.filled)}
+                  </p>
+                )}
+                {keptLine(diff.kept) && <p role="status" className="text-xs text-muted">{keptLine(diff.kept)}</p>}
                 {!diff.proposal.target && similar[0] && (
                   <div className="flex flex-wrap items-start gap-3 rounded-xl border border-line bg-panel px-4 py-3 shadow-card">
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -308,10 +325,10 @@ export const Proposals = () => {
                       <Button
                         variant="primary"
                         disabled={busy || !folder}
-                        onClick={() => void act(
-                          (path) => bridge.proposals.promote(path, folder, { proposal: diff.proposed, path: diff.proposal.target, page: diff.current }, picked ?? undefined),
+                        onClick={() => approving((confirmed) => void act(
+                          (path) => bridge.proposals.promote(path, folder, { proposal: diff.proposed, path: diff.proposal.target, page: diff.current, ...confirmed }, picked ?? undefined),
                           replaces(diff, folder) ? `Replaced ${diff.proposal.target}.` : `Promoted ${title} to ${folderLabel(folder)}.`,
-                        )}
+                        ))}
                       >
                         {replaces(diff, folder) ? 'Approve' : 'Add page'}
                       </Button>
@@ -323,6 +340,18 @@ export const Proposals = () => {
           </div>
         </div>
       )}
+      <Dialog
+        open={confirm !== null}
+        onClose={() => setConfirm(null)}
+        title="Others wrote in this thread"
+        description={confirm ? othersConfirmText(confirm.others) : ''}
+        actions={(
+          <>
+            <Button onClick={() => setConfirm(null)}>Cancel</Button>
+            <Button variant="primary" disabled={busy} onClick={() => { const run = confirm?.run; setConfirm(null); run?.(); }}>Approve anyway</Button>
+          </>
+        )}
+      />
       <Dialog
         open={mergeOpen}
         onClose={() => setMergeOpen(false)}
@@ -339,14 +368,17 @@ export const Proposals = () => {
                 const into = mergeTarget;
                 const text = mergeText ?? undefined;
                 const reviewed = { proposal: diff!.proposed, path: into, page: mergeBase };
-                void act((path) => bridge!.proposals.mergeInto(path, into, text, reviewed, mergeAudience), `Merged ${title} into ${into}.`);
+                // This dialog is already the separate yes: it says who else wrote, and its button says so.
+                const others = othersIn(diff!.proposal.from);
+                void act((path) => bridge!.proposals.mergeInto(path, into, text, { ...reviewed, ...(others === null ? {} : { others }) }, mergeAudience), `Merged ${title} into ${into}.`);
               }}
             >
-              Merge
+              {othersIn(diff?.proposal.from) === null ? 'Merge' : 'Merge anyway'}
             </Button>
           </>
         )}
       >
+        {othersIn(diff?.proposal.from) !== null && <p role="status" className="mb-3 text-xs text-warn">{othersConfirmText(othersIn(diff?.proposal.from)!)}</p>}
         <Select label="Page" value={mergeTarget} onChange={setMergeTarget} options={targets.pages.map((value) => ({ value, label: value }))} />
         <TextArea
           label="Page after the merge"
