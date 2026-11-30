@@ -156,7 +156,10 @@ jobs:
           corepack enable --install-directory "$RUNNER_TEMP/pnpm-bin" pnpm
           echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
+      - run: pnpm test
       - run: pnpm app:package
+      - name: Processes left by the tests
+        run: ps -Ao pid,ppid,etime,command | grep -vE "^ *[0-9]+ +1 .*(/System/|/usr/libexec|/usr/sbin)" | grep -iE "node|serra|electron|daemon" | grep -v grep || true
       - name: Smoke the packaged app four times
         timeout-minutes: 30
         env:
