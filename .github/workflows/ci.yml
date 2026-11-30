@@ -148,6 +148,9 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git show-ref --verify --quiet refs/heads/main || git branch main origin/main
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -156,6 +159,7 @@ jobs:
           corepack enable --install-directory "$RUNNER_TEMP/pnpm-bin" pnpm
           echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
+      - run: pnpm check || true
       - run: pnpm test
       - run: pnpm app:package
       - name: Processes left by the tests
