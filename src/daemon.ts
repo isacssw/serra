@@ -143,7 +143,7 @@ export const startDaemon = async (deps: DaemonDeps): Promise<Daemon> => {
       });
     })() : null;
     const adapters = [...(slack ? [slack] : []), ...(deps.chats ?? [])];
-    if (adapters.length === 0) throw new Error('No chat to listen on: connect Slack, Telegram or Discord first.');
+    if (adapters.length === 0) throw new Error('No chat to listen on: connect Slack, Telegram, Discord or ClickUp first.');
     // The bot sees every chat as one port. Each chat's writer goes straight to `deliver`, the only code that holds one.
     const chats = routeChats(adapters.map(({ connection }) => connection));
     const deliver = createDeliver(new Map(adapters.map(({ connection, writer }) => [connection.kind, writer])), briefKnowledge);

@@ -10,10 +10,11 @@ export const SECRET_LABELS: Record<SecretName, string> = {
   SLACK_APP_TOKEN: 'Slack app token',
   TELEGRAM_BOT_TOKEN: 'Telegram bot token',
   DISCORD_BOT_TOKEN: 'Discord bot token',
+  CLICKUP_API_TOKEN: 'ClickUp API token',
 };
 
 /** The token prefix, for the value field's placeholder. */
-export const SECRET_PREFIXES: Record<SecretName, string> = { SLACK_BOT_TOKEN: 'xoxb-', SLACK_APP_TOKEN: 'xapp-', TELEGRAM_BOT_TOKEN: '123456:', DISCORD_BOT_TOKEN: 'MTI…' };
+export const SECRET_PREFIXES: Record<SecretName, string> = { SLACK_BOT_TOKEN: 'xoxb-', SLACK_APP_TOKEN: 'xapp-', TELEGRAM_BOT_TOKEN: '123456:', DISCORD_BOT_TOKEN: 'MTI…', CLICKUP_API_TOKEN: 'pk_' };
 
 /** The source picker, in the order it shows. `.env` is the CLI fallback and is listed last. */
 export const SOURCE_OPTIONS: { kind: SourceKind; label: string }[] = [

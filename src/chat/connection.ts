@@ -34,7 +34,7 @@ export const chatId = (kind: ChatKind, raw: string): string => (kind === SLACK ?
 export const rawId = (kind: ChatKind, id: string): string => (kind === SLACK || !id.startsWith(`${kind}:`) ? id : id.slice(kind.length + 1));
 
 /** A chat's name as people know it, for copy such as "From Slack". */
-const CHAT_NAMES: Readonly<Record<string, string>> = { slack: 'Slack', telegram: 'Telegram', discord: 'Discord' };
+const CHAT_NAMES: Readonly<Record<string, string>> = { slack: 'Slack', telegram: 'Telegram', discord: 'Discord', clickup: 'ClickUp' };
 export const chatName = (kind: ChatKind): string => CHAT_NAMES[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
 
 /** Who the bot is in a chat, once it signed in. */

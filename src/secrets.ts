@@ -1,5 +1,5 @@
 /**
- * Where the Slack, Telegram and Discord tokens come from (APP-8). Each token has a source: a Keychain item (read through the `security`
+ * Where the Slack, Telegram, Discord and ClickUp tokens come from (APP-8). Each token has a source: a Keychain item (read through the `security`
  * CLI), a 1Password reference (read through `op`), or the profile's `.env`, the CLI fallback.
  *
  * Both tools run as child processes with a timeout, so a hang or crash can't take the daemon or the app down.
@@ -15,13 +15,14 @@ import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { Profile, SecretName, SecretSource, SecretStatus } from './contracts.ts';
+import { clickUpWhoAmI } from './clickup/api.ts';
 import { findExecutable } from './exec.ts';
 import { writeFileAtomic } from './lib/atomic.ts';
 import { readEnv } from './lib/env.ts';
 
 export const SECRETS_FILE = 'secrets.json';
 export const CHAT_SECRETS_FILE = 'chat-secrets.json';
-export const SECRET_NAMES: readonly SecretName[] = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'TELEGRAM_BOT_TOKEN', 'DISCORD_BOT_TOKEN'];
+export const SECRET_NAMES: readonly SecretName[] = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'TELEGRAM_BOT_TOKEN', 'DISCORD_BOT_TOKEN', 'CLICKUP_API_TOKEN'];
 /** Slack's tokens, which every bot needs. A channel's token is listed once the channel is connected or has a source. */
 const SLACK_SECRET_NAMES: readonly SecretName[] = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN'];
 
@@ -194,9 +195,11 @@ export const slackWorkspace = (profileDir: string): SlackWorkspace | null => {
 
 /** A Discord bot token: the bot's ID in base64, a timestamp, and a secret part, joined by dots. */
 const DISCORD_TOKEN = /^[A-Za-z0-9_-]{23,30}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,40}$/;
-const TOKEN_SHAPE = /\bx(?:ox[a-z]|app)-[A-Za-z0-9-]+|(?<!\d)\d{5,20}:[A-Za-z0-9_-]{30,}|(?<![\w-])[A-Za-z0-9_-]{23,30}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,40}(?![\w-])/g;
+/** A ClickUp personal API token: `pk_`, the member's user ID, and a secret part. */
+const CLICKUP_TOKEN = /^pk_\d{1,20}_[A-Za-z0-9]{16,64}$/;
+const TOKEN_SHAPE = /\bx(?:ox[a-z]|app)-[A-Za-z0-9-]+|(?<!\d)\d{5,20}:[A-Za-z0-9_-]{30,}|(?<![\w-])[A-Za-z0-9_-]{23,30}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,40}(?![\w-])|(?<![A-Za-z0-9])pk_\d{1,20}_[A-Za-z0-9]{16,64}(?![A-Za-z0-9])/g;
 
-/** Removes every known value and anything shaped like a Slack, Telegram or Discord token. */
+/** Removes every known value and anything shaped like a Slack, Telegram, Discord or ClickUp token. */
 export const scrub = (text: string, values: (string | undefined)[] = []): string => {
   let out = text;
   for (const value of values) {
@@ -257,6 +260,7 @@ const SHAPE: Record<SecretName, { test: (value: string) => boolean; label: strin
   // @BotFather's tokens: the bot's numeric ID, a colon, and a secret part.
   TELEGRAM_BOT_TOKEN: { test: (value) => /^\d{5,20}:[A-Za-z0-9_-]{30,}$/.test(value), label: 'Telegram bot token' },
   DISCORD_BOT_TOKEN: { test: (value) => DISCORD_TOKEN.test(value), label: 'Discord bot token' },
+  CLICKUP_API_TOKEN: { test: (value) => CLICKUP_TOKEN.test(value), label: 'ClickUp API token' },
 };
 
 /** Throws, without the value, when `value` can't be the named token. */
@@ -400,7 +404,11 @@ const listedNames = (profileDir: string, file: SecretsFile): SecretName[] => {
   catch { /* no profile yet: Slack's only, unless a channel's token has a source */ }
   const telegram = Boolean(file.sources.TELEGRAM_BOT_TOKEN || channels?.telegram);
   const discord = Boolean(file.sources.DISCORD_BOT_TOKEN || channels?.discord);
-  return [...SLACK_SECRET_NAMES, ...(telegram ? ['TELEGRAM_BOT_TOKEN' as const] : []), ...(discord ? ['DISCORD_BOT_TOKEN' as const] : [])];
+  const clickup = Boolean(file.sources.CLICKUP_API_TOKEN || channels?.clickup);
+  return [
+    ...SLACK_SECRET_NAMES, ...(telegram ? ['TELEGRAM_BOT_TOKEN' as const] : []), ...(discord ? ['DISCORD_BOT_TOKEN' as const] : []),
+    ...(clickup ? ['CLICKUP_API_TOKEN' as const] : []),
+  ];
 };
 
 /** What the Secrets screen and `pnpm bot secrets` show for each token. Never the value. */
@@ -512,6 +520,7 @@ export const discordWhoAmI = async (token: string, fetchApi: typeof fetch = fetc
 const slackVerify: SlackVerify = async (name, token) => {
   if (name === 'TELEGRAM_BOT_TOKEN') { await telegramGetMe(token); return {}; }
   if (name === 'DISCORD_BOT_TOKEN') { await discordWhoAmI(token); return {}; }
+  if (name === 'CLICKUP_API_TOKEN') { await clickUpWhoAmI(token); return {}; }
   // Loaded here so `loadConfig`, which imports this file, doesn't pull in Bolt.
   const { webApi } = await import('@slack/bolt');
   const client = new webApi.WebClient(token, { retryConfig: { retries: 0 }, timeout: 15_000 });
@@ -542,7 +551,7 @@ export const checkSecret = async (profileDir: string, name: SecretName, options:
     catch (caught) {
       const code = (caught as { data?: { error?: unknown } }).data?.error;
       // Slack's own answer means it refused the token; anything else means the check never reached a verdict.
-      const chat = name === 'TELEGRAM_BOT_TOKEN' ? 'Telegram' : name === 'DISCORD_BOT_TOKEN' ? 'Discord' : 'Slack';
+      const chat = name === 'TELEGRAM_BOT_TOKEN' ? 'Telegram' : name === 'DISCORD_BOT_TOKEN' ? 'Discord' : name === 'CLICKUP_API_TOKEN' ? 'ClickUp' : 'Slack';
       throw new Error(typeof code === 'string' ? `${chat} rejected ${name}: ${code}` : `Couldn't reach ${chat}: ${(caught as Error).message}`);
     }
   } catch (caught) {

@@ -100,15 +100,17 @@ const withNames = (rows: Row[], names: SlackNames, others: ReadonlyMap<string, s
   });
 };
 
-/** The owner by their Telegram and Discord IDs, when paired: the only person a job there comes from today. */
+/** The owner by their Telegram, Discord and ClickUp IDs, when paired: the only person a job there comes from today. */
 const channelNames = (profileDir: string): Map<string, string> => {
   try {
     const profile = readProfileFile(profileDir);
     const telegram = profile.channels?.telegram?.ownerId;
     const discord = profile.channels?.discord?.ownerId;
+    const clickup = profile.channels?.clickup?.ownerId;
     return new Map([
       ...(telegram ? [[`telegram:${telegram}`, profile.owner.name] as const] : []),
       ...(discord ? [[`discord:${discord}`, profile.owner.name] as const] : []),
+      ...(clickup ? [[`clickup:${clickup}`, profile.owner.name] as const] : []),
     ]);
   } catch { return new Map(); }
 };

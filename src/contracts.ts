@@ -179,8 +179,8 @@ export type BotEventName = BotEvent['event'];
 // Secrets (Slack tokens)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The tokens the daemon needs: Slack's two, and a Telegram or Discord bot's when one is connected. */
-export type SecretName = 'SLACK_BOT_TOKEN' | 'SLACK_APP_TOKEN' | 'TELEGRAM_BOT_TOKEN' | 'DISCORD_BOT_TOKEN';
+/** The tokens the daemon needs: Slack's two, and a Telegram or Discord bot's, or a ClickUp member's, when one is connected. */
+export type SecretName = 'SLACK_BOT_TOKEN' | 'SLACK_APP_TOKEN' | 'TELEGRAM_BOT_TOKEN' | 'DISCORD_BOT_TOKEN' | 'CLICKUP_API_TOKEN';
 
 /** Where a token's value comes from. The value itself never appears in a contract. */
 export type SecretSource =
@@ -230,7 +230,18 @@ export type DiscordView =
   | { state: 'pairing'; username: string; invite: string; code: string; paused?: true }
   | { state: 'paired'; username: string; invite: string; paused?: true };
 
-export interface ChannelsView { telegram: TelegramView; discord: DiscordView }
+/**
+ * ClickUp as Settings › Channels shows it: the member the owner made for Serra (`username`). `pairing`: it is
+ * connected, and waits for the owner to DM it `code` in ClickUp, which makes them its owner. `workspaces` is only in
+ * `connectClickUp`'s answer, when the token reaches several workspaces and none was chosen: nothing was saved, and
+ * Connect asks again with one of them.
+ */
+export type ClickUpView =
+  | { state: 'off'; workspaces?: { id: string; name: string }[] }
+  | { state: 'pairing'; username: string; code: string; paused?: true }
+  | { state: 'paired'; username: string; paused?: true };
+
+export interface ChannelsView { telegram: TelegramView; discord: DiscordView; clickup: ClickUpView }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Releases (prepared.json, active.json)

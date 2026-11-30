@@ -52,9 +52,11 @@ export interface Profile {
    * Chats the bot serves beside Slack. Telegram: the bot @BotFather made (its token is the `TELEGRAM_BOT_TOKEN` secret)
    * and, once the owner said hi to it with the pairing code, the owner's Telegram user ID. Discord: the bot from the
    * Developer Portal (its token is the `DISCORD_BOT_TOKEN` secret) and, once the owner sent it the pairing code, the
-   * owner's Discord user ID.
+   * owner's Discord user ID. ClickUp: the member the owner made for Serra (its personal API token is the
+   * `CLICKUP_API_TOKEN` secret), the workspace whose chat it reads, and, once the owner DMed it the pairing code, the
+   * owner's ClickUp user ID and that DM.
    */
-  channels?: { telegram?: TelegramChannel; discord?: DiscordChannel };
+  channels?: { telegram?: TelegramChannel; discord?: DiscordChannel; clickup?: ClickUpChannel };
 }
 
 /** A Telegram bot the owner connected. IDs are Telegram's own numbers, as text. */
@@ -72,7 +74,22 @@ interface DiscordChannel {
   ownerId?: string;
 }
 
+/** A ClickUp member the owner made for Serra (ClickUp has no bots), in one workspace. IDs are ClickUp's own, as text. */
+interface ClickUpChannel {
+  bot: { id: string; username: string };
+  workspaceId: string;
+  /** The owner's ClickUp user ID, set when they DM Serra's member the pairing code. Absent: not paired yet. */
+  ownerId?: string;
+  /** The DM the owner paired in: theirs alone, where approvals follow them. */
+  ownerDm?: string;
+}
+
 const TELEGRAM_ID = /^\d{1,20}$/;
+/** ClickUp's user IDs are numbers; workspace and chat channel IDs are kept to letters, digits, `-` and `_`. */
+const CLICKUP_USER = /^\d{1,20}$/;
+const CLICKUP_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** A ClickUp member's name: letters, digits, spaces and a little punctuation; nothing that reads as markup. */
+const CLICKUP_USERNAME = /^[\p{L}\p{N}_. '’-]{1,64}$/u;
 const SNOWFLAKE = /^\d{15,21}$/;
 /** A Discord username as Discord allows it, plus legacy bot names with spaces; nothing that reads as markup. */
 const DISCORD_USERNAME = /^[\p{L}\p{N}_. -]{2,32}$/u;
@@ -209,6 +226,15 @@ export const validateProfile = (value: unknown): Profile => {
       if (!DISCORD_USERNAME.test(string(discord.bot, 'username'))) throw new Error('Invalid Discord bot username');
       if (discord.ownerId !== undefined && !SNOWFLAKE.test(string(discord, 'ownerId'))) throw new Error('Invalid Discord owner ID');
     }
+    if (channels.clickup !== undefined) {
+      const clickup = channels.clickup;
+      if (!record(clickup) || !record(clickup.bot)) throw new Error('channels.clickup needs its member');
+      if (!CLICKUP_USER.test(string(clickup.bot, 'id'))) throw new Error('Invalid ClickUp member ID');
+      if (!CLICKUP_USERNAME.test(string(clickup.bot, 'username'))) throw new Error('Invalid ClickUp member name');
+      if (!CLICKUP_ID.test(string(clickup, 'workspaceId'))) throw new Error('Invalid ClickUp workspace ID');
+      if (clickup.ownerId !== undefined && !CLICKUP_USER.test(string(clickup, 'ownerId'))) throw new Error('Invalid ClickUp owner ID');
+      if (clickup.ownerDm !== undefined && !CLICKUP_ID.test(string(clickup, 'ownerDm'))) throw new Error('Invalid ClickUp DM ID');
+    }
   }
   if (value.branchPattern !== undefined) {
     const problem = branchPatternProblem(string(value, 'branchPattern'));
@@ -265,6 +291,8 @@ export interface Config {
   telegram?: TelegramChannel & { token: string };
   /** The Discord bot, when the owner connected one. Its token is read on first use. */
   discord?: DiscordChannel & { token: string };
+  /** The ClickUp member, when the owner connected one. Its token is read on first use. */
+  clickup?: ClickUpChannel & { token: string };
   /** Whether the bot is on Slack: the owner has a Slack member ID. A Telegram- or Discord-only bot has none. */
   slack: boolean;
 }
@@ -285,7 +313,7 @@ export const loadConfig = ({ profileDir = profileArgument(), env = process.env }
   const profile = readProfileFile(directory);
   // A token comes from the process environment, then its source in secrets.json (Keychain or 1Password), then .env.
   // It is read on first use, so commands that never touch Slack (stop, status) never run `security` or `op`.
-  const token = (key: 'SLACK_BOT_TOKEN' | 'SLACK_APP_TOKEN' | 'TELEGRAM_BOT_TOKEN' | 'DISCORD_BOT_TOKEN'): () => string => {
+  const token = (key: 'SLACK_BOT_TOKEN' | 'SLACK_APP_TOKEN' | 'TELEGRAM_BOT_TOKEN' | 'DISCORD_BOT_TOKEN' | 'CLICKUP_API_TOKEN'): () => string => {
     let value: string | undefined;
     return () => (value ??= env[key]?.trim() || resolveConfiguredSecretSync(directory, key) || required(key));
   };
@@ -297,6 +325,8 @@ export const loadConfig = ({ profileDir = profileArgument(), env = process.env }
   const telegramToken = token('TELEGRAM_BOT_TOKEN');
   const discord = profile.channels?.discord;
   const discordToken = token('DISCORD_BOT_TOKEN');
+  const clickup = profile.channels?.clickup;
+  const clickupToken = token('CLICKUP_API_TOKEN');
   return {
     profileDir: directory, profile,
     id: profile.bot.id, name: profile.bot.name,
@@ -316,5 +346,6 @@ export const loadConfig = ({ profileDir = profileArgument(), env = process.env }
     slack: owner !== '',
     ...(telegram ? { telegram: { ...telegram, get token() { return telegramToken(); } } } : {}),
     ...(discord ? { discord: { ...discord, get token() { return discordToken(); } } } : {}),
+    ...(clickup ? { clickup: { ...clickup, get token() { return clickupToken(); } } } : {}),
   };
 };
