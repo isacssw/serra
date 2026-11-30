@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../lib/atomic.ts';
 import { isRecord } from '../lib/guards.ts';
-import type { ChannelType, ClickUpApi, ClickUpChannel, ClickUpMessage } from './api.ts';
+import { isChannelType, type ChannelType, type ClickUpApi, type ClickUpChannel, type ClickUpMessage } from './api.ts';
 
 export const POLL_MS = 10_000;
 export const POLL_BUDGET = 10;
@@ -19,8 +19,8 @@ const IDLE_EVERY_MS = 5 * 60_000;
 const MAX_THREADS = 6;
 const THREAD_RESERVE = 3;
 const PAIRING_LOOKBACK_MS = 10 * 60_000;
-const START_SLACK_MS = 2_000;
-const NEW_CHANNEL_SLACK_MS = 60_000;
+const START_SKEW_MS = 2_000;
+const NEW_CHANNEL_SKEW_MS = 60_000;
 const COPY_MS = 48 * 60 * 60_000;
 const IDS_KEPT = 30;
 const STALE_MS = 24 * 60 * 60_000;
@@ -97,6 +97,23 @@ const fresh = (workspace: string, member: string): PollFile => ({ version: 1, wo
 const isMark = (value: unknown): value is Mark =>
   isRecord(value) && typeof value.at === 'number' && Array.isArray(value.ids) && value.ids.every((id) => typeof id === 'string');
 
+const optional = (value: unknown, test: (value: unknown) => boolean): boolean => value === undefined || test(value);
+const isNumber = (value: unknown): value is number => typeof value === 'number';
+
+const isChannelMark = (value: unknown): value is ChannelMark =>
+  isMark(value) && isRecord(value) && isChannelType(value.type) && isNumber(value.fetchedAt)
+  && optional(value.codesOnly, (flag) => flag === true) && optional(value.latest, isNumber);
+
+const isCopyCard = (value: unknown): value is CopyCard =>
+  isRecord(value) && typeof value.nonce === 'string' && Array.isArray(value.labels) && value.labels.every((label) => typeof label === 'string');
+
+const isThreadMark = (value: unknown): value is ThreadMark =>
+  isMark(value) && isRecord(value) && typeof value.channel === 'string' && isNumber(value.active) && isNumber(value.polledAt)
+  && optional(value.replies, isNumber) && optional(value.copy, isCopyCard);
+
+const kept = <T>(entries: Record<string, unknown>, test: (value: unknown) => value is T): Record<string, T> =>
+  Object.fromEntries(Object.entries(entries).flatMap(([key, value]) => (test(value) ? [[key, value] as const] : [])));
+
 const readFile = (path: string, workspace: string, member: string, warn: (message: string) => void): PollFile => {
   if (!existsSync(path)) return fresh(workspace, member);
   try {
@@ -106,10 +123,10 @@ const readFile = (path: string, workspace: string, member: string, warn: (messag
       return fresh(workspace, member);
     }
     if (value.workspace !== workspace || (value.member ?? member) !== member) return fresh(workspace, member);
-    const channels = Object.fromEntries(Object.entries(value.channels).filter(([, mark]) => isMark(mark) && isRecord(mark) && typeof mark.type === 'string'));
-    const threads = Object.fromEntries(Object.entries(value.threads).filter(([, mark]) => isMark(mark) && isRecord(mark) && typeof mark.channel === 'string' && typeof mark.active === 'number'));
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Serra's own file, each entry checked above
-    return { version: 1, workspace, member, listedAt: typeof value.listedAt === 'number' ? value.listedAt : null, channels, threads } as PollFile;
+    return {
+      version: 1, workspace, member, listedAt: isNumber(value.listedAt) ? value.listedAt : null,
+      channels: kept(value.channels, isChannelMark), threads: kept(value.threads, isThreadMark),
+    };
   } catch {
     warn('clickup/poll.json can\'t be read; starting from now.');
     return fresh(workspace, member);
@@ -204,10 +221,10 @@ export const createPoller = (profileDir: string, workspace: string, warn: (messa
           const lookBack = context.pairingCode !== null && channel.type === 'DM' && (channel.latestAt === null || channel.latestAt >= now - PAIRING_LOOKBACK_MS);
           channels[channel.id] = lookBack
             ? { at: now - PAIRING_LOOKBACK_MS, ids: [], type: channel.type, fetchedAt: 0, codesOnly: true }
-            : { at: now - START_SLACK_MS, ids: [], type: channel.type, fetchedAt: 0 };
+            : { at: now - START_SKEW_MS, ids: [], type: channel.type, fetchedAt: 0 };
           if (lookBack) due.push(channel);
         } else {
-          channels[channel.id] = { at: (file.listedAt ?? now) - NEW_CHANNEL_SLACK_MS, ids: [], type: channel.type, fetchedAt: 0 };
+          channels[channel.id] = { at: (file.listedAt ?? now) - NEW_CHANNEL_SKEW_MS, ids: [], type: channel.type, fetchedAt: 0 };
           due.push(channel);
         }
       }

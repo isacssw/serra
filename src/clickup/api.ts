@@ -96,17 +96,17 @@ export const readTime = (value: unknown): number | null => {
   return Number.isNaN(parsed) ? null : parsed;
 };
 
-const CHANNEL_TYPES = new Set<string>(['CHANNEL', 'DM', 'GROUP_DM']);
+const CHANNEL_TYPES: readonly ChannelType[] = ['CHANNEL', 'DM', 'GROUP_DM'];
+export const isChannelType = (value: unknown): value is ChannelType => CHANNEL_TYPES.some((type) => type === value);
 
 const channelOf = (value: unknown): ClickUpChannel | null => {
   if (!isRecord(value)) return null;
   const id = string(value.id);
   const type = typeof value.type === 'string' ? value.type.toUpperCase() : '';
-  if (!id || !CHANNEL_TYPES.has(type) || value.archived === true) return null;
+  if (!id || !isChannelType(type) || value.archived === true) return null;
   const counts = isRecord(value.counts) ? value.counts : {};
   const latest = [readTime(value.latest_comment_at), readTime(counts.latest_comment_at)].filter((time): time is number => time !== null);
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- checked against CHANNEL_TYPES just above
-  return { id, type: type as ChannelType, latestAt: latest.length ? Math.max(...latest) : null };
+  return { id, type, latestAt: latest.length ? Math.max(...latest) : null };
 };
 
 const messageOf = (value: unknown): ClickUpMessage | null => {

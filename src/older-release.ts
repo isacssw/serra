@@ -24,9 +24,10 @@ const EVE_PART = 'agent/eve-cloud.ts';
 const FEATURES = { telegram: ['telegram', 'Telegram'], discord: ['discord', 'Discord'], clickup: ['clickup', 'ClickUp'], eve: [EVE_PART, 'eve on Vercel'] } as const;
 
 /**
- * Refuses what the installed bot can't run: its active release has no code for it. A bot from before Telegram, Discord,
- * ClickUp and eve on Vercel (alpha.9) refuses a profile that names one of those chats, and fails every job on an eve agent it
- * doesn't know, so saving either while that bot still runs (the bot updates once no job is running) would break it.
+ * Refuses what the installed bot can't run: its active release has no code for it. A bot from before Telegram, Discord
+ * and eve on Vercel (alpha.9) refuses a profile that names one of those chats, and fails every job on an eve agent it
+ * doesn't know, so saving either while that bot still runs (the bot updates once no job is running) would break it. A
+ * bot from before ClickUp (alpha.10) starts with ClickUp connected but can't serve it, so connecting waits for it too.
  * Nothing installed yet, or a release gone: nothing to protect.
  */
 export const needsNewerBot = (directory: string, feature: keyof typeof FEATURES): void => {
