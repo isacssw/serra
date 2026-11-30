@@ -18,5 +18,5 @@ The maintained recipes for proving Serra's user-facing behavior. `control-serra`
 
 | Area | File | Journey |
 | --- | --- | --- |
-| Profiles: switcher, Settings › Profiles, menubar | [profiles.md](profiles.md) | `agent-change-refresh` |
+| Profiles: switcher, Settings › Profiles, menubar | [profiles.md](profiles.md) | `agent-change-refresh`, `switcher-click-away` |
 | Settings › Worker: agent, eve on Vercel | [settings-worker.md](settings-worker.md) | `agent-change-refresh` |
