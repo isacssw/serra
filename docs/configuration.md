@@ -1,6 +1,6 @@
 # Bot profiles
 
-A profile connects one bot to Slack, and optionally to Telegram and Discord. The Slack-specific fields below (member IDs, channel IDs, tokens) are Slack's settings. Telegram's are under `channels.telegram` (the bot's ID and username, and your Telegram user ID once you paired), set from **Settings › Channels**; its token is `TELEGRAM_BOT_TOKEN`, with a source like the Slack ones kept in `chat-secrets.json`. See [telegram.md](telegram.md). Discord's are under `channels.discord` (the bot's ID, name and application ID, and your Discord user ID once you paired), with its token as `DISCORD_BOT_TOKEN`; see [discord.md](discord.md).
+A profile connects one bot to Slack, and optionally to Telegram, Discord and ClickUp. The Slack-specific fields below (member IDs, channel IDs, tokens) are Slack's settings. Telegram's are under `channels.telegram` (the bot's ID and username, and your Telegram user ID once you paired), set from **Settings › Channels**; its token is `TELEGRAM_BOT_TOKEN`, with a source like the Slack ones kept in `chat-secrets.json`. See [telegram.md](telegram.md). Discord's are under `channels.discord` (the bot's ID, name and application ID, and your Discord user ID once you paired), with its token as `DISCORD_BOT_TOKEN`; see [discord.md](discord.md). ClickUp's are under `channels.clickup` (the ID and name of the member you made for Serra, the workspace whose chat it reads, and your ClickUp user ID and DM once you paired), with the member's personal API token as `CLICKUP_API_TOKEN`; see [clickup.md](clickup.md).
 
 Use one private profile per bot, outside the code checkout. `pnpm run setup` creates it. Select it with `--profile /absolute/folder` or `BOT_PROFILE=/absolute/folder`. The bot and doctor refuse to start without one; there are no built-in owner defaults.
 
@@ -11,7 +11,7 @@ Use one private profile per bot, outside the code checkout. `pnpm run setup` cre
 | profile.json | Identity, ownership, repositories, allowlist, optional review posting and message triggers |
 | .env | SLACK_APP_TOKEN and SLACK_BOT_TOKEN |
 | secrets.json | Where each Slack token comes from (Keychain or 1Password), when Slack last accepted it, and the Slack workspace URL. Never a token value |
-| chat-secrets.json | The same for the Telegram and Discord tokens, apart from `secrets.json` so a bot rolled back to a release without those chats still starts. Never a token value |
+| chat-secrets.json | The same for the Telegram, Discord and ClickUp tokens, apart from `secrets.json` so a bot rolled back to a release without those chats still starts. Never a token value |
 | brief.md | Worker instructions, generated from the shared template for new profiles |
 | policy.md | Owner's confirmed workflow choices, read by the generic brief |
 | proposed/ | Brief and policy rewrites waiting for the owner: one folder each, with a brief.md and/or policy.md. The app's Settings › Brief & policy screen compares and applies them |

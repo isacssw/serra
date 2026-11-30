@@ -25,6 +25,8 @@
   same knowledge, approval buttons included ([docs/telegram.md](docs/telegram.md)).
 - **And from Discord.** Connect a Discord bot there too: mention it in a server and it works in a thread, or DM it
   ([docs/discord.md](docs/discord.md)).
+- **And from ClickUp Chat.** Make a ClickUp member for Serra and connect it there: DM it, or mention it in a channel
+  and it answers in the message's thread ([docs/clickup.md](docs/clickup.md)).
 - **Approvals follow you.** With more than one chat connected, a tool approval for your own request also reaches your
   private chat with the bot on the others. Answer wherever you are; every copy then says it's done.
 - **A fresh worktree per job.** The agent works in a new Git worktree of your repository, as you, with your GitHub
@@ -164,18 +166,18 @@ Most settings are in the app. Each bot has one private profile folder, `~/.local
 | File | What it holds |
 |---|---|
 | `profile.json` | Bot name and ID, owner, repositories, allowed people, worker, alert triggers |
-| `secrets.json`, `chat-secrets.json`, `.env` | Where each Slack (and Telegram, Discord) token comes from (Keychain, 1Password), or the tokens themselves in `.env` |
+| `secrets.json`, `chat-secrets.json`, `.env` | Where each Slack (and Telegram, Discord, ClickUp) token comes from (Keychain, 1Password), or the tokens themselves in `.env` |
 | `brief.md`, `policy.md` | The instructions every job gets, and your own rules |
 | `knowledge/` | Knowledge pages and pending proposals |
 | `agent-backend.json`, `agent-runs/` | The backend you picked, models, custom agents, and each ACP run's transcript |
 | `attachments/` | Images and files sent to the bot in Slack |
 | `state.json`, `logs/` | Job state and logs (`logs/bot.log`) |
-| `telegram/`, `discord/` | Telegram's and Discord's threads as Serra saw them, and a pairing code while one waits |
+| `telegram/`, `discord/`, `clickup/` | Telegram's and Discord's threads as Serra saw them, ClickUp's read position, and a pairing code while one waits |
 | `slack-owner-dm.json` | Which Slack DM is yours, learned from a message you wrote to the bot there, so approvals can follow you |
 
 | Settings screen | What it changes |
 |---|---|
-| Bot & Slack, Channels, People, Repositories | The bot's name, Telegram and Discord, who may ask it, and the repositories it works in |
+| Bot & Slack, Channels, People, Repositories | The bot's name, Telegram, Discord and ClickUp, who may ask it, and the repositories it works in |
 | Worker | The agent backend, model, branch names, and developer updates |
 | Alerts | Channels whose messages it investigates without a mention (`messageTriggers`) |
 | Brief & policy, Meetings | Its instructions, and meeting capture (off by default) |
@@ -205,7 +207,7 @@ Replacing the app keeps your profile, tokens and service. Running Serra from a c
 
 - The app is macOS only, and only an Apple silicon build is published. On Linux the bot runs from a checkout,
   without the app ([docs/linux.md](docs/linux.md)).
-- One bot per Slack app. Telegram and Discord take requests from the owner only.
+- One bot per Slack app. Telegram, Discord and ClickUp take requests from the owner only.
 - The bot acts with **your** GitHub login and your agent's sign-in. Anyone on the allowed list can have it read your
   repository and open PRs as you. Keep the list short.
 - Your Mac and T3 Code must stay on. Messages sent while the bot is down aren't replayed.

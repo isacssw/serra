@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- **ClickUp Chat:** talk to your bot from ClickUp. ClickUp has no bots, so make a ClickUp member for Serra, then **Settings › Channels** › ClickUp › **Connect** and paste that member's API token (kept in the Keychain, or a 1Password reference); pick the workspace if it is in several. DM the member the code shown to make it yours. DM it for private jobs, or mention it in a channel and it answers in the message's thread; reply there to follow up, and answer questions and approvals by replying with the number. ClickUp's chat API is experimental and has no push, so Serra checks for messages every 10 seconds, within ClickUp's rate limit. No buttons or files there. Owner only for now. See `docs/clickup.md`.
+
 ## 0.1.0-alpha.10 (2026-11-29)
 
 - **Telegram and Discord:** talk to your bot from either, beside Slack or without it. **Settings › Add… › Chat**, or **Settings › Channels** › **Connect**: paste your bot's token (kept in the Keychain, or a 1Password reference), then tap Start in Telegram, or DM the bot its code in Discord, to make it yours. Jobs, follow-ups, files and approval buttons work as in Slack. No open port, no server. Owner only for now. See `docs/telegram.md` and `docs/discord.md`.
