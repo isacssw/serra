@@ -4,6 +4,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- **The `serra` command:** any agent you use (Claude Code, Codex and others) can set up and manage Serra from a shell: see the bot's status, pick a profile, connect Slack, Telegram, Discord or ClickUp and send a test message, pick the agent, search and suggest knowledge, and read jobs. Every command takes `--json`, never asks a question, has stable exit codes, and says how to fix an error. Tokens come only from stdin or the environment and are never shown. A suggestion waits in **Knowledge › Proposals** for your approval; approvals, the brief and deletions stay in the app. Install it from **Settings › Command line**; on Linux `scripts/install.sh` adds it. The app follows a profile picked with `serra profile use`. See `docs/cli.md`.
 - **App update notifications and persistent sidebar status:** when a newer app release is found, Serra notifies once (a macOS notification when unfocused or closed, or an in-app card with **Download** and **What's new** on any screen), sends a macOS notification if a background download finishes while unfocused, and keeps a persistent row above **Settings** in the sidebar, a badge on **Settings › App › Updates**, a menubar item, and **Check for Updates…** in the app menu even if you dismiss the notification.
 
 ## 0.1.0-alpha.11 (2026-11-30)

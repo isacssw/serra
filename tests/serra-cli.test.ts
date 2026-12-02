@@ -390,4 +390,5 @@ test('the service and server commands pass on to pnpm bot, on the profile in use
   assert.equal((await w.run(['restart'])).out, `bot restart --profile ${w.dirs.friday}\n`);
   assert.equal((await w.run(['server', 'doctor'])).out, 'bot server doctor\n', 'the server command is about the computer');
   assert.equal((await w.run(['restart', '--profile', '/Users/you/x'])).out, 'bot restart --profile /Users/you/x\n');
+  assert.equal((await w.run(['prepare', '--profile', 'Friday'])).out, `bot prepare --profile ${w.dirs.friday}\n`, 'a name is its folder');
 });

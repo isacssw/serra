@@ -34,6 +34,8 @@ Git worktree, and the answer, or a draft PR, comes back to the chat.</p>
 - **A menubar app.** Its Jobs screen shows what needs you, what's running and what finished today.
 - **It learns how you work.** A knowledge base every job reads. Nothing is added without your approval.
 - **Many bots, one app.** Each profile has its own chats, agent and knowledge, on your Mac, or bot-only on a Linux server.
+- **Set up by your agent.** The `serra` command lets Claude Code, Codex or any agent you use set up and manage Serra
+  for you: [docs/cli.md](docs/cli.md).
 
 Each engineer runs their own bot, on their own Mac, with their own GitHub login.
 
@@ -103,6 +105,12 @@ under **Serra › Set Up Serra…** and ⌘K. Full setup details: [docs/app/inst
 
 The bot also runs on a Linux machine or server, without the app, as a systemd user service. You set it up from a
 checkout on the command line, with Slack and T3 Code, and the Mac app can pair with it: [docs/linux.md](docs/linux.md).
+
+### From the command line
+
+Install `serra` from **Settings › Command line**, then let your agent run `serra --help`. It can connect chats, pick
+the agent, search and suggest knowledge, and read jobs. Approvals, the brief and deletions stay in the app.
+[docs/cli.md](docs/cli.md)
 
 ## Agent backends
 

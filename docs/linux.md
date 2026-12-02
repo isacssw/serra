@@ -17,7 +17,8 @@ The installer:
 
 - uses your Node 24 (or 22.18+) if you have one. Otherwise it downloads Node 24.22.3 from nodejs.org into
   `~/.local/share/serra/runtime`, for you only, and refuses it unless it matches the SHA-256 pinned in the script.
-- installs the bot's dependencies (not the app's), adds a `serra` command to `~/.local/bin`, and starts setup.
+- installs the bot's dependencies (not the app's), adds a `serra` command to `~/.local/bin` ([cli.md](cli.md)), and
+  starts setup.
 - never uses sudo, never runs as root, and opens no port. Slack is reached over an outgoing connection only.
 
 `./scripts/install.sh --no-setup` installs without setup; `--check` only checks.
@@ -26,10 +27,11 @@ The installer:
 
 ```sh
 serra server doctor                                    # this computer: Node, git, gh, T3, agents, disk, systemd
-serra secrets --profile ~/.local/share/serra/<bot-id>   # where the Slack tokens come from
-serra prepare --profile ~/.local/share/serra/<bot-id>   # build and check a release
-serra activate --profile ~/.local/share/serra/<bot-id>  # install and start the service
-serra status --profile ~/.local/share/serra/<bot-id>    # also stop, start, restart, rollback
+serra profile use <bot-id>     # the profile the commands below act on (or add --profile <bot-id> to each)
+serra secrets                  # where the tokens come from
+serra prepare                  # build and check a release
+serra activate                 # install and start the service
+serra status                   # the bot, its channels and agent; also stop, start, restart, rollback
 ```
 
 The service is `~/.config/systemd/user/dev.serra.<bot-id>.service`. It restarts after a crash and logs to the
@@ -42,7 +44,9 @@ Without systemd (WSL, a container), run the bot in the foreground: `pnpm start -
 
 ## Tokens
 
-Put the Slack tokens in the profile's `.env` (created private, mode 600) or point them at 1Password
+`serra channel add slack --token-stdin` keeps the Slack tokens in the profile's `.env` (created private, mode 600),
+and `serra channel add telegram`, `discord` or `clickup` does the same for theirs ([cli.md](cli.md)). You can also put
+the Slack tokens in `.env` yourself, or point them at 1Password
 (`serra secrets set SLACK_BOT_TOKEN --1password op://vault/item/field --profile …`). The Keychain is macOS only.
 
 ## Pair the Mac app

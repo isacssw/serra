@@ -106,7 +106,7 @@ const channelRows = async (handlers: EngineHandlers, bot: BotStatus): Promise<Ch
     chat: 'slack',
     state: profile.owner.slackUserId ? (slackTokens.length === 2 && slackTokens.every((each) => each.set) ? 'ready' : 'needs-tokens') : 'off',
     username: null,
-    connected: connectedTo(bot, 'slack'),
+    connected: profile.owner.slackUserId ? connectedTo(bot, 'slack') : null,
   };
   const row = (chat: Exclude<Chat, 'slack'>, entry: ChannelsView[Exclude<Chat, 'slack'>]): ChannelRow => {
     if (entry.state === 'off') return { chat, state: 'off', username: null, connected: null };
@@ -160,7 +160,7 @@ const profileSummary = (entry: ProfileEntry): Record<string, unknown> => ({
  */
 const applyToBot = async (context: CommandContext, dir: string): Promise<{ restarted: boolean; next: string[] }> => {
   const bot = await context.handlers.bot.status();
-  if (bot.state !== 'up') return { restarted: false, next: ['Start the bot so it serves the channel: open the Serra app, or run `serra start`.'] };
+  if (bot.state !== 'up') return { restarted: false, next: ['Start the bot so it serves the channel: open the Serra app, or run `serra start`. `serra status` says when it is running.'] };
   try {
     if (context.platform === 'darwin') await context.handlers.bot.restart();
     else await context.restartService(dir);

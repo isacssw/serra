@@ -155,12 +155,12 @@ echo "Installing dependencies"
 if [ "$platform" = linux ]; then "${pnpm_cmd[@]}" install --frozen-lockfile --prod
 else "${pnpm_cmd[@]}" install --frozen-lockfile; fi
 
-# `serra`: the bot CLI (pnpm bot) on this Node, from anywhere. Never replaces a `serra` this script didn't write.
+# `serra`: the command line (docs/cli.md, and pnpm bot's service and server commands) on this Node, from anywhere. Never replaces a `serra` this script didn't write.
 marker='# Serra CLI, written by scripts/install.sh'
 mkdir -p "$BIN_DIR"
 if [ ! -e "$BIN_DIR/serra" ] || grep -qxF "$marker" "$BIN_DIR/serra" 2>/dev/null; then
   q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
-  printf '#!/bin/sh\n%s\nPATH=%s:"$PATH" exec %s %s "$@"\n' "$marker" "$(q "$node_dir")" "$(q "$node_bin")" "$(q "$ROOT/src/manage.ts")" > "$BIN_DIR/serra.tmp"
+  printf '#!/bin/sh\n%s\nPATH=%s:"$PATH" exec %s %s "$@"\n' "$marker" "$(q "$node_dir")" "$(q "$node_bin")" "$(q "$ROOT/src/cli/main.ts")" > "$BIN_DIR/serra.tmp"
   chmod 755 "$BIN_DIR/serra.tmp"
   mv "$BIN_DIR/serra.tmp" "$BIN_DIR/serra"
   pass "serra command in $BIN_DIR"

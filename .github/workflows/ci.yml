@@ -109,6 +109,28 @@ jobs:
             cat start.log
             test "$status" = 1
             grep -q "invalid_auth" start.log'
+      # The `serra` command install.sh put on PATH, as an agent uses it (docs/cli.md): help, a profile in the profiles
+      # folder, status and channels as JSON, a step only a person can do (exit 3), and a refused action (exit 6).
+      - name: Use the serra command
+        run: |
+          su serra -c 'set -eu
+            export PATH="$HOME/.local/bin:$PATH"
+            cd "$GITHUB_WORKSPACE"
+            serra --help | tee help.log
+            grep -q "channel add <slack|telegram|discord|clickup>" help.log
+            node=$(ls -d ~/.local/share/serra/runtime/node-v*/bin)/node
+            "$node" src/setup.ts --config ~/profile.json --profile ~/.local/share/serra/atlas
+            serra profile list --json | tee profiles.json
+            grep -q "\"folder\":\"atlas\"" profiles.json
+            serra profile use atlas --json | grep -q "\"ok\":true"
+            serra status --json | tee status.json
+            grep -q "\"ok\":true" status.json
+            grep -q "\"running\":false" status.json
+            serra channel list --json | grep -q "\"chat\":\"telegram\",\"state\":\"off\""
+            code=0; serra channel add telegram --json > add.json || code=$?
+            cat add.json; test "$code" = 3; grep -q "BotFather" add.json
+            code=0; serra profile delete atlas --json > refused.json || code=$?
+            cat refused.json; test "$code" = 6'
 
   # Builds the app the way a release does (unsigned, ad-hoc), runs its smoke test and keeps the .dmg for a week, so
   # every PR and every merge shows the app still packages. No secrets: this runs fork PR code.

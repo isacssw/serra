@@ -1,9 +1,7 @@
 // `serra`: set up and manage Serra from a shell, built for agents (docs/cli.md). Every command takes --json, nothing
 // asks a question, exit codes are stable (`EXIT`) and every error says how to fix it. Tokens come only from stdin or
 // an environment variable; no output carries one. The Mac app ships this file bundled (app/out/cli/serra.mjs) and
-// Settings › Command line installs a `serra` that runs it; on Linux `scripts/install.sh` points `serra` here.
-import { realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+// Settings › Command line installs a `serra` that runs it; on Linux `scripts/install.sh` points `serra` at main.ts.
 import { defaultProfileRoot } from '../config.ts';
 import { restartBot } from '../bot-service.ts';
 import { runCli as runBotCommand } from '../manage.ts';
@@ -64,7 +62,7 @@ const helpText = (): string => {
     '  -h, --help         Help for a command: serra channel add --help',
     '',
     'Tokens: never in a command’s arguments, where shell history keeps them. Pipe them on stdin with --token-stdin',
-    '(pbpaste | serra channel add telegram --token-stdin), or set the environment variable the command names.',
+    '(pbpaste | serra channel add telegram --token-stdin, or < a file), or set the environment variable the command names.',
     'Serra keeps them in the Keychain on a Mac and in the profile’s .env on Linux, and never prints them.',
     '',
     'The owner does these in the Serra app, never through this command: approving or discarding knowledge and',
@@ -80,7 +78,7 @@ const helpText = (): string => {
     '  serra channel add telegram                           # exits 3 and lists the steps: make the bot in @BotFather',
     '  pbpaste | serra channel add telegram --token-stdin   # the token from @BotFather, on stdin',
     '  # the owner opens the pairing link `next` shows, in Telegram',
-    '  serra channel test telegram                          # the bot sends the owner a test message',
+    '  serra channel test telegram                          # the bot sends the owner a test message (exit 3 until paired, 5 if the bot is stopped)',
     '',
     `serra ${serraVersion()}. More: docs/cli.md in the Serra repository.`,
   ].join('\n');
@@ -167,7 +165,7 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
   };
 
   // Words before the first flag pick the command.
-  const leading = argv.filter((arg) => !arg.startsWith('-'));
+  const leading = argv.filter((arg, index) => !arg.startsWith('-') && argv[index - 1] !== '--profile');
   const refused = REFUSED.find((entry) => startsWith(leading, entry.path) && !COMMANDS.some((spec) => startsWith(leading, spec.path)));
   if (refused) {
     commandName = refused.path.join(' ');
@@ -178,6 +176,11 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
   if (passthrough) {
     // The `pnpm bot` command as it is, on the profile in use unless --profile names one. Its output is its own.
     const args = [...argv];
+    const at = args.indexOf('--profile');
+    const named = at === -1 ? undefined : args[at + 1];
+    if (named && !named.includes('/')) {
+      try { args[at + 1] = resolveProfileDir(io.root, named, io.env) ?? named; } catch (error) { return fail(asCliError(new CliError('usage', error instanceof Error ? error.message : String(error), 'Run `serra profile list` for the names.'))); }
+    }
     if (passthrough !== 'server' && !args.includes('--profile') && !args.includes('--help')) {
       let dir: string | null = null;
       try { dir = resolveProfileDir(io.root, null, io.env); } catch { /* the command says --profile is needed */ }
@@ -266,12 +269,8 @@ const readAll = async (): Promise<string> => {
   return Buffer.concat(chunks).toString('utf8');
 };
 
-const isMain = (): boolean => {
-  try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]!) === realpathSync(fileURLToPath(import.meta.url)); }
-  catch { return false; }
-};
-
-if (isMain()) {
+/** Runs `serra` in this process with its arguments, stdin and environment, then exits with its code. */
+export const main = async (): Promise<void> => {
   const code = await runSerra(process.argv.slice(2), {
     stdout: (text) => { process.stdout.write(text); },
     stderr: (text) => { process.stderr.write(text); },
@@ -283,4 +282,4 @@ if (isMain()) {
   });
   // The status socket and any timers would keep Node alive; a command is done once it has printed.
   process.stdout.write('', () => process.exit(code));
-}
+};
