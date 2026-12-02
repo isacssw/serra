@@ -112,6 +112,9 @@ const groupHelp = (group: string): string => {
 /** A flag name that asks for a secret as an argument. Refused before anything runs, and its value is never shown. */
 const SECRET_FLAG = /token|secret|password|passwd|api-?key|credential/i;
 
+/** `pnpm bot` commands a Linux server still has, for its owner, that `serra` refuses. */
+const SERVER_ONLY = ['proposals', 'settings', 'people', 'cleanup', 'task', 'interview'];
+
 const TOKEN_IN_ARGS = new CliError('usage', 'One of the arguments looks like a token. Tokens never go in a command’s arguments.',
   'Pipe it on stdin with --token-stdin, or set the environment variable the command’s help names. Treat that token as exposed and make a new one.');
 
@@ -175,7 +178,9 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
   const refused = REFUSED.find((entry) => startsWith(leading, entry.path) && !COMMANDS.some((spec) => startsWith(leading, spec.path)));
   if (refused) {
     commandName = refused.path.join(' ');
-    return fail(new CliError('refused', `\`serra ${commandName}\` isn’t something the serra command does.`, refused.why));
+    const onServer = io.platform !== 'darwin' && refused.path.length === 1 && SERVER_ONLY.includes(refused.path[0]!)
+      ? ` On a server with no app, the owner runs \`pnpm bot ${refused.path[0]}\` in Serra’s folder.` : '';
+    return fail(new CliError('refused', `\`serra ${commandName}\` isn’t something the serra command does.`, `${refused.why}${onServer}`));
   }
 
   const passthrough = PASSTHROUGH.find((name) => leading[0] === name);
@@ -185,16 +190,19 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
       return fail(new CliError('refused', '`serra server` is for a Linux server, not this Mac.',
         'Run it on the server, where ./scripts/install.sh put `serra`. To use a server from this Mac, add it in the Serra app.'));
     }
+    const at = argv.findIndex((arg) => arg === '--profile');
+    if (at !== -1 && (argv[at + 1] === undefined || argv[at + 1]!.startsWith('-'))) return fail(new CliError('usage', '--profile needs a name.', 'Run `serra profile list` for the names.'));
+    if (argv.some((arg) => arg.startsWith('--json='))) return fail(new CliError('usage', '--json takes no value.', 'Use --json on its own.'));
     const tokenFlag = argv.find((arg) => arg.startsWith('--') && arg !== '--token-stdin' && SECRET_FLAG.test(arg.slice(2).split('=')[0]!));
     if (tokenFlag || argv.some((arg) => scrub(arg) !== arg)) return fail(TOKEN_IN_ARGS);
     // The `pnpm bot` command as it is, on the profile in use unless --profile names one.
     const args = argv.filter((arg) => passthrough === 'tools' || arg !== '--json').flatMap((arg) => arg.startsWith('--profile=') ? ['--profile', arg.slice('--profile='.length)] : [arg]);
-    const at = args.indexOf('--profile');
-    const named = at === -1 ? undefined : args[at + 1];
+    const given = args.indexOf('--profile');
+    const named = given === -1 ? undefined : args[given + 1];
     if (named && !named.includes('/')) {
-      try { args[at + 1] = resolveProfileDir(io.root, named, io.env) ?? named; } catch (error) { return fail(asCliError(new CliError('usage', error instanceof Error ? error.message : String(error), 'Run `serra profile list` for the names.'))); }
+      try { args[given + 1] = resolveProfileDir(io.root, named, io.env) ?? named; } catch (error) { return fail(asCliError(new CliError('usage', error instanceof Error ? error.message : String(error), 'Run `serra profile list` for the names.'))); }
     }
-    if (passthrough !== 'server' && at === -1 && !args.includes('--help')) {
+    if (passthrough !== 'server' && given === -1 && !args.includes('--help')) {
       let dir: string | null = null;
       try { dir = resolveProfileDir(io.root, null, io.env); } catch { /* the command says --profile is needed */ }
       if (dir) args.push('--profile', dir);

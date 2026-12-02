@@ -421,6 +421,11 @@ test('the pnpm bot commands refuse a token in their arguments too, and the serve
     assert.equal(result.code, EXIT.usage, args.join(' '));
     assert.ok(!result.out.includes(BOT_TOKEN) && !result.err.includes(BOT_TOKEN), 'not echoed');
   }
+  assert.equal((await w.run(['start', '--json=1'])).code, EXIT.usage);
+  assert.equal((await w.run(['start', '--profile'])).code, EXIT.usage, 'a --profile with no name');
+  const proposals = await w.run(['proposals', 'list', '--json'], { platform: 'linux' });
+  assert.equal(proposals.code, EXIT.refused);
+  assert.match((proposals.json!.error as { fix: string }).fix, /pnpm bot proposals/, 'a server has no app: it names the command that does');
   const mac = await w.run(['server', 'gateway', '--json']);
   assert.equal(mac.code, EXIT.refused, 'no gateway, so no port, from the Mac');
   assert.equal(mac.out.includes('bot server'), false);

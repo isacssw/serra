@@ -25,6 +25,9 @@ The installer:
 
 ## Check, start and stop
 
+`serra` is the command agents use too ([cli.md](cli.md)). It used to be `pnpm bot`; the commands it doesn't take
+(`proposals`, `people`, `settings`, `cleanup`, `task`, `interview`) are still `pnpm bot <command>` in Serra's folder.
+
 ```sh
 serra server doctor                                    # this computer: Node, git, gh, T3, agents, disk, systemd
 serra profile use <bot-id>     # the profile the commands below act on (or add --profile <bot-id> to each)
