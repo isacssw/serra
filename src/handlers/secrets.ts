@@ -4,10 +4,11 @@
 import { readProfileFile } from '../config.ts';
 import type { SecretName, SecretSource, SecretStatus } from '../contracts.ts';
 import {
-  checkSecret, defaultKeychainSource, isSecretName, scrub, SECRET_NAMES, secretStatus, setSecret,
+  checkSecret, defaultKeychainSource, isSecretName, scrub, SECRET_NAMES, secretStatus, setSecret, slackVerify,
   type SecretOptions, type SlackVerify,
 } from '../secrets.ts';
 import type { Handlers } from '../api.ts';
+import { isRecord } from '../lib/guards.ts';
 import type { CoreContext } from './context.ts';
 
 /** Tests swap the `security`/`op` binaries and Slack's verification for fakes. */
@@ -53,6 +54,14 @@ export const secretsHandlers = (context: CoreContext, options: SecretsHandlerOpt
       const chosen = source && typeof source === 'object' && source.kind === 'keychain' && !source.service && !source.account
         ? defaultKeychainSource(readProfileFile(dir), token)
         : source;
+      // A token for `.env` replaces the line the bot starts with, so a bad one is turned away before it does.
+      if (typed && chosen && typeof chosen === 'object' && chosen.kind === 'env') {
+        try { await (options.verify ?? slackVerify)(token, typed.trim()); }
+        catch (error) {
+          const data = isRecord(error) && isRecord(error.data) ? error.data.error : undefined;
+          throw new Error(`${token} didn’t pass its check, so .env keeps the one it had: ${typeof data === 'string' ? data : error instanceof Error ? error.message : String(error)}`);
+        }
+      }
       return plainStatus(await setSecret(dir, token, chosen, typed, options));
     });
   },

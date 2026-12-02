@@ -39,8 +39,13 @@ app runs, in its own process, and the app shows each change as it happens.
 Every command takes `--profile <name>` (a profile's folder or bot name, or a path) to act on another profile once.
 Without it, a command uses the profile in use, or the only one there is.
 
-`serra start`, `stop`, `restart`, `prepare`, `activate`, `rollback`, `releases`, `secrets`, `tools` and `server` run
-the [service and server commands](linux.md) on the profile in use.
+`serra start`, `stop`, `restart`, `prepare`, `activate`, `rollback`, `releases`, `secrets` and `tools` run the
+[service commands](linux.md) on the profile in use. They print their own text; with `--json` that text comes back as
+`output` in one JSON object, and a failure exits 1. `serra start` returns at once: `serra status` says when the bot is
+running. `serra server` is the Linux server's own command, so the Mac's `serra` refuses it.
+
+On Linux, `serra` used to be `pnpm bot`. Its other commands (`proposals`, `people`, `settings`, `cleanup`, `task`,
+`interview`, the old `jobs`) are still `pnpm bot <command>` in Serra's folder.
 
 ## Example: connect Telegram and send a test message
 
@@ -48,7 +53,9 @@ the [service and server commands](linux.md) on the profile in use.
 serra status --json                                   # the bot, its profile, channels and agent
 serra channel add telegram --json                     # exit 3: `next` says to make a bot with @BotFather
 pbpaste | serra channel add telegram --token-stdin --json
+serra start --json                                    # if `status` says it isn't running; it takes a few seconds
 # `next` holds a t.me link with a one-time code: the owner opens it in Telegram and presses Start
+# (quote the link in a shell: it holds a `?`)
 serra channel test telegram --json                    # exit 0: the owner gets "Test message from Serra"
 ```
 

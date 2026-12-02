@@ -534,7 +534,7 @@ export const discordWhoAmI = async (token: string, fetchApi: typeof fetch = fetc
  * `auth.test`, so it is checked with `apps.connections.open`, which only hands out a Socket Mode URL that is never
  * opened.
  */
-const slackVerify: SlackVerify = async (name, token) => {
+export const slackVerify: SlackVerify = async (name, token) => {
   if (name === 'TELEGRAM_BOT_TOKEN') { await telegramGetMe(token); return {}; }
   if (name === 'DISCORD_BOT_TOKEN') { await discordWhoAmI(token); return {}; }
   if (name === 'CLICKUP_API_TOKEN') { await clickUpWhoAmI(token); return {}; }

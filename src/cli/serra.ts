@@ -71,7 +71,8 @@ const helpText = (): string => {
     'Exit codes:',
     ...EXIT_LINES,
     '',
-    `Also, for the service and servers: serra ${PASSTHROUGH.join('|')} (each takes --help).`,
+    `Also, for the service: serra ${PASSTHROUGH.filter((name) => name !== 'server').join('|')} (each takes --help).`,
+    '`serra start` returns at once; `serra status` says when the bot is running. On a Linux server: serra server.',
     '',
     'Example: connect a Telegram bot and check it works',
     '  serra status                                         # the bot, its profile, channels and agent',
@@ -110,6 +111,9 @@ const groupHelp = (group: string): string => {
 
 /** A flag name that asks for a secret as an argument. Refused before anything runs, and its value is never shown. */
 const SECRET_FLAG = /token|secret|password|passwd|api-?key|credential/i;
+
+const TOKEN_IN_ARGS = new CliError('usage', 'One of the arguments looks like a token. Tokens never go in a command’s arguments.',
+  'Pipe it on stdin with --token-stdin, or set the environment variable the command’s help names. Treat that token as exposed and make a new one.');
 
 interface Parsed { words: string[]; flags: Map<string, string | true> }
 
@@ -176,21 +180,36 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
 
   const passthrough = PASSTHROUGH.find((name) => leading[0] === name);
   if (passthrough) {
-    // The `pnpm bot` command as it is, on the profile in use unless --profile names one. Its output is its own.
-    const args = [...argv];
+    commandName = passthrough;
+    if (passthrough === 'server' && io.platform === 'darwin') {
+      return fail(new CliError('refused', '`serra server` is for a Linux server, not this Mac.',
+        'Run it on the server, where ./scripts/install.sh put `serra`. To use a server from this Mac, add it in the Serra app.'));
+    }
+    const tokenFlag = argv.find((arg) => arg.startsWith('--') && arg !== '--token-stdin' && SECRET_FLAG.test(arg.slice(2).split('=')[0]!));
+    if (tokenFlag || argv.some((arg) => scrub(arg) !== arg)) return fail(TOKEN_IN_ARGS);
+    // The `pnpm bot` command as it is, on the profile in use unless --profile names one.
+    const args = argv.filter((arg) => passthrough === 'tools' || arg !== '--json').flatMap((arg) => arg.startsWith('--profile=') ? ['--profile', arg.slice('--profile='.length)] : [arg]);
     const at = args.indexOf('--profile');
     const named = at === -1 ? undefined : args[at + 1];
     if (named && !named.includes('/')) {
       try { args[at + 1] = resolveProfileDir(io.root, named, io.env) ?? named; } catch (error) { return fail(asCliError(new CliError('usage', error instanceof Error ? error.message : String(error), 'Run `serra profile list` for the names.'))); }
     }
-    if (passthrough !== 'server' && !args.includes('--profile') && !args.includes('--help')) {
+    if (passthrough !== 'server' && at === -1 && !args.includes('--help')) {
       let dir: string | null = null;
       try { dir = resolveProfileDir(io.root, null, io.env); } catch { /* the command says --profile is needed */ }
       if (dir) args.push('--profile', dir);
     }
     const run = io.botCommand ?? ((list, log, error) => runBotCommand(list, { log, error }));
-    // Unchanged: `serra server pair --ssh` hands the Mac its device token on stdout (src/gateway/ssh.ts).
-    return run(args, (text) => io.stdout(`${text}\n`), (text) => io.stderr(`${text}\n`));
+    // `serra server pair --ssh` hands the Mac its device token on stdout (src/gateway/ssh.ts): that stays as it is.
+    const handsOver = passthrough === 'server' && args.includes('pair') && args.includes('--ssh');
+    if (!json || passthrough === 'tools' || handsOver) {
+      return run(args, (text) => io.stdout(handsOver ? `${text}\n` : `${clean(text)}\n`), (text) => io.stderr(`${clean(text)}\n`));
+    }
+    const output: string[] = [];
+    const errors: string[] = [];
+    const code = await run(args, (text) => output.push(clean(text)), (text) => errors.push(clean(text)));
+    if (code === 0) { io.stdout(`${JSON.stringify({ ok: true, command: commandName, output })}\n`); return EXIT.ok; }
+    return fail(new CliError('failed', errors.at(-1) ?? output.at(-1) ?? `serra ${commandName} failed.`, 'The output says why. Run it without --json to read it as text.', { output, errors }));
   }
 
   const spec = COMMANDS.filter((each) => startsWith(leading, each.path)).sort((a, b) => b.path.length - a.path.length)[0];
@@ -219,10 +238,7 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
   if (parsed.flags.has('help')) { io.stdout(`${commandHelp(spec)}\n`); return EXIT.ok; }
 
   const positionals = parsed.words.slice(spec.path.length);
-  if (positionals.some((word) => scrub(word) !== word)) {
-    return fail(new CliError('usage', 'One of the arguments looks like a token. Tokens never go in a command’s arguments.',
-      'Pipe it on stdin with --token-stdin, or set the environment variable the command’s help names. Treat that token as exposed and make a new one.'));
-  }
+  if (positionals.some((word) => scrub(word) !== word)) return fail(TOKEN_IN_ARGS);
   if (positionals.length < (spec.min ?? 0) || positionals.length > (spec.max ?? Infinity)) {
     return fail(new CliError('usage', positionals.length < (spec.min ?? 0) ? `Missing ${spec.args ?? 'an argument'}.` : 'Too many arguments.', `Usage: ${usageOf(spec)}. Run it with --help.`));
   }

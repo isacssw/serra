@@ -78,7 +78,13 @@ const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 
         env: { PATH: process.env.PATH, ...env }, platform, root,
         engine: (dir) => cliEngine({ root, profileDir: dir, platform, build }),
         restartService: async (dir) => { restarts.push(dir); },
-        botCommand: async (list, log) => { log(`bot ${list.join(' ')}`); if (list.includes('pair')) log(`{"token":"${TELEGRAM_TOKEN}"}`); return 0; },
+        botCommand: async (list, log, error) => {
+          log(`bot ${list.join(' ')}`);
+          if (list.includes('pair')) log(`{"token":"${TELEGRAM_TOKEN}"}`);
+          if (list.includes('releases')) log(`checked with ${BOT_TOKEN}`);
+          if (list.includes('rollback')) { error('No earlier release to go back to.'); return 1; }
+          return 0;
+        },
       };
       const code = await runSerra(args, io);
       let json: Record<string, unknown> | null = null;
@@ -386,11 +392,54 @@ test('approving, the brief and policy, and deleting are refused with where to do
 });
 
 test('the service and server commands pass on to pnpm bot, on the profile in use', async (t) => {
-  const w = world(t);
+  const w = world(t, [['friday', 'Friday'], ['scout', 'Scout']]);
+  await w.run(['profile', 'use', 'friday']);
   assert.equal((await w.run(['restart'])).out, `bot restart --profile ${w.dirs.friday}\n`);
-  assert.equal((await w.run(['server', 'doctor'])).out, 'bot server doctor\n', 'the server command is about the computer');
-  // Pairing over SSH reads the device token from `serra server pair --ssh`'s stdout: it passes through as it is.
-  assert.equal((await w.run(['server', 'pair', '--ssh', '--device', 'Mac'])).out, `bot server pair --ssh --device Mac\n{"token":"${TELEGRAM_TOKEN}"}\n`);
   assert.equal((await w.run(['restart', '--profile', '/Users/you/x'])).out, 'bot restart --profile /Users/you/x\n');
-  assert.equal((await w.run(['prepare', '--profile', 'Friday'])).out, `bot prepare --profile ${w.dirs.friday}\n`, 'a name is its folder');
+  assert.equal((await w.run(['prepare', '--profile', 'Scout'])).out, `bot prepare --profile ${w.dirs.scout}\n`, 'a name is its folder');
+  assert.equal((await w.run(['stop', '--profile=scout'])).out, `bot stop --profile ${w.dirs.scout}\n`, 'the = form names the profile too');
+
+  // With --json: one JSON object, the exit code says how it went, and no token in it.
+  const started = await w.run(['start', '--json']);
+  assert.deepEqual(started.json, { ok: true, command: 'start', output: [`bot start --profile ${w.dirs.friday}`] });
+  const releases = await w.run(['releases', '--json']);
+  assert.ok(!releases.out.includes(BOT_TOKEN), 'output is cleaned of tokens');
+  const rolled = await w.run(['rollback', '--json']);
+  assert.equal(rolled.code, 1);
+  assert.equal((rolled.json!.error as { message: string }).message, 'No earlier release to go back to.');
+  assert.ok(!(await w.run(['releases'])).out.includes(BOT_TOKEN), 'as text too');
+});
+
+test('the pnpm bot commands refuse a token in their arguments too, and the server commands stay on the server', async (t) => {
+  const w = world(t);
+  for (const args of [
+    ['secrets', 'set', 'SLACK_BOT_TOKEN', BOT_TOKEN, '--env', '--json'],
+    ['secrets', 'set', 'SLACK_BOT_TOKEN', `--value=${BOT_TOKEN}`, '--json'],
+    ['start', '--api-key', 'x', '--json'],
+  ]) {
+    const result = await w.run(args);
+    assert.equal(result.code, EXIT.usage, args.join(' '));
+    assert.ok(!result.out.includes(BOT_TOKEN) && !result.err.includes(BOT_TOKEN), 'not echoed');
+  }
+  const mac = await w.run(['server', 'gateway', '--json']);
+  assert.equal(mac.code, EXIT.refused, 'no gateway, so no port, from the Mac');
+  assert.equal(mac.out.includes('bot server'), false);
+
+  const linux = { platform: 'linux' };
+  assert.equal((await w.run(['server', 'doctor'], linux)).out, 'bot server doctor\n', 'the server command is about the computer');
+  // Pairing over SSH reads the device token from `serra server pair --ssh`'s stdout: it passes through as it is.
+  assert.equal((await w.run(['server', 'pair', '--ssh', '--device', 'Mac'], linux)).out, `bot server pair --ssh --device Mac\n{"token":"${TELEGRAM_TOKEN}"}\n`);
+});
+
+test('on Linux a Slack token Slack turns away leaves the one in .env as it was', async (t) => {
+  const w = world(t);
+  const dir = w.dirs.friday!;
+  const before = readFileSync(join(dir, '.env'), 'utf8');
+  const bad = 'xoxb-9999-8888-mistypedvalue';
+  const result = await w.run(['channel', 'add', 'slack', '--token-stdin', '--json'], { stdin: `SLACK_BOT_TOKEN=${bad}\n`, platform: 'linux' });
+  assert.equal(result.code, 1);
+  assert.match((result.json!.error as { message: string }).message, /invalid_auth/);
+  assert.equal(readFileSync(join(dir, '.env'), 'utf8'), before);
+  assert.ok(!result.out.includes(bad));
+  assert.deepEqual(w.restarts, []);
 });
