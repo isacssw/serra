@@ -157,7 +157,13 @@ export const Channels = () => {
     try { setView(await bridge.channels.status()); setLoadError(null); }
     catch (error) { setLoadError(errorText(error)); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  // Coming back to the window looks again: `serra channel add` may have connected one meanwhile.
+  useEffect(() => {
+    void load();
+    const refresh = (): void => { void load(); };
+    window.addEventListener('focus', refresh);
+    return () => { window.removeEventListener('focus', refresh); };
+  }, [load]);
   // While it waits for the owner, look again now and then: pairing happens in the chat.
   const telegram = view?.telegram ?? null;
   const discord = view?.discord ?? null;

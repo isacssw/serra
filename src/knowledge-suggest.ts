@@ -5,14 +5,15 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from './lib/atomic.ts';
 import { PROPOSALS_DIR } from './knowledge-rules.ts';
+import { isRecord } from './lib/guards.ts';
 import type { KnowledgePage } from './contracts.ts';
 
 /** Where suggestions from the `serra` command wait. */
-export const CLI_PROPOSALS_FOLDER = 'from-cli';
+const CLI_PROPOSALS_FOLDER = 'from-cli';
 
 /** The page types a suggestion may have, as `knowledge/README.md` and the brief name them. */
 export const SUGGESTION_TYPES = ['preference', 'rule', 'decision', 'voice', 'person', 'reference'] as const;
-export type SuggestionType = typeof SUGGESTION_TYPES[number];
+type SuggestionType = typeof SUGGESTION_TYPES[number];
 
 export interface Suggestion {
   /** The page's title, its first `# ` heading. */
@@ -22,7 +23,7 @@ export interface Suggestion {
   /** One sentence saying when the page matters. */
   description: string;
   type: SuggestionType;
-  /** An existing page it replaces or extends, relative to `knowledge/`, like `owner/role.md`. */
+  /** The page it replaces, or where a new page goes, relative to `knowledge/`, like `owner/role.md`. */
   target?: string;
 }
 
@@ -43,16 +44,16 @@ const oneLine = (value: unknown, what: string, max: number): string => {
 
 /** A checked suggestion from untrusted input, or an error that says what to fix. */
 export const parseSuggestion = (value: unknown): Suggestion => {
-  if (typeof value !== 'object' || value === null) throw new Error('Give the suggestion a title, a description and its text.');
-  const input = value as Record<string, unknown>;
+  if (!isRecord(value)) throw new Error('Give the suggestion a title, a description and its text.');
+  const input = value;
   const title = oneLine(input.title, 'The title', MAX_TITLE);
   const description = oneLine(input.description, 'The description', MAX_DESCRIPTION);
   if (typeof input.body !== 'string' || !input.body.trim()) throw new Error('The suggestion’s text is missing.');
   const body = input.body.trim();
   if (body.length > MAX_BODY) throw new Error(`The suggestion’s text is longer than ${MAX_BODY} characters.`);
   if (/^---\s*$/m.test(body)) throw new Error('Leave the header out of the text: Serra writes it.');
-  const type = input.type ?? 'preference';
-  if (!SUGGESTION_TYPES.some((each) => each === type)) throw new Error(`The type must be one of: ${SUGGESTION_TYPES.join(', ')}.`);
+  const type = SUGGESTION_TYPES.find((each) => each === (input.type ?? 'preference'));
+  if (!type) throw new Error(`The type must be one of: ${SUGGESTION_TYPES.join(', ')}.`);
   let target: string | undefined;
   if (input.target !== undefined && input.target !== null && input.target !== '') {
     target = oneLine(input.target, 'The target page', 200);
@@ -60,7 +61,7 @@ export const parseSuggestion = (value: unknown): Suggestion => {
       throw new Error('The target page is a path under knowledge/, like owner/role.md.');
     }
   }
-  return { title, body, description, type: type as SuggestionType, ...(target ? { target } : {}) };
+  return { title, body, description, type, ...(target ? { target } : {}) };
 };
 
 /** The file name part for a title: lower case words joined by `-`. */

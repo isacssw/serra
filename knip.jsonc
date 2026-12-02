@@ -3,6 +3,7 @@
   // Unused files, dependencies and exports (pnpm lint). Exports used only by tests count as used.
   "entry": [
     "src/{index,manage,setup,doctor,onboard,check-knowledge}.ts",
+    "src/cli/main.ts",
     "src/commands/*.ts",
     "app/main/index.ts",
     "app/preload.ts",

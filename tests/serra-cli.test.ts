@@ -78,7 +78,7 @@ const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 
         env: { PATH: process.env.PATH, ...env }, platform, root,
         engine: (dir) => cliEngine({ root, profileDir: dir, platform, build }),
         restartService: async (dir) => { restarts.push(dir); },
-        botCommand: async (list, log) => { log(`bot ${list.join(' ')}`); return 0; },
+        botCommand: async (list, log) => { log(`bot ${list.join(' ')}`); if (list.includes('pair')) log(`{"token":"${TELEGRAM_TOKEN}"}`); return 0; },
       };
       const code = await runSerra(args, io);
       let json: Record<string, unknown> | null = null;
@@ -389,6 +389,8 @@ test('the service and server commands pass on to pnpm bot, on the profile in use
   const w = world(t);
   assert.equal((await w.run(['restart'])).out, `bot restart --profile ${w.dirs.friday}\n`);
   assert.equal((await w.run(['server', 'doctor'])).out, 'bot server doctor\n', 'the server command is about the computer');
+  // Pairing over SSH reads the device token from `serra server pair --ssh`'s stdout: it passes through as it is.
+  assert.equal((await w.run(['server', 'pair', '--ssh', '--device', 'Mac'])).out, `bot server pair --ssh --device Mac\n{"token":"${TELEGRAM_TOKEN}"}\n`);
   assert.equal((await w.run(['restart', '--profile', '/Users/you/x'])).out, 'bot restart --profile /Users/you/x\n');
   assert.equal((await w.run(['prepare', '--profile', 'Friday'])).out, `bot prepare --profile ${w.dirs.friday}\n`, 'a name is its folder');
 });

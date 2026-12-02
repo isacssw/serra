@@ -8,6 +8,7 @@ import { codeRoot, defaultProfileRoot } from '../config.ts';
 import { createEngine, type EngineHandlers } from '../handlers/index.ts';
 import type { CoreContext, HostPort } from '../handlers/context.ts';
 import { profileName, profilesUnder } from '../profiles.ts';
+import { isRecord } from '../lib/guards.ts';
 import { SetupIncomplete } from '../setup-incomplete.ts';
 import { socketStatusSource } from '../status-source.ts';
 
@@ -20,8 +21,10 @@ const cliHost: HostPort = {
 
 /** This Serra's version, from its package.json. */
 export const serraVersion = (): string => {
-  try { return String((JSON.parse(readFileSync(join(codeRoot, 'package.json'), 'utf8')) as { version?: unknown }).version ?? 'unknown'); }
-  catch { return 'unknown'; }
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(codeRoot, 'package.json'), 'utf8'));
+    return isRecord(value) && typeof value.version === 'string' ? value.version : 'unknown';
+  } catch { return 'unknown'; }
 };
 
 /**

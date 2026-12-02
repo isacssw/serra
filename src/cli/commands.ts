@@ -33,7 +33,7 @@ export class CliError extends Error {
 /** What a command answers: JSON fields, the lines a person reads, and the steps that come next. */
 export interface Outcome { data: Record<string, unknown>; text: string[]; next?: string[] }
 
-export interface CommandContext {
+interface CommandContext {
   handlers: EngineHandlers;
   /** The profile folder the command acts on (checked before `run` for a command that needs one). */
   profileDir: string | null;
@@ -50,7 +50,7 @@ export interface CommandContext {
   secret(value: string): void;
 }
 
-export interface FlagSpec { value: boolean; help: string }
+interface FlagSpec { value: boolean; help: string }
 
 export interface CommandSpec {
   path: readonly string[];
@@ -315,7 +315,7 @@ const slackTokens = async (context: CommandContext): Promise<Partial<Record<Secr
   if (context.flag('token-stdin')) {
     for (const line of (await context.readStdin('the tokens')).split('\n')) {
       const match = /^\s*(SLACK_BOT_TOKEN|SLACK_APP_TOKEN)\s*=\s*(\S+)\s*$/.exec(line);
-      if (match) found[match[1] as SecretName] = match[2]!;
+      if (match) found[match[1] === 'SLACK_BOT_TOKEN' ? 'SLACK_BOT_TOKEN' : 'SLACK_APP_TOKEN'] = match[2]!;
     }
     if (Object.keys(found).length === 0) {
       throw new CliError('usage', 'No Slack token came on stdin.', 'Send one line per token: SLACK_BOT_TOKEN=xoxb-… and SLACK_APP_TOKEN=xapp-….');
@@ -557,7 +557,7 @@ const knowledgeSuggest: CommandSpec = {
     text: { value: true, help: 'The page’s text. Or --text-stdin.' },
     'text-stdin': { value: false, help: 'Read the page’s text from stdin.' },
     type: { value: true, help: `The kind of page: ${SUGGESTION_TYPES.join(', ')} (default preference).` },
-    target: { value: true, help: 'An existing page it replaces or extends, like owner/role.md.' },
+    target: { value: true, help: 'The page it replaces, or where a new page goes (its folder and file name), like owner/role.md.' },
   },
   max: 0,
   profile: true,
@@ -571,11 +571,13 @@ const knowledgeSuggest: CommandSpec = {
     if (!value('title') || !value('description') || typeof text !== 'string') {
       throw new CliError('usage', 'A suggestion needs --title, --description and its text (--text or --text-stdin).', 'Run `serra knowledge suggest --help` for an example.');
     }
+    const type = SUGGESTION_TYPES.find((each) => each === (value('type') ?? 'preference'));
+    if (!type) throw new CliError('usage', `The type must be one of: ${SUGGESTION_TYPES.join(', ')}.`, 'Pick one of those with --type.');
     let path: string;
     try {
       ({ path } = await handlers.proposals.suggest({
         title: value('title')!, description: value('description')!, body: text,
-        type: (value('type') ?? 'preference') as typeof SUGGESTION_TYPES[number], ...(value('target') ? { target: value('target')! } : {}),
+        type, ...(value('target') ? { target: value('target')! } : {}),
       }));
     } catch (error) { throw new CliError('usage', error instanceof Error ? error.message : String(error), 'Fix that, then suggest again.'); }
     return {

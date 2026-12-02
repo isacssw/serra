@@ -121,7 +121,9 @@ const parseArgs = (argv: readonly string[], known: (name: string) => { value: bo
     if (arg === '--') { words.push(...argv.slice(index + 1)); break; }
     if (arg === '-h') { flags.set('help', true); continue; }
     if (!arg.startsWith('--') || arg === '--') { words.push(arg); continue; }
-    const [name, inline] = arg.slice(2).split(/=(.*)/s, 2) as [string, string | undefined];
+    const equals = arg.indexOf('=');
+    const name = equals === -1 ? arg.slice(2) : arg.slice(2, equals);
+    const inline = equals === -1 ? undefined : arg.slice(equals + 1);
     if (SECRET_FLAG.test(name) && name !== 'token-stdin') {
       throw new CliError('usage', `--${name} isn’t accepted: tokens never go in a command’s arguments, where shell history and other programs can read them.`,
         'Pipe the token on stdin with --token-stdin, or set the environment variable the command’s help names. If you already typed it, treat it as exposed and make a new one.');
@@ -187,7 +189,8 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
       if (dir) args.push('--profile', dir);
     }
     const run = io.botCommand ?? ((list, log, error) => runBotCommand(list, { log, error }));
-    return run(args, (text) => io.stdout(`${clean(text)}\n`), (text) => io.stderr(`${clean(text)}\n`));
+    // Unchanged: `serra server pair --ssh` hands the Mac its device token on stdout (src/gateway/ssh.ts).
+    return run(args, (text) => io.stdout(`${text}\n`), (text) => io.stderr(`${text}\n`));
   }
 
   const spec = COMMANDS.filter((each) => startsWith(leading, each.path)).sort((a, b) => b.path.length - a.path.length)[0];
@@ -265,7 +268,7 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
 
 const readAll = async (): Promise<string> => {
   const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  for await (const chunk of process.stdin as AsyncIterable<Buffer | string>) chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
   return Buffer.concat(chunks).toString('utf8');
 };
 

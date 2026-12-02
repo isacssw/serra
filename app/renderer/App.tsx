@@ -24,6 +24,7 @@ import { Proposals } from './screens/Proposals.tsx';
 import { Secrets } from './screens/Secrets.tsx';
 import { Alerts } from './screens/settings/Alerts.tsx';
 import { Appearance } from './screens/settings/Appearance.tsx';
+import { CommandLine } from './screens/settings/CommandLine.tsx';
 import { BotSlack } from './screens/settings/BotSlack.tsx';
 import { Channels } from './screens/settings/Channels.tsx';
 import { People } from './screens/settings/People.tsx';
@@ -73,6 +74,7 @@ const screens: Record<RouteId, ReactElement> = {
   'settings-profiles': <Profiles />,
   'settings-servers': <Servers />,
   'settings-appearance': <Appearance />,
+  'settings-command-line': <CommandLine />,
 };
 
 /** Saves the screen in prefs when the owner moves to another one, so the next launch opens there. */

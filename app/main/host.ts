@@ -4,6 +4,7 @@
 import type { CoreContext, HostPort } from '../../src/handlers/context.ts';
 import type { AppInfo, Handlers } from './bridge.ts';
 import type { AppUpdater } from './app-updater.ts';
+import { installCli, type CliInstallOptions } from './cli-install.ts';
 import { mergePrefs, type PrefsStore } from './prefs.ts';
 import { isExternalUrl } from './window-options.ts';
 
@@ -19,6 +20,8 @@ export interface HostContext extends HostPort {
   openExternal(url: string): Promise<void>;
   /** The app's updater (SERRA-46). Absent in tests that don't need it. */
   appUpdater?: AppUpdater;
+  /** Where Install command line tool writes `serra` and what it runs (cli-install.ts). Absent: it says it can't. */
+  cli?: CliInstallOptions;
 }
 
 export const appHandlers = (context: HostContext): Handlers<'app'> => ({
@@ -35,6 +38,10 @@ export const appHandlers = (context: HostContext): Handlers<'app'> => ({
   },
   openProfileFolder: async () => { await context.openPath(context.profileDir()); },
   rendered: () => { context.appUpdater?.started(); },
+  installCli: () => {
+    if (!context.cli) throw new Error('This copy of Serra can’t install the command line tool.');
+    return installCli(context.cli);
+  },
 });
 
 /** The profile in use, as the engine selects it: kept in the app's prefs, so the next launch opens the same one. */

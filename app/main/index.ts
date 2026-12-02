@@ -40,6 +40,7 @@ import { isAppUrl } from './window-options.ts';
 import { runSmokeChecks } from './smoke.ts';
 import { followProposals, type ProposalsFollower } from './proposals-watch.ts';
 import { followAgentBackend, type AgentBackendFollower } from './agent-backend-watch.ts';
+import { followActiveProfile, type ActiveProfileFollower } from './active-profile-watch.ts';
 import { toolPath } from './tool-path.ts';
 import { stopAll as stopToolChecks } from '../../src/exec.ts';
 import { releasesUrl, type AppUpdateView } from '../../src/app-updates.ts';
@@ -79,6 +80,8 @@ let notifications: SerraNotifications | null = null;
 let proposals: ProposalsFollower | null = null;
 /** Watches the profile's `agent-backend.json` and tells the window when custom ACP agents change on disk. */
 let agentBackendWatch: AgentBackendFollower | null = null;
+/** Shares the profile in use with the `serra` command, and follows `serra profile use` (src/active-profile.ts). */
+let activeProfile: ActiveProfileFollower | null = null;
 
 const start = async (): Promise<void> => {
   // The saved theme applies to native parts before any window opens, and follows every save (APP-28).
@@ -110,7 +113,7 @@ const start = async (): Promise<void> => {
       const before = profileDirOrNull();
       stored.set(next);
       // Each profile's notifications follow its own daemon, so a switch reports nothing.
-      if (profileDirOrNull() !== before) { push('profiles', null); refreshProfiles(); }
+      if (profileDirOrNull() !== before) { push('profiles', null); refreshProfiles(); activeProfile?.record(profileDirOrNull()); }
       status.follow(profileDirOrNull());
       proposals?.follow(profileDirOrNull());
       agentBackendWatch?.follow(profileDirOrNull());
@@ -192,6 +195,8 @@ const start = async (): Promise<void> => {
     profileDirOrNull,
     profileDir,
     appUpdater,
+    // Settings › Command line: `serra` runs this executable as Node on the bundle in this app folder.
+    cli: { home: homedir(), executable: app.getPath('exe'), appDir },
     trashItem: (path) => shell.trashItem(path),
     chooseFolder: async ({ title, buttonLabel, defaultPath }) => {
       const options = { title, buttonLabel, properties: ['openDirectory' as const, 'createDirectory' as const], ...(defaultPath && existsSync(defaultPath) ? { defaultPath } : {}) };
@@ -349,6 +354,11 @@ const start = async (): Promise<void> => {
     profiles: () => { refreshProfiles(); },
   });
   registerHandlers(ipcMain, handlers, isAppPage);
+  // Started with --profile, the window is pinned and isn't the profile in use; the smoke test keeps to its own folder.
+  if (!argument && !smoke) {
+    activeProfile = followActiveProfile({ root: profileRoot, shown: profileDirOrNull, switchProfile: (ref) => Promise.resolve(handlers.profiles.switch(ref)) });
+    activeProfile.record(profileDirOrNull());
+  }
 
   let resendStatus = (): void => {};
   const open = async (): Promise<BrowserWindow> => {
@@ -406,7 +416,7 @@ const start = async (): Promise<void> => {
     stopToolChecks();
     for (const notification of shownUpdateNotifications) notification.close();
     shownUpdateNotifications.clear();
-    notifications?.stop(); notifications = null; tray?.destroy(); tray = null; proposals?.close(); proposals = null; agentBackendWatch?.close(); agentBackendWatch = null; status.close();
+    notifications?.stop(); notifications = null; tray?.destroy(); tray = null; proposals?.close(); proposals = null; agentBackendWatch?.close(); agentBackendWatch = null; activeProfile?.close(); activeProfile = null; status.close();
     health.close();
     if (healthTimer) clearTimeout(healthTimer);
     pairing.close();
@@ -466,7 +476,7 @@ const start = async (): Promise<void> => {
   app.on('activate', () => { if (!window) void open(); });
   const first = await open();
   if (smokeUserData) {
-    const ok = await runSmokeChecks(first, () => resendStatus());
+    const ok = await runSmokeChecks(first, () => resendStatus(), { appDir, home: smokeUserData });
     // `app.exit` skips `will-quit`, so clean up here.
     for (const notification of shownUpdateNotifications) notification.close();
     shownUpdateNotifications.clear();

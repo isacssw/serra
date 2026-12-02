@@ -1,5 +1,6 @@
 // `--smoke` checks, run against the real window: no Node in the page, the bridge is there, and with no daemon the
 // window gets `stopped` and a failing call rejects with its message instead of crashing anything.
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,7 @@ import { writeChatFixture } from './chat-fixture.ts';
 import { writeGraphFixture } from './graph-fixture.ts';
 import { windowOptions } from './window-options.ts';
 import { missingRuntimeFiles } from './runtime-files.ts';
+import { cliBundle } from './cli-install.ts';
 
 interface PageReport {
   require: string;
@@ -1444,7 +1446,39 @@ const runFirstRunChecks = async (window: BrowserWindow): Promise<string[]> => {
   return failures;
 };
 
-export const runSmokeChecks = async (window: BrowserWindow, resendStatus: () => void): Promise<boolean> => {
+/** What a run of the bundled command gave: its exit code (null: it didn't start or was killed) and what it printed. */
+interface CliRun { code: number | null; stdout: string; stderr: string }
+
+/**
+ * The bundled `serra` (app/out/cli/serra.mjs), run the way Install command line tool's wrapper runs it: this app's
+ * executable as Node. HOME is the smoke's throwaway folder, so it finds no profile on this Mac.
+ */
+const runCli = (appDir: string, home: string, args: string[]): Promise<CliRun> => new Promise((done) => {
+  execFile(process.execPath, [cliBundle(appDir), ...args], { env: { ...process.env, HOME: home, ELECTRON_RUN_AS_NODE: '1' }, timeout: 30_000 },
+    (error, stdout, stderr) => {
+      const code = error ? (typeof error.code === 'number' ? error.code : null) : 0;
+      done({ code, stdout: String(stdout), stderr: String(stderr) });
+    });
+});
+
+/** The command line tool ships in the app and runs on its executable: `--help` and `status --json` with no profile. */
+const runCliChecks = async (appDir: string, home: string): Promise<string[]> => {
+  if (!existsSync(cliBundle(appDir))) return [`the command line tool is missing: ${cliBundle(appDir)}`];
+  const failures: string[] = [];
+  const help = await runCli(appDir, home, ['--help']);
+  if (help.code !== 0) failures.push(`serra --help exited ${help.code}: ${help.stderr.trim().split('\n').slice(-3).join(' ')}`);
+  else if (!help.stdout.includes('channel add')) failures.push('serra --help does not list channel add');
+  const status = await runCli(appDir, home, ['status', '--json']);
+  let parsed: unknown = null;
+  try { parsed = JSON.parse(status.stdout); } catch { /* reported below */ }
+  if ((parsed as { ok?: unknown } | null)?.ok !== true) {
+    failures.push(`serra status --json did not print ok:true (exit ${status.code}): ${(status.stdout || status.stderr).trim().slice(0, 300)}`);
+  }
+  console.log(`[serra] smoke cli: --help exit ${help.code}, status --json exit ${status.code}${failures.length ? '' : ', ok:true'}`);
+  return failures;
+};
+
+export const runSmokeChecks = async (window: BrowserWindow, resendStatus: () => void, cli: { appDir: string; home: string }): Promise<boolean> => {
   const timer = setTimeout(resendStatus, 300);
   let report: PageReport;
   try { report = await window.webContents.executeJavaScript(pageScript) as PageReport; }
@@ -1477,8 +1511,8 @@ export const runSmokeChecks = async (window: BrowserWindow, resendStatus: () => 
     // "Welcome back" when profiles already exist on this Mac (they are only read).
     !/^Welcome (to Serra|back)$/.test(report.renderer.setup.heading ?? '') && 'setup did not open on its welcome',
     report.renderer.setup.sidebar && 'setup shows the sidebar',
-    report.renderer.gated.length !== report.renderer.visited.length - 2 && `with no profile, ${report.renderer.gated.length} of ${report.renderer.visited.length} screens showed the setup state, not all but Updates and Appearance`,
-    ...['updates', 'settings-appearance'].filter((route) => report.renderer.gated.includes(route)).map((route) => `${route} is gated but works without a profile`),
+    report.renderer.gated.length !== report.renderer.visited.length - 3 && `with no profile, ${report.renderer.gated.length} of ${report.renderer.visited.length} screens showed the setup state, not all but Updates, Appearance and Command line`,
+    ...['updates', 'settings-appearance', 'settings-command-line'].filter((route) => report.renderer.gated.includes(route)).map((route) => `${route} is gated but works without a profile`),
     report.renderer.visited.length < 15 && 'the sidebar does not list every screen',
     ...report.renderer.visited.filter((v) => v.heading !== v.label).map((v) => `sidebar item ${v.route} did not open its screen`),
     ...report.renderer.palette.notOpened.map((route) => `⌘K did not open the command palette on ${route}`),
@@ -1487,6 +1521,7 @@ export const runSmokeChecks = async (window: BrowserWindow, resendStatus: () => 
     report.renderer.palette.options < 18 && 'the command palette does not list every built-in action',
     report.renderer.palette.ranTo !== 'Diagnostics' && 'running a palette search did not open its screen',
     ...missing.map((path) => `runtime file ${path} is missing under ${codeRoot}`),
+    ...await runCliChecks(cli.appDir, cli.home),
     ...await runLayoutChecks(window),
     ...await runThemeChecks(window),
     ...await runGraphChecks(window),
