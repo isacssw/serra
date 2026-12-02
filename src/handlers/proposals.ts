@@ -8,6 +8,7 @@ import { similarPages } from '../knowledge-health.ts';
 import { listKnowledgeFiles } from '../knowledge-overview.ts';
 import type { Audience } from '../owner-model.ts';
 import { isRecord } from '../lib/guards.ts';
+import { parseSuggestion, writeSuggestion } from '../knowledge-suggest.ts';
 import type { Handlers } from '../api.ts';
 import type { CoreContext } from './context.ts';
 
@@ -72,6 +73,7 @@ export const proposalsHandlers = (context: CoreContext): Handlers<'proposals'> =
     },
     archived: () => service().listArchived(),
     restore: (page) => ({ undoId: service().restorePage(text(page, 'Page')).id }),
+    suggest: (suggestion) => ({ path: writeSuggestion(join(context.profileDir(), 'knowledge'), parseSuggestion(suggestion)) }),
     similar: (path) => {
       const knowledge = join(context.profileDir(), 'knowledge');
       const { proposed, proposal } = service().readProposal(text(path, 'Proposal'));

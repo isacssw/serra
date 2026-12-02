@@ -78,6 +78,8 @@ export type Notice =
   | { kind: 'setup-problem'; problem: SetupProblem }
   /** The thread carries on in a fresh T3 session because some knowledge it used changed. */
   | { kind: 'fresh-session' }
+  /** The owner asked for a test message (`serra channel test`), in their own conversation with the bot. */
+  | { kind: 'test' }
   /** The worker waits for something only T3 can show (a token, an approval, a form too big for the chat). */
   /** `where`: the app's Jobs screen, for a backend with no web link to answer in (ACP); absent: T3. */
   | { kind: 'waiting-in-t3'; link: T3Link | null; where?: 'app' }

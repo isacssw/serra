@@ -147,7 +147,9 @@ export type RunOp =
   | { op: 'task'; request: string }
   | { op: 'interview' }
   | { op: 'send'; backend: string; threadId: string; message: string }
-  | { op: 'answer'; backend: string; threadId: string; requestId: string; answers: Record<string, unknown> };
+  | { op: 'answer'; backend: string; threadId: string; requestId: string; answers: Record<string, unknown> }
+  /** A fixed test message to the owner in one chat the bot serves (`serra channel test`, docs/cli.md). */
+  | { op: 'test'; chat: string };
 export type RunRequest = { type: 'run'; id: string } & RunOp;
 type RunReply = { type: 'run'; id: string } & ({ ok: true; value: unknown } | { ok: false; error: string });
 type RunHandler = (request: RunRequest) => Promise<unknown>;
@@ -161,6 +163,7 @@ const parseRunRequest = (text: string): RunRequest | null => {
   const base = { type: 'run' as const, id: value.id };
   if (value.op === 'task' && short(value.request, 8_000)) return { ...base, op: 'task', request: value.request };
   if (value.op === 'interview') return { ...base, op: 'interview' };
+  if (value.op === 'test' && short(value.chat, 32)) return { ...base, op: 'test', chat: value.chat };
   if (!short(value.backend, 80) || !short(value.threadId, 200)) return null;
   if (value.op === 'send' && short(value.message, 8_000)) return { ...base, op: 'send', backend: value.backend, threadId: value.threadId, message: value.message };
   if (value.op === 'answer' && short(value.requestId, 200) && isRecord(value.answers)) {
@@ -492,7 +495,9 @@ export const requestNames = (
  * Asks the daemon in `profileDir` to do a `RunRequest` and resolves its value. Rejects with the daemon's own sentence,
  * or with one saying the bot must run, when there is no daemon or it doesn't answer in time.
  */
-export const requestRun = (profileDir: string, request: RunOp, { timeoutMs = 120_000 }: { timeoutMs?: number } = {}): Promise<unknown> =>
+export const requestRun = (profileDir: string, request: RunOp, {
+  timeoutMs = 120_000, notRunningText = 'Start the bot first: an ACP agent runs in the bot.', timeoutText = 'The bot didn’t answer in time. Check it’s running, then try again.',
+}: { timeoutMs?: number; notRunningText?: string; timeoutText?: string } = {}): Promise<unknown> =>
   new Promise((resolve, reject) => {
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     let done = false;
@@ -505,8 +510,8 @@ export const requestRun = (profileDir: string, request: RunOp, { timeoutMs = 120
       socket.destroy();
       if (error) reject(error); else resolve(value);
     };
-    const notRunning = (): Error => new Error('Start the bot first: an ACP agent runs in the bot.');
-    const timer = setTimeout(() => finish(new Error('The bot didn’t answer in time. Check it’s running, then try again.')), timeoutMs);
+    const notRunning = (): Error => new Error(notRunningText);
+    const timer = setTimeout(() => finish(new Error(timeoutText)), timeoutMs);
     socket.setEncoding('utf8');
     socket.on('connect', () => { socket.write(`${JSON.stringify({ ...request, type: 'run', id })}\n`); });
     socket.on('data', (chunk: string) => {

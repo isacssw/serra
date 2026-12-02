@@ -12,6 +12,7 @@ import { setReviewWeekly, type KnowledgeReview } from '../knowledge-review-store
 import { createMeetingRuns } from '../meeting-runs.ts';
 import { chosenBackend } from '../agent/select.ts';
 import { profileT3Bin } from '../cleanup.ts';
+import { searchPages } from '../knowledge-suggest.ts';
 import type { Handlers } from '../api.ts';
 import type { CoreContext } from './context.ts';
 
@@ -44,6 +45,11 @@ export const pagesHandlers = (context: CoreContext): Handlers<'pages'> => {
       return knowledge.listPages({ roots: roots() });
     },
     read: (path) => service().readPage(pagePath(path)),
+    search: (query) => {
+      if (typeof query !== 'string') throw new Error('Say what to search for.');
+      const knowledge = service();
+      return searchPages(knowledge.listPages({ roots: roots() }), query, (path) => knowledge.readPage(path));
+    },
     save: (path, text, expected) => {
       if (typeof text !== 'string') throw new Error('A page is text.');
       if (expected !== undefined && typeof expected !== 'string') throw new Error('Save the page as you loaded it.');

@@ -13,6 +13,7 @@ import { type FSWatcher, readFileSync, watch } from 'node:fs';
 import { join, sep } from 'node:path';
 import { type Config, type Profile, PROFILE_FILE, validateProfile } from './config.ts';
 import { AGENT_BACKEND_FILE } from './agent/acp-agents.ts';
+import { ACTIVE_PROFILE_FILE } from './active-profile.ts';
 import type { ProfileSection } from './contracts.ts';
 import { PROPOSALS_DIR } from './knowledge-rules.ts';
 import { PROFILE_SECTIONS, PROFILE_SETTINGS } from './profile-settings.ts';
@@ -148,3 +149,10 @@ export const watchProposals = (knowledgeDir: string, onChange: () => void, optio
  */
 export const watchAgentBackend = (profileDir: string, onChange: () => void, options: WatchOptions = {}): ProfileWatcher =>
   watchFolder(profileDir, (filename) => filename === null || filename === AGENT_BACKEND_FILE, onChange, options);
+
+/**
+ * Call `onChange` shortly after `active-profile.json` in the profiles folder changes: `serra profile use` picked
+ * another profile, so the app switches to it (src/active-profile.ts).
+ */
+export const watchActiveProfile = (root: string, onChange: () => void, options: WatchOptions = {}): ProfileWatcher =>
+  watchFolder(root, (filename) => filename === null || filename === ACTIVE_PROFILE_FILE, onChange, options);

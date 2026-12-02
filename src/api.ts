@@ -30,6 +30,7 @@ import type { EveCheckView, EveInput } from './agent/eve-connect.ts';
 import type { RunChat } from './agent/runs-view.ts';
 import type { MeetingProvider, ProviderStatus } from './meeting-sources.ts';
 import type { T3Providers } from './t3-providers.ts';
+import type { SearchHit, Suggestion } from './knowledge-suggest.ts';
 import type { PairOutcome, PairProbe, ServerView } from './gateway/pairing.ts';
 import type { ServerHealth } from './gateway/health.ts';
 import type { DetectedProject, OwnerConfirmed, ProfileDraft, ProfileSummary, SetupProgress, SlackManifest } from './setup.ts';
@@ -230,6 +231,12 @@ export interface AppInfo {
   profileDir: string | null;
 }
 
+/** Where Install command line tool put `serra`, and whether a new shell finds it without a PATH change. */
+export interface CliInstall { path: string; onPath: boolean }
+
+/** What one chat answered to `channels.test`: a test message went to the owner there. */
+export interface ChannelTest { chat: 'slack' | 'telegram' | 'discord' | 'clickup'; sent: true }
+
 /** What a reversible knowledge action returns, so the screen can offer Undo. */
 export interface UndoHandle { undoId: string }
 
@@ -262,6 +269,8 @@ export interface SerraApi {
     openProfileFolder(): void;
     /** The window drew its first screen. A launch that finishes an update confirms it with this (SERRA-46). */
     rendered(): void;
+    /** Settings › Command line: puts the `serra` command in `~/.local/bin` (docs/cli.md). Replaces only a `serra` it wrote. */
+    installCli(): CliInstall;
   };
   /**
    * Servers this Mac is paired with (SB-32), answered by the Mac app itself, like `app`: the pairing and the Keychain
@@ -404,6 +413,11 @@ export interface SerraApi {
     archived(): { path: string; description: string }[];
     /** Bring a retired page back where it was, with an index row. */
     restore(page: string): UndoHandle;
+    /**
+     * Adds a suggested page to the queue as a proposal (`knowledge/proposals/from-cli/`), never to the knowledge itself:
+     * it becomes knowledge only when the owner approves it here. The `serra knowledge suggest` command uses it.
+     */
+    suggest(suggestion: Suggestion): { path: string };
     /** Existing pages the proposal looks like, with the lines they share: where it may belong instead of a new page. */
     similar(path: string): { path: string; similarity: number; shared: string[]; disagrees: { page: string; proposal: string } | null }[];
   };
@@ -411,6 +425,8 @@ export interface SerraApi {
   pages: {
     list(): KnowledgePage[];
     read(path: string): string;
+    /** Pages that hold every word of `query`, best first, with up to three matching lines each. */
+    search(query: string): SearchHit[];
     /** `expected`: the text the editor loaded; refused when the page changed since. */
     save(path: string, text: string, expected?: string): KnowledgePage;
     /** Each file under `knowledge/` that changed outside Serra since the owner approved it: its approved text and its text now (null: none). */
@@ -512,6 +528,11 @@ export interface SerraApi {
     connectClickUp(tokenOrReference: string, workspaceId?: string): ChannelsView;
     /** Forgets the ClickUp member and its owner. Applies when the bot restarts. */
     disconnectClickUp(): ChannelsView;
+    /**
+     * Asks the running bot to send the owner a fixed test message in that chat, in their own conversation with the
+     * bot. Fails with what to do when the bot isn't running, doesn't serve that chat yet, or the owner hasn't paired.
+     */
+    test(chat: ChannelTest['chat']): ChannelTest;
   };
   /** Tools (APP-23, SERRA-39), read-only: what the worker can use. MCP servers by name, never their config. */
   tools: {
@@ -690,7 +711,7 @@ const methods = <N extends Namespace>() => <const L extends readonly string[]>(l
 
 /** Every method by namespace. The type check keeps it equal to `SerraApi`; the app's preload and router loop over it. */
 export const bridgeMethods = {
-  app: methods<'app'>()(['info', 'getPrefs', 'setPrefs', 'openExternal', 'openProfileFolder', 'rendered']),
+  app: methods<'app'>()(['info', 'getPrefs', 'setPrefs', 'openExternal', 'openProfileFolder', 'rendered', 'installCli']),
   servers: methods<'servers'>()(['probe', 'pair', 'cancel', 'pairOverSsh', 'list', 'status', 'retry', 'devices', 'revoke', 'forget', 'update', 'updateState']),
   moves: methods<'moves'>()(['preflight', 'start', 'restorePreflight', 'restore', 'stop', 'resume', 'list', 'dismiss', 'backups']),
   setup: methods<'setup'>()([
@@ -699,12 +720,12 @@ export const bridgeMethods = {
   profiles: methods<'profiles'>()(['list', 'switch', 'move', 'setColor', 'create', 'remove', 'showBackup']),
   bot: methods<'bot'>()(['status', 'start', 'stop', 'restart']),
   jobs: methods<'jobs'>()(['list', 'cleanupWorktrees', 'chat', 'image', 'reply', 'answer']),
-  proposals: methods<'proposals'>()(['list', 'diff', 'targets', 'promote', 'mergeInto', 'discard', 'undo', 'retire', 'similar', 'archived', 'restore', 'staleRewrite']),
-  pages: methods<'pages'>()(['list', 'read', 'save', 'drift', 'acceptDrift', 'restoreDrift', 'aboutMe', 'untagged', 'share', 'overview', 'graph', 'issues', 'canConfirm', 'bothHold', 'undoBothHold', 'runReview', 'setReviewWeekly']),
+  proposals: methods<'proposals'>()(['list', 'diff', 'targets', 'promote', 'mergeInto', 'discard', 'undo', 'retire', 'similar', 'archived', 'restore', 'staleRewrite', 'suggest']),
+  pages: methods<'pages'>()(['list', 'read', 'search', 'save', 'drift', 'acceptDrift', 'restoreDrift', 'aboutMe', 'untagged', 'share', 'overview', 'graph', 'issues', 'canConfirm', 'bothHold', 'undoBothHold', 'runReview', 'setReviewWeekly']),
   brief: methods<'brief'>()(['read', 'save', 'check', 'preview', 'listProposed', 'readProposed', 'applyProposed']),
   settings: methods<'settings'>()(['read', 'sections', 'saveSection', 'addPerson', 'removePerson', 'peopleNames', 't3Providers']),
   secrets: methods<'secrets'>()(['list', 'setSource', 'check']),
-  channels: methods<'channels'>()(['status', 'connectTelegram', 'disconnectTelegram', 'connectDiscord', 'disconnectDiscord', 'connectClickUp', 'disconnectClickUp']),
+  channels: methods<'channels'>()(['status', 'connectTelegram', 'disconnectTelegram', 'connectDiscord', 'disconnectDiscord', 'connectClickUp', 'disconnectClickUp', 'test']),
   tools: methods<'tools'>()(['overview', 'clis']),
   updates: methods<'updates'>()([
     'status', 'runningJobs', 'prepare', 'activate', 'rollback', 'syncBot', 'followApp',

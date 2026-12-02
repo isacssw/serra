@@ -83,8 +83,34 @@ export interface Daemon {
   idle(): Promise<void>;
 }
 
-/** Does the app's work on an ACP agent (see `RunRequest`): a task or the interview starts on the owner's current backend. */
-const runForApp = async (request: RunRequest, agents: AgentBackends, profileDir: string): Promise<unknown> => {
+/** The names the owner knows each chat by, for `serra channel test`'s answers. */
+const CHAT_NAMES: Record<string, string> = { slack: 'Slack', telegram: 'Telegram', discord: 'Discord', clickup: 'ClickUp' };
+
+/**
+ * Sends the owner the fixed test notice in their own conversation with the bot in `chat` (`serra channel test`).
+ * Refuses, saying what to do, when the bot doesn't serve that chat or doesn't know the owner's conversation there yet.
+ */
+const testChat = async (chat: string, connections: readonly ChatConnection[]): Promise<{ chat: string; sent: true }> => {
+  const name = CHAT_NAMES[chat] ?? chat;
+  const connection = connections.find((each) => each.kind === chat);
+  if (!connection) throw new Error(`The bot isn’t serving ${name}. Restart it so it picks up the new channel, then test again.`);
+  const space = await connection.ownerSpace?.() ?? null;
+  if (!space) {
+    throw new Error(chat === SLACK
+      ? 'The bot doesn’t know your Slack DM with it yet. Send it a direct message in Slack once, then test again.'
+      : `You haven’t paired with the bot on ${name} yet. Follow the pairing step in \`serra channel list\`, then test again.`);
+  }
+  await connection.chat.notice({ conversation: space, thread: null }, { kind: 'test' });
+  return { chat, sent: true };
+};
+
+/**
+ * Does the app's work that only the running bot can do (see `RunRequest`): a task or the interview starts on the
+ * owner's current backend, and a chat test goes out over the chat's own connection.
+ */
+const runForApp = async (request: RunRequest, agents: AgentBackends | null, profileDir: string, connections: readonly ChatConnection[]): Promise<unknown> => {
+  if (request.op === 'test') return testChat(request.chat, connections);
+  if (!agents) throw new Error('Start the bot first: an ACP agent runs in the bot.');
   switch (request.op) {
     case 'task': return startTask(profileDir, request.request, { agent: agents.current() });
     case 'interview': return startInterview(profileDir, { agent: agents.current() });
@@ -374,7 +400,8 @@ export const startDaemon = async (deps: DaemonDeps): Promise<Daemon> => {
         }),
         names: slackNames ? answerNameRequests(slackNames) : async () => ({ users: {}, channels: {} }),
         // The app's tasks, interview, replies and answers on an ACP agent run here, where the agent lives.
-        ...(agents ? { runs: (request) => runForApp(request, agents, config.profileDir) } : {}),
+        // So does a chat test (`serra channel test`), which goes out over that chat's own connection.
+        runs: (request) => runForApp(request, agents ?? null, config.profileDir, adapters.map(({ connection }) => connection)),
       }).catch((error: unknown) => {
         logger.warn(`Status socket not started: ${errorMessage(error)}`);
         return null;

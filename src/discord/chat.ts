@@ -67,6 +67,7 @@ const noticeText = (notice: Notice): string => {
       ? 'I can\'t check who can see this conversation: my Discord token isn\'t accepted. I\'ve told my owner how to fix it.'
       : 'I can\'t check who can see this conversation: I\'m missing a permission here. I\'ve told my owner how to fix it.';
     case 'fresh-session': return 'Some knowledge this conversation used has changed, so I\'m carrying on in a fresh session.';
+    case 'test': return 'Test message from Serra: this chat works.';
     case 'waiting-in-t3': return notice.where === 'app'
       ? 'I\'m waiting for you in the Serra app: answer it in Jobs › Transcript. Messages here reach me once it\'s answered.'
       : 'I\'m waiting for you in T3: it needs an action there, such as a token, an approval, or a question Discord can\'t show. Messages here reach me once it\'s answered.';

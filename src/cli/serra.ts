@@ -1,0 +1,286 @@
+// `serra`: set up and manage Serra from a shell, built for agents (docs/cli.md). Every command takes --json, nothing
+// asks a question, exit codes are stable (`EXIT`) and every error says how to fix it. Tokens come only from stdin or
+// an environment variable; no output carries one. The Mac app ships this file bundled (app/out/cli/serra.mjs) and
+// Settings › Command line installs a `serra` that runs it; on Linux `scripts/install.sh` points `serra` here.
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { defaultProfileRoot } from '../config.ts';
+import { restartBot } from '../bot-service.ts';
+import { runCli as runBotCommand } from '../manage.ts';
+import { scrub } from '../secrets.ts';
+import { isSetupIncomplete } from '../setup-incomplete.ts';
+import { COMMANDS, CliError, EXIT, EXIT_FOR, PASSTHROUGH, REFUSED, type CommandSpec, type Outcome } from './commands.ts';
+import { cliEngine, resolveProfileDir, serraVersion, type CliEngine } from './engine.ts';
+
+export interface SerraIo {
+  stdout(text: string): void;
+  stderr(text: string): void;
+  /** Whether stdin is a terminal: then nothing is read from it. */
+  stdinIsTTY: boolean;
+  readStdin(): Promise<string>;
+  env: NodeJS.ProcessEnv;
+  platform: string;
+  /** The profiles folder. */
+  root: string;
+  /** The engine for a profile folder (tests hand in one with fakes). */
+  engine?: (profileDir: string | null) => CliEngine;
+  restartService?: (profileDir: string) => Promise<void>;
+  /** The `pnpm bot` commands `serra` passes on (`PASSTHROUGH`). */
+  botCommand?: (args: string[], log: (text: string) => void, error: (text: string) => void) => Promise<number>;
+}
+
+const GLOBAL_FLAGS = {
+  json: { value: false, help: 'Print one JSON object on stdout: {"ok":true,...} or {"ok":false,"error":{"code","message","fix"}}.' },
+  profile: { value: true, help: 'The profile to act on (its folder or bot name, or a path). Default: the one in use.' },
+  help: { value: false, help: 'This help, or a command’s own with `serra <command> --help`.' },
+} as const;
+
+const EXIT_LINES = [
+  `  ${EXIT.ok}  done`,
+  `  ${EXIT.failed}  failed: Serra or the chat refused it (the error says why)`,
+  `  ${EXIT.usage}  usage: an unknown command or flag, or a bad value`,
+  `  ${EXIT.needsUser}  needs a person: a step only the owner can do (\`next\` lists it)`,
+  `  ${EXIT.noProfile}  no profile: set up a bot, or pick one with \`serra profile use\``,
+  `  ${EXIT.notRunning}  the bot isn’t running`,
+  `  ${EXIT.refused}  refused: the serra command doesn’t do that (the error says where to)`,
+];
+
+const usageOf = (spec: CommandSpec): string => `serra ${spec.path.join(' ')}${spec.args ? ` ${spec.args}` : ''}`;
+
+const helpText = (): string => {
+  const width = Math.max(...COMMANDS.map((spec) => usageOf(spec).length)) - 'serra '.length;
+  return [
+    'serra: set up and manage your Serra bot from the command line.',
+    'Built for agents: every command takes --json, nothing asks a question, exit codes are stable, and each error says how to fix it.',
+    '',
+    'Usage: serra <command> [options]',
+    '',
+    'Commands:',
+    ...COMMANDS.map((spec) => `  ${usageOf(spec).slice('serra '.length).padEnd(width)}  ${spec.summary}`),
+    '',
+    'Options for every command:',
+    '  --json             Print one JSON object on stdout: {"ok":true,...} or {"ok":false,"error":{"code","message","fix"}}.',
+    '  --profile <name>   The profile to act on (its folder or bot name, or a path). Default: the one in use.',
+    '  -h, --help         Help for a command: serra channel add --help',
+    '',
+    'Tokens: never in a command’s arguments, where shell history keeps them. Pipe them on stdin with --token-stdin',
+    '(pbpaste | serra channel add telegram --token-stdin), or set the environment variable the command names.',
+    'Serra keeps them in the Keychain on a Mac and in the profile’s .env on Linux, and never prints them.',
+    '',
+    'The owner does these in the Serra app, never through this command: approving or discarding knowledge and',
+    'answering approvals, editing the brief or policy, and removing a profile or a channel.',
+    '',
+    'Exit codes:',
+    ...EXIT_LINES,
+    '',
+    `Also, for the service and servers: serra ${PASSTHROUGH.join('|')} (each takes --help).`,
+    '',
+    'Example: connect a Telegram bot and check it works',
+    '  serra status                                         # the bot, its profile, channels and agent',
+    '  serra channel add telegram                           # exits 3 and lists the steps: make the bot in @BotFather',
+    '  pbpaste | serra channel add telegram --token-stdin   # the token from @BotFather, on stdin',
+    '  # the owner opens the pairing link `next` shows, in Telegram',
+    '  serra channel test telegram                          # the bot sends the owner a test message',
+    '',
+    `serra ${serraVersion()}. More: docs/cli.md in the Serra repository.`,
+  ].join('\n');
+};
+
+const commandHelp = (spec: CommandSpec): string => {
+  const flags = Object.entries({ ...spec.flags, ...GLOBAL_FLAGS });
+  const width = Math.max(...flags.map(([name, flag]) => `--${name}${flag.value ? ' <value>' : ''}`.length));
+  return [
+    `Usage: ${usageOf(spec)} [options]`,
+    '',
+    spec.summary,
+    ...(spec.details?.length ? ['', ...spec.details] : []),
+    '',
+    'Options:',
+    ...flags.map(([name, flag]) => `  ${`--${name}${flag.value ? ' <value>' : ''}`.padEnd(width)}  ${flag.help}`),
+    ...(spec.examples?.length ? ['', 'Examples:', ...spec.examples.map((example) => `  ${example}`)] : []),
+    '',
+    'Exit codes:',
+    ...EXIT_LINES,
+  ].join('\n');
+};
+
+const groupHelp = (group: string): string => {
+  const specs = COMMANDS.filter((spec) => spec.path[0] === group);
+  const width = Math.max(...specs.map((spec) => usageOf(spec).length));
+  return [`Usage: serra ${group} <command> [options]`, '', ...specs.map((spec) => `  ${usageOf(spec).padEnd(width)}  ${spec.summary}`), '', `Help for one: serra ${group} ${specs[0]!.path[1]} --help`].join('\n');
+};
+
+/** A flag name that asks for a secret as an argument. Refused before anything runs, and its value is never shown. */
+const SECRET_FLAG = /token|secret|password|passwd|api-?key|credential/i;
+
+interface Parsed { words: string[]; flags: Map<string, string | true> }
+
+const parseArgs = (argv: readonly string[], known: (name: string) => { value: boolean } | undefined): Parsed => {
+  const words: string[] = [];
+  const flags = new Map<string, string | true>();
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index]!;
+    if (arg === '--') { words.push(...argv.slice(index + 1)); break; }
+    if (arg === '-h') { flags.set('help', true); continue; }
+    if (!arg.startsWith('--') || arg === '--') { words.push(arg); continue; }
+    const [name, inline] = arg.slice(2).split(/=(.*)/s, 2) as [string, string | undefined];
+    if (SECRET_FLAG.test(name) && name !== 'token-stdin') {
+      throw new CliError('usage', `--${name} isn’t accepted: tokens never go in a command’s arguments, where shell history and other programs can read them.`,
+        'Pipe the token on stdin with --token-stdin, or set the environment variable the command’s help names. If you already typed it, treat it as exposed and make a new one.');
+    }
+    const spec = known(name);
+    if (!spec) throw new CliError('usage', `Unknown option --${name}.`, 'Run the command with --help to see its options.');
+    if (!spec.value) { if (inline !== undefined) throw new CliError('usage', `--${name} takes no value.`, 'Run the command with --help.'); flags.set(name, true); continue; }
+    const value = inline ?? argv[index + 1];
+    if (value === undefined || (inline === undefined && value.startsWith('--'))) throw new CliError('usage', `--${name} needs a value.`, 'Run the command with --help.');
+    if (inline === undefined) index++;
+    flags.set(name, value);
+  }
+  return { words, flags };
+};
+
+/** True when `words` starts with `path`. */
+const startsWith = (words: readonly string[], path: readonly string[]): boolean => path.every((word, index) => words[index]?.toLowerCase() === word);
+
+/** What a command's failure looks like to its caller, from any error. Messages are scrubbed before they print. */
+const asCliError = (error: unknown): CliError => {
+  if (error instanceof CliError) return error;
+  if (isSetupIncomplete(error)) return new CliError('no_profile', 'Serra has no profile in use.', 'Set up a bot in the Serra app, or pick one: `serra profile list`, then `serra profile use <name>`.');
+  return new CliError('failed', error instanceof Error ? error.message : String(error), 'Check `serra status`, then try again.');
+};
+
+/** Runs `serra` with `argv` and returns its exit code. Prints through `io` only. */
+export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<number> => {
+  const secrets: string[] = [];
+  const clean = (text: string): string => scrub(text, secrets);
+  let json = argv.includes('--json');
+  let commandName = '';
+  const fail = (error: CliError): number => {
+    const code = EXIT_FOR[error.code];
+    if (json) io.stdout(clean(JSON.stringify({ ok: false, command: commandName || null, error: { code: error.code, message: error.message, fix: error.fix }, ...error.data })) + '\n');
+    else {
+      io.stderr(clean(`serra: ${error.message}\nFix: ${error.fix}\n`));
+      const next = error.data.next;
+      if (Array.isArray(next) && next.length) io.stderr(clean(`Next:\n${next.map((step, index) => `  ${index + 1}. ${String(step)}`).join('\n')}\n`));
+    }
+    return code;
+  };
+
+  // Words before the first flag pick the command.
+  const leading = argv.filter((arg) => !arg.startsWith('-'));
+  const refused = REFUSED.find((entry) => startsWith(leading, entry.path) && !COMMANDS.some((spec) => startsWith(leading, spec.path)));
+  if (refused) {
+    commandName = refused.path.join(' ');
+    return fail(new CliError('refused', `\`serra ${commandName}\` isn’t something the serra command does.`, refused.why));
+  }
+
+  const passthrough = PASSTHROUGH.find((name) => leading[0] === name);
+  if (passthrough) {
+    // The `pnpm bot` command as it is, on the profile in use unless --profile names one. Its output is its own.
+    const args = [...argv];
+    if (passthrough !== 'server' && !args.includes('--profile') && !args.includes('--help')) {
+      let dir: string | null = null;
+      try { dir = resolveProfileDir(io.root, null, io.env); } catch { /* the command says --profile is needed */ }
+      if (dir) args.push('--profile', dir);
+    }
+    const run = io.botCommand ?? ((list, log, error) => runBotCommand(list, { log, error }));
+    return run(args, (text) => io.stdout(`${clean(text)}\n`), (text) => io.stderr(`${clean(text)}\n`));
+  }
+
+  const spec = COMMANDS.filter((each) => startsWith(leading, each.path)).sort((a, b) => b.path.length - a.path.length)[0];
+  let parsed: Parsed;
+  try {
+    parsed = parseArgs(argv, (name) => (spec?.flags ?? {})[name] ?? (GLOBAL_FLAGS as Record<string, { value: boolean }>)[name]);
+  } catch (error) { return fail(asCliError(error)); }
+  json = parsed.flags.has('json');
+
+  if (!spec) {
+    if (leading.length === 0 || leading[0] === 'help') { io.stdout(`${helpText()}\n`); return EXIT.ok; }
+    const group = leading[0]!.toLowerCase();
+    if (COMMANDS.some((each) => each.path[0] === group) && (leading.length === 1 || parsed.flags.has('help'))) {
+      if (parsed.flags.has('help') || leading.length === 1) {
+        if (json || leading.length === 1 && !parsed.flags.has('help')) {
+          commandName = group;
+          return fail(new CliError('usage', `\`serra ${group}\` needs a command.`, `Use one of: ${COMMANDS.filter((each) => each.path[0] === group).map((each) => `serra ${each.path.join(' ')}`).join(', ')}.`));
+        }
+        io.stdout(`${groupHelp(group)}\n`);
+        return EXIT.ok;
+      }
+    }
+    return fail(new CliError('usage', 'Unknown command.', 'Run `serra --help` for the commands.'));
+  }
+  commandName = spec.path.join(' ');
+  if (parsed.flags.has('help')) { io.stdout(`${commandHelp(spec)}\n`); return EXIT.ok; }
+
+  const positionals = parsed.words.slice(spec.path.length);
+  if (positionals.some((word) => scrub(word) !== word)) {
+    return fail(new CliError('usage', 'One of the arguments looks like a token. Tokens never go in a command’s arguments.',
+      'Pipe it on stdin with --token-stdin, or set the environment variable the command’s help names. Treat that token as exposed and make a new one.'));
+  }
+  if (positionals.length < (spec.min ?? 0) || positionals.length > (spec.max ?? Infinity)) {
+    return fail(new CliError('usage', positionals.length < (spec.min ?? 0) ? `Missing ${spec.args ?? 'an argument'}.` : 'Too many arguments.', `Usage: ${usageOf(spec)}. Run it with --help.`));
+  }
+
+  const named = parsed.flags.get('profile');
+  let profileDir: string | null;
+  try { profileDir = resolveProfileDir(io.root, typeof named === 'string' ? named : null, io.env); }
+  catch (error) { return fail(new CliError('usage', error instanceof Error ? error.message : String(error), 'Run `serra profile list` for the names.')); }
+  if (spec.profile && !profileDir) {
+    return fail(new CliError('no_profile', 'No profile is in use.', 'Set up a bot in the Serra app (or `pnpm run setup` on a server), or pick one: `serra profile list`, then `serra profile use <name>`.'));
+  }
+  let engine: CliEngine;
+  try {
+    engine = (io.engine ?? ((dir) => cliEngine({ root: io.root, profileDir: dir, platform: io.platform })))(profileDir);
+  } catch (error) { return fail(asCliError(error)); }
+  try {
+    const outcome: Outcome = await spec.run({
+      handlers: engine.handlers,
+      profileDir: engine.profileDir(),
+      positionals,
+      flag: (name) => parsed.flags.get(name),
+      env: io.env,
+      platform: io.platform,
+      readStdin: async (what) => {
+        if (io.stdinIsTTY) throw new CliError('usage', `Nothing to read ${what} from: stdin is a terminal, and this command never asks.`, `Pipe ${what} in, like: pbpaste | ${usageOf(spec)} ...`);
+        return io.readStdin();
+      },
+      restartService: io.restartService ?? ((dir) => restartBot(dir)),
+      secret: (value) => { secrets.push(value); },
+    });
+    if (json) io.stdout(clean(JSON.stringify({ ok: true, command: commandName, ...outcome.data, ...(outcome.next?.length ? { next: outcome.next } : {}) })) + '\n');
+    else {
+      io.stdout(clean(`${outcome.text.join('\n')}\n`));
+      if (outcome.next?.length) io.stdout(clean(`Next:\n${outcome.next.map((step, index) => `  ${index + 1}. ${step}`).join('\n')}\n`));
+    }
+    return EXIT.ok;
+  } catch (error) {
+    return fail(asCliError(error));
+  } finally {
+    engine.close();
+  }
+};
+
+const readAll = async (): Promise<string> => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString('utf8');
+};
+
+const isMain = (): boolean => {
+  try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]!) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; }
+};
+
+if (isMain()) {
+  const code = await runSerra(process.argv.slice(2), {
+    stdout: (text) => { process.stdout.write(text); },
+    stderr: (text) => { process.stderr.write(text); },
+    stdinIsTTY: process.stdin.isTTY === true,
+    readStdin: readAll,
+    env: process.env,
+    platform: process.platform,
+    root: defaultProfileRoot,
+  });
+  // The status socket and any timers would keep Node alive; a command is done once it has printed.
+  process.stdout.write('', () => process.exit(code));
+}

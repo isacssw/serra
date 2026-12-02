@@ -71,6 +71,7 @@ const noticeText = (notice: Notice): string => {
     case 'unconfirmed': return 'I couldn\'t confirm who can see this chat just now, so I haven\'t posted my answer here. Ask again in a minute and I\'ll try again.';
     case 'setup-problem': return 'I can\'t check who can see this chat: my Telegram token isn\'t accepted. I\'ve told my owner how to fix it.';
     case 'fresh-session': return 'Some knowledge this conversation used has changed, so I\'m carrying on in a fresh session.';
+    case 'test': return 'Test message from Serra: this chat works.';
     case 'waiting-in-t3': return notice.where === 'app'
       ? 'I\'m waiting for you in the Serra app: answer it in Jobs › Transcript. Messages here reach me once it\'s answered.'
       : 'I\'m waiting for you in T3: it needs an action there, such as a token, an approval, or a question Telegram can\'t show. Messages here reach me once it\'s answered.';

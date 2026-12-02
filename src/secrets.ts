@@ -429,7 +429,8 @@ export const setSecret = async (profileDir: string, name: SecretName, source: Se
   if (!isSecretName(name)) throw new Error(`Unknown token: ${String(name)}. Use ${SECRET_NAMES.join(' or ')}`);
   const valid = validateSecretSource(source);
   const tools = toolsFrom(options);
-  if (value !== undefined && valid.kind !== 'keychain') throw new Error(`Only a Keychain source stores a value. Put it in ${valid.kind === '1password' ? '1Password' : 'the profile .env'} instead`);
+  if (value !== undefined && valid.kind === '1password') throw new Error('Only a Keychain source stores a value (or .env, where there is no Keychain). Put it in 1Password instead');
+  if (valid.kind === 'env' && value !== undefined) writeEnvToken(profileDir, name, checkShape(name, value.trim(), 'the given value'));
   if (valid.kind === 'keychain') {
     if (value !== undefined) await keychainWrite(name, valid, checkShape(name, value.trim(), 'the given value'), tools);
     else if (!(await keychainHas(valid, tools))) throw new Error(`No Keychain item for service ${valid.service}, account ${valid.account}`);
@@ -441,6 +442,22 @@ export const setSecret = async (profileDir: string, name: SecretName, source: Se
   writeSecretsFile(profileDir, file);
   return statusOf(profileDir, name, file, tools);
 };
+
+/** Puts `NAME=value` in the profile's `.env` (mode 600), replacing the token's earlier line. Linux keeps tokens there. */
+const writeEnvToken = (profileDir: string, name: SecretName, value: string): void => {
+  const path = join(resolve(profileDir), '.env');
+  let lines: string[] = [];
+  try { lines = readFileSync(path, 'utf8').split('\n'); } catch { /* a new .env */ }
+  const kept = lines.filter((line) => line.trim() && !new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`).test(line));
+  writeFileAtomic(path, `${[...kept, `${name}=${value}`].join('\n')}\n`, { mode: 0o600 });
+};
+
+/**
+ * Where this computer keeps a token it is given: the Keychain on macOS (the bot's default item), the profile's `.env`
+ * elsewhere, since Linux has no Keychain.
+ */
+export const defaultTokenSource = (profile: Pick<Profile, 'serviceLabel' | 'bot'>, name: SecretName, platform: string = process.platform): SecretSource =>
+  platform === 'darwin' ? defaultKeychainSource(profile, name) : { kind: 'env' };
 
 /** What the chat says about a token. Throws with the chat's error code (`data.error`) when it rejects the token. */
 export type SlackVerify = (name: SecretName, token: string) => Promise<{ url?: string; team?: string }>;

@@ -10,9 +10,10 @@ import { readProfileFile } from '../config.ts';
 import type { ChannelsView, ClickUpView, DiscordView, SecretName, SecretSource } from '../contracts.ts';
 import { clickUpWhoAmI, type ClickUpMember } from '../clickup/api.ts';
 import { forgetPolling } from '../clickup/poller.ts';
-import type { Handlers } from '../api.ts';
+import type { ChannelTest, Handlers } from '../api.ts';
+import { requestRun } from '../status-socket.ts';
 import {
-  checkSecret, checkShape, defaultKeychainSource, discordWhoAmI, resolveConfiguredSecretSync, scrub, setSecret, telegramGetMe,
+  checkSecret, checkShape, defaultTokenSource, discordWhoAmI, resolveConfiguredSecretSync, scrub, setSecret, telegramGetMe,
   type DiscordBot, type SecretOptions, type TelegramBot,
 } from '../secrets.ts';
 import { chatPairingCode, clearChatPairing, updateChannel } from '../chat/pairing.ts';
@@ -40,7 +41,11 @@ export interface ChannelsHandlerOptions extends SecretOptions {
   /** Discord's answer about a token. Tests answer it themselves. */
   whoAmI?: (token: string) => Promise<DiscordBot>;
   clickUpWhoAmI?: (token: string) => Promise<ClickUpMember>;
+  /** How long `test` waits for the bot's answer (tests: short). */
+  testTimeoutMs?: number;
 }
+
+const TESTABLE: readonly ChannelTest['chat'][] = ['slack', 'telegram', 'discord', 'clickup'];
 
 export const channelsView = (profileDir: string, now = Date.now()): ChannelsView => {
   const { telegram, discord, clickup } = readProfileFile(profileDir).channels ?? {};
@@ -82,7 +87,7 @@ const askedDiscord = async (whoAmI: (token: string) => Promise<DiscordBot>, toke
  * Keeps a pasted token in the Keychain, or points at a 1Password reference, once `ask` accepts it. A reference is
  * pointed at first and read once to ask; a refusal points the token back at nothing.
  */
-const keepToken = async <T>(dir: string, name: SecretName, value: string, ask: (token: string) => Promise<T>, options: SecretOptions): Promise<T> => {
+const keepToken = async <T>(dir: string, name: SecretName, value: string, ask: (token: string) => Promise<T>, options: SecretOptions, platform: string): Promise<T> => {
   if (value.startsWith('op://')) {
     const source: SecretSource = { kind: '1password', reference: value };
     await setSecret(dir, name, source, undefined, options);
@@ -91,7 +96,7 @@ const keepToken = async <T>(dir: string, name: SecretName, value: string, ask: (
   }
   checkShape(name, value, 'what you pasted');
   const answer = await ask(value);
-  await setSecret(dir, name, defaultKeychainSource(readProfileFile(dir), name), value, options);
+  await setSecret(dir, name, defaultTokenSource(readProfileFile(dir), name, platform), value, options);
   return answer;
 };
 
@@ -145,7 +150,7 @@ export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerO
         } else {
           checkShape(TOKEN, value, 'what you pasted');
           bot = await asked(getMe, value);
-          await setSecret(dir, TOKEN, defaultKeychainSource(readProfileFile(dir), TOKEN), value, options);
+          await setSecret(dir, TOKEN, defaultTokenSource(readProfileFile(dir), TOKEN, context.runtime.platform), value, options);
         }
         // Recorded as checked: Telegram just accepted it.
         await checkSecret(dir, TOKEN, { ...options, verify: async () => ({}) }).catch(() => {});
@@ -176,7 +181,7 @@ export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerO
       needsNewerBot(dir, 'discord');
       const value = input.trim();
       try {
-        const bot = await keepToken(dir, DISCORD_TOKEN, value, (token) => askedDiscord(whoAmI, token), options);
+        const bot = await keepToken(dir, DISCORD_TOKEN, value, (token) => askedDiscord(whoAmI, token), options, context.runtime.platform);
         // Recorded as checked: Discord just accepted it.
         await checkSecret(dir, DISCORD_TOKEN, { ...options, verify: async () => ({}) }).catch(() => {});
         // Reconnecting the same bot keeps its owner; another bot pairs again.
@@ -215,7 +220,7 @@ export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerO
           if (workspaceId !== undefined && !chosen) throw new Error('That ClickUp member isn’t in the workspace you chose. Choose one of the workspaces listed.');
           if (!chosen) throw new ChooseWorkspace(who.workspaces);
           return { member: who, workspace: chosen };
-        }, options);
+        }, options, context.runtime.platform);
         await checkSecret(dir, CLICKUP_TOKEN, { ...options, verify: async () => ({}) }).catch(() => {});
         const before = readProfileFile(dir).channels?.clickup;
         if (before?.bot.id !== member.id || before.workspaceId !== workspace.id) forgetPolling(dir);
@@ -230,6 +235,17 @@ export const channelsHandlers = (context: CoreContext, options: ChannelsHandlerO
         if (error instanceof ChooseWorkspace) return { ...channelsView(dir), clickup: { state: 'off', workspaces: error.workspaces } };
         throw new Error(scrub(error instanceof Error ? error.message : String(error), [value]));
       }
+    },
+
+    async test(chat) {
+      if (!TESTABLE.some((each) => each === chat)) throw new Error(`Pick a channel to test: ${TESTABLE.join(', ')}.`);
+      const dir = context.profileDir();
+      await requestRun(dir, { op: 'test', chat }, {
+        timeoutMs: options.testTimeoutMs ?? 20_000,
+        notRunningText: 'The bot isn’t running, so it can’t send a test message. Start it, then test again.',
+        timeoutText: 'The bot didn’t answer. If it is older than this Serra, update it (Updates), then test again.',
+      });
+      return { chat, sent: true };
     },
 
     async disconnectClickUp() {
