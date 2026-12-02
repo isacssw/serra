@@ -1312,7 +1312,10 @@ const runFirstRunChecks = async (window: BrowserWindow): Promise<string[]> => {
     await capture(`${chat}-you`, { primary: 1, maxWords: 55 });
     // The coding agent: T3 leads when it's found (preselected); an ACP agent is one pick away.
     const picked = await run<{ value: string; options: string[] }>(`(async () => { ${helpers}
-      const box = [...document.querySelectorAll('[role="combobox"]')].find((b) => b.closest('div')?.parentElement?.textContent?.includes('Coding agent'));
+      // The choice shows once setup's defaults arrive, which wait on \`gh api user\` (up to its 15 s timeout).
+      const find = () => [...document.querySelectorAll('[role="combobox"]')].find((b) => b.closest('div')?.parentElement?.textContent?.includes('Coding agent'));
+      await wait(find, 400);
+      const box = find();
       if (!box) return { value: '', options: [] };
       box.click();
       await wait(() => document.querySelector('[role="listbox"] [role="option"]'));
