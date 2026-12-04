@@ -140,8 +140,12 @@ const rowLine = (row: ChannelRow): string => {
   return `${CHAT_NAMES[row.chat].padEnd(9)} ${state}${who}${live}${row.paused ? ' (update the bot to serve it)' : ''}`;
 };
 
-const agentSummary = (view: AgentBackendView): { backend: 't3' | 'acp'; agent: string | null; name: string; model: string | null } => {
+const agentSummary = (view: AgentBackendView): { backend: 't3' | 'acp' | 'orca'; agent: string | null; name: string; model: string | null } => {
   if (view.backend === 't3') return { backend: 't3', agent: null, name: 'T3 Code', model: null };
+  if (view.backend === 'orca') {
+    const agent = view.orca.agent;
+    return { backend: 'orca', agent, name: agent ? `Orca (${agent})` : 'Orca', model: view.orca.model };
+  }
   const choice = view.agents.find((each) => each.id === view.agent);
   return { backend: 'acp', agent: view.agent, name: choice?.name ?? view.agent ?? 'ACP agent', model: (view.agent && view.models[view.agent]) || null };
 };

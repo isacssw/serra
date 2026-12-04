@@ -1,14 +1,16 @@
-// The agent backends a long-running Serra follows threads on: T3, and each ACP agent the owner picked (an ACP agent
-// is one process for all its runs; an edit to its setup or model starts a new one for the next job). New work goes to the owner's
-// current choice (`agent-backend.json`, read each time); a job or task keeps the backend it started on, by its key
-// (`t3`, `acp:<agent>`), so changing the choice never moves a running job.
+// The agent backends a long-running Serra follows threads on: T3, Orca, and each ACP agent the owner picked (an ACP
+// agent is one process for all its runs; an edit to its setup or model starts a new one for the next job). New work
+// goes to the owner's current choice (`agent-backend.json`, read each time); a job or task keeps the backend it started
+// on, by its key (`t3`, `orca`, `orca:<agent>`, `acp:<agent>`), so changing the choice never moves a running job.
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { passedEnv } from '../exec.ts';
+import { findOrca } from '../orca.ts';
 import { loginEnvironment, type LoginEnvironment } from '../shell-path.ts';
 import { createAcpBackend, readRunRecord } from './acp.ts';
 import { acpAgents, readAgentBackend, type AcpAgent } from './acp-agents.ts';
 import { remoteAgentEnv, type EveSecret } from './eve-cloud.ts';
+import { createOrcaBackend } from './orca.ts';
 import { readStoredSecret } from '../secrets.ts';
 import type { AgentBackend } from './backend.ts';
 
@@ -53,11 +55,15 @@ export const agentEnv = async (login: () => Promise<LoginEnvironment> = loginEnv
 export const envFor = (agent: AcpAgent, readSecret: (source: EveSecret) => Promise<string> = readStoredSecret): (() => Promise<NodeJS.ProcessEnv>) =>
   agent.remote ? () => remoteAgentEnv(agent, () => agentEnv(), readSecret) : () => agentEnv();
 
-export const createBackendPool = ({ profileDir, t3, log = () => {}, makeAcp = createAcpBackend, readSecret }: {
+export const createBackendPool = ({
+  profileDir, t3, log = () => {}, makeAcp = createAcpBackend, makeOrca = createOrcaBackend, orcaBin, readSecret,
+}: {
   profileDir: string;
   t3: AgentBackend;
   log?: (message: string) => void;
   makeAcp?: typeof createAcpBackend;
+  makeOrca?: typeof createOrcaBackend;
+  orcaBin?: string;
   /** Reads an agent's secret (tests: a fake); the Keychain or 1Password otherwise. */
   readSecret?: (source: EveSecret) => Promise<string>;
 }): AgentBackends => {
@@ -67,6 +73,32 @@ export const createBackendPool = ({ profileDir, t3, log = () => {}, makeAcp = cr
   const newest = new Map<string, { setup: string; backend: AgentBackend }>();
   const retired = new Map<string, AgentBackend[]>();
   const routers = new Map<string, AgentBackend>();
+  const orcaBackends = new Map<string, { setup: string; backend: AgentBackend }>();
+
+  const latestOrca = (key: string): AgentBackend => {
+    const settings = readAgentBackend(profileDir);
+    const bin = settings.orca?.bin ?? orcaBin ?? findOrca(process.env.PATH ?? '') ?? undefined;
+    const agent = key.startsWith('orca:') ? key.slice(5) : (settings.orca?.agent ?? undefined);
+    const model = settings.orca?.model ?? undefined;
+    const effort = settings.orca?.effort ?? undefined;
+    const environment = settings.orca?.environment ?? undefined;
+    const setup = JSON.stringify([bin ?? null, agent ?? null, model ?? null, effort ?? null, environment ?? null]);
+    const held = orcaBackends.get(key);
+    if (held?.setup === setup) return held.backend;
+    if (held) {
+      void held.backend.close();
+      log('Orca’s setup changed: new work starts on it as saved.');
+    }
+    const backend = makeOrca({
+      ...(bin ? { bin } : {}),
+      ...(agent ? { agent } : {}),
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(environment ? { environment } : {}),
+    });
+    orcaBackends.set(key, { setup, backend });
+    return backend;
+  };
 
   const sweep = (key: string): void => {
     const old = retired.get(key) ?? [];
@@ -143,6 +175,8 @@ export const createBackendPool = ({ profileDir, t3, log = () => {}, makeAcp = cr
 
   const get = (key: string): AgentBackend => {
     if (key === 't3') return t3;
+    if (key === 'orca' || (key.startsWith('orca:') && key.length > 5)) return latestOrca(key);
+    if (!key.startsWith('acp:')) throw new Error(`This thread runs on ${key}, which this Serra doesn't recognize.`);
     const found = routers.get(key);
     if (found) return found;
     const made = router(key);
@@ -152,7 +186,9 @@ export const createBackendPool = ({ profileDir, t3, log = () => {}, makeAcp = cr
   return {
     current: () => {
       const settings = readAgentBackend(profileDir);
-      return settings.backend === 'acp' && settings.agent ? get(`acp:${settings.agent}`) : t3;
+      if (settings.backend === 'orca') return get(settings.orca?.agent ? `orca:${settings.orca.agent}` : 'orca');
+      if (settings.backend === 'acp' && settings.agent) return get(`acp:${settings.agent}`);
+      return t3;
     },
     get,
     resume: async () => {
@@ -169,8 +205,12 @@ export const createBackendPool = ({ profileDir, t3, log = () => {}, makeAcp = cr
       }
     },
     close: async () => {
-      await Promise.all([...routers.values()].map((backend) => backend.close()));
+      await Promise.all([
+        ...[...routers.values()].map((backend) => backend.close()),
+        ...[...orcaBackends.values()].map(({ backend }) => backend.close()),
+      ]);
       routers.clear();
+      orcaBackends.clear();
       await t3.close();
     },
   };

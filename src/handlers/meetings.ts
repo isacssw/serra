@@ -17,7 +17,7 @@ import { needsNewerBot } from '../older-release.ts';
 import { readT3Providers } from '../t3-providers.ts';
 import {
   addCustomAcpAgent, agentBackendConfigError, agentBackendPath, agentChoices, ensureAgentBackendFile,
-  eveView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AgentBackendView,
+  eveView, orcaView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AgentBackendView,
 } from '../agent/acp-agents.ts';
 import { checkEve, connectEve, disconnectEve, eveInput, type EveDeps } from '../agent/eve-connect.ts';
 import { EVE_AGENT_ID } from '../agent/eve-cloud.ts';
@@ -69,11 +69,13 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
   const agentChanged = (): void => context.push?.('profiles', null);
   const backendView = async (profileDir: string, path?: string): Promise<AgentBackendView> => {
     const current = readAgentBackend(profileDir);
+    const resolvedPath = path ?? await searchPath();
     return {
       backend: current.backend, agent: current.agent,
-      agents: agentChoices(current, path ?? await searchPath()), models: current.models,
+      agents: agentChoices(current, resolvedPath), models: current.models,
       configPath: agentBackendPath(profileDir), configError: agentBackendConfigError(profileDir),
       eve: eveView(current.eve),
+      orca: orcaView(current, resolvedPath),
     };
   };
   return {

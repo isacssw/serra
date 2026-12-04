@@ -134,8 +134,15 @@ export const agentOptions = (agents: readonly AcpAgentChoice[]): AgentOption[] =
 export interface AgentDraft { choice: string; model: string }
 
 /** What is saved now, as a draft. */
-export const savedAgentDraft = (view: { backend: 't3' | 'acp'; agent: string | null; models: Record<string, string> }): AgentDraft =>
-  view.backend === 'acp' && view.agent ? { choice: `acp:${view.agent}`, model: view.models[view.agent] ?? '' } : { choice: 't3', model: '' };
+export const savedAgentDraft = (view: {
+  backend: 't3' | 'acp' | 'orca';
+  agent: string | null;
+  models: Record<string, string>;
+  orca?: { agent: string | null; model: string | null };
+}): AgentDraft => {
+  if (view.backend === 'orca') return { choice: 'orca', model: view.orca?.model ?? '' };
+  return view.backend === 'acp' && view.agent ? { choice: `acp:${view.agent}`, model: view.models[view.agent] ?? '' } : { choice: 't3', model: '' };
+};
 
 /** Whether Save has something to send. */
 export const agentDraftChanged = (saved: AgentDraft, draft: AgentDraft): boolean =>
