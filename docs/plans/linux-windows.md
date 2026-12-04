@@ -53,8 +53,8 @@ Files each PR may touch:
 
 | PR | Files |
 |---|---|
-| L1 | `electron-builder.yml`, `package.json` (scripts only), `.github/workflows/ci.yml`, `app/main/smoke.ts`, `tests/app-package.test.ts`, `docs/app/electron-build.md` |
-| L2 | `src/handlers/bot.ts`, `src/handlers/setup.ts`, `src/handlers/profiles.ts`, `src/handlers/secrets.ts`, `app/main/index.ts`, `app/renderer/setup/SlackStep.tsx`, `app/renderer/screens/secrets.logic.ts`, `src/gateway/pairing.ts` (store only), `src/cli/serra.ts`, `src/cli/commands.ts`, tests for each |
+| L1 | `electron-builder.yml`, `package.json` (scripts only), `.github/workflows/ci.yml`, `app/main/smoke.ts`, `tests/app-*.test.ts` (platform fixtures), `docs/app/electron-build.md` |
+| L2 | `src/handlers/bot.ts`, `src/handlers/setup.ts`, `src/handlers/profiles.ts`, `src/handlers/secrets.ts`, `app/main/index.ts`, `app/renderer/setup/SlackStep.tsx`, `app/renderer/screens/secrets.logic.ts`, `src/gateway/pairing.ts` (store only), `src/cli/serra.ts`, `src/cli/commands.ts`, `app/main/cli-install.ts`, tests for each |
 | L3 | `app/renderer/**` copy and `*.logic.ts`, `src/tool-catalog.ts`, `app/main/tool-path.ts`, `docs/app/install.md` |
 | L4 | `src/app-updates.ts`, `app/main/app-updater.ts`, `app/main/index.ts` (bundle path only), `app/renderer/screens/updates.logic.ts`, `tests/app-updates.test.ts` |
 | L5 | `.github/workflows/release-publish.yml`, `.github/workflows/ci.yml`, `docs/releasing.md`, `docs/app/install.md`, `docs/linux.md`, `README.md`, `CHANGELOG.md` |
@@ -123,7 +123,8 @@ Each row was checked in the code. The PR column says which slice fixes it.
 |---|---|---|---|
 | Packaging | `electron-builder.yml:39-55`, `package.json` `app:package` | `--mac` and a `dmg` target only | L1 |
 | CI and release | `ci.yml` `app` job, `release-publish.yml` `build` job | `macos-latest`, `release/mac*/Serra.app`, `*.dmg` | L1, L5 |
-| Package test | `tests/app-package.test.ts:20` | the `Contents/Resources` layout | L1 |
+| Package test | `tests/app-package.test.ts:19-25` | reads `electron-builder.yml`'s `extraResources` with `Contents/Resources` in mind | L1 |
+| App tests | `ci.yml` `linux` job | leaves out the 30 `tests/app-*` files as macOS only. 15 of them fix `platform: 'darwin'` in their fixtures | L1 |
 | Bot start, stop | `src/handlers/bot.ts:23` | refuses anything but `darwin`, although `src/bot-service.ts` already drives systemd | L2 |
 | Install service | `src/handlers/setup.ts:269` | refuses anything but `darwin` | L2 |
 | Profile removal | `src/handlers/profiles.ts:42` | `~/Library/LaunchAgents` and a `.plist` name | L2 |
@@ -133,9 +134,11 @@ Each row was checked in the code. The PR column says which slice fixes it.
 | Server pairing key | `app/main/index.ts:253`, `src/gateway/pairing.ts` | `keychainStore()` for the device key | L2 |
 | Profile moves | `app/main/index.ts:284` | `secretPort({ keychain: true })`, where `src/commands/server.ts:70` already checks the platform | L2 |
 | `serra` command | `src/cli/serra.ts:181,189`, `src/cli/commands.ts:165` | "not darwin" means "a server with no app" | L2 |
+| `serra` command install | `app/main/index.ts:199`, `app/main/cli-install.ts:31` | the wrapper runs `app.getPath('exe')` on the bundle in the app folder. In an AppImage both are under `/tmp/.mount_Serra*`, which changes on every launch and is gone once the app quits | L2 |
 | Update asset | `src/app-updates.ts:138-175` | `.dmg` only. A Linux arm64 build would be offered the Mac arm64 `.dmg` | L4 |
 | Self-replace | `app/main/app-updater.ts:56-140`, `app/main/index.ts:124` | `Serra.app` path, `hdiutil`, `PlistBuddy`, `codesign`, `ditto`, `open -n`, `/Applications` | L4 |
 | Wording | about 40 places in `app/renderer/**`: Keychain, "this Mac", Finder, "follows macOS", `⌘` literals (`Sidebar.tsx:186`, `Servers.tsx:206`) | Mac words on Linux | L3 |
+| Shortcut hints | `app/renderer/shell/keys.ts:2-4` | `⌘` or `Ctrl+` from `navigator.userAgent`, not from the bridge's platform | L3 |
 | Home paths | `app/renderer/screens/updates.logic.ts:285` `homeOf` | only `/Users/<name>` | L3 |
 | Tool hints | `src/tool-catalog.ts:40-76` | Homebrew commands | L3 |
 
@@ -217,8 +220,8 @@ release that has the new assets.
 
 1. **Release: prepare** is unchanged.
 2. **Release: publish**'s `build` job becomes a matrix: `macos-latest` (`--mac`), `ubuntu-24.04` (`--linux AppImage
-   --x64`) and `ubuntu-24.04-arm` (`--linux AppImage --arm64`). Each leg runs `pnpm check`, `pnpm test`, builds,
-   smoke-tests its own build, and uploads `release-assets-<os>-<arch>`.
+   --x64`) and `ubuntu-24.04-arm` (`--linux AppImage --arm64`). Each leg runs `pnpm check` and `pnpm test`
+   (all of `tests/*.test.ts`, once L1 makes `tests/app-*` pass on Linux), builds, smoke-tests its own build, and uploads `release-assets-<os>-<arch>`.
 3. The `release` job downloads every `release-assets-*`, writes one `SHA256SUMS` over `*.dmg *.AppImage`, and calls
    `gh release create` as today.
 4. Signing: Linux has none, as the Mac has none today. `SHA256SUMS` is the integrity check, with the same limit the
@@ -237,7 +240,8 @@ release that has the new assets.
   `--appimage-extract resources/app/package.json` into a temp folder and check its `name` is `serra` and its `version`
   is the release's. This replaces the `PlistBuddy` and `codesign` checks.
 - Swap: the same detached script, with a Linux branch: `mv` the old file to `<file>.previous`, `mv` the new one in,
-  start it with `setsid` (instead of `open -n`), wait for the started marker, and restore `<file>.previous` if it
+  clear `APPDIR`, `APPIMAGE`, `ARGV0`, `OWD`, `LD_LIBRARY_PATH` and `GSETTINGS_SCHEMA_DIR`, which the old `AppRun` set to
+  paths in the old mount, start it with `setsid` (instead of `open -n`), wait for the started marker, and restore `<file>.previous` if it
   doesn't come.
 - The bot follows the app's version as on macOS (`src/bot-sync.ts`), from the new app's `release-source`. That needs
   Node and pnpm on the machine, as on the Mac.
@@ -309,9 +313,12 @@ what the user sees waits for his review.
   `executableName: serra`, `artifactName`, `desktopName`, `syncDesktopName: true`), `toolsets.appimage: "1.0.3"`,
   scripts `app:package:mac` and `app:package:linux` (`app:package` keeps building for the current OS), and an `app`
   matrix leg on `ubuntu-24.04` that builds, smoke-tests and keeps the AppImage for a week. Smoke and package test
-  paths read the layout per platform.
+  paths read the layout per platform. `tests/app-*` pass on Linux, so the `linux` job drops its
+  `grep -v '^tests/app-'` and the release's Linux legs run the full suite. The Linux leg installs `fuse3` explicitly, so
+  the smoke run always goes through the AppImage runtime and never falls back to extracting.
 - [ ] Result: every PR shows the app still packages and opens on Linux.
-- [ ] Unit: `tests/app-package.test.ts` checks the runtime files for both layouts.
+- [ ] Unit: `tests/app-package.test.ts` checks the runtime files for both layouts. All 30 `tests/app-*` files pass
+  on the `linux` job.
 - [ ] Live: on the Ubuntu runner, `xvfb-run -a ./Serra-*-x86_64.AppImage --smoke` exits 0. That run goes through the
   real AppRun and static runtime. Then once on
   a stock Ubuntu 26.04 desktop (decision 5): download the CI artifact, `chmod +x`, double-click, the window opens and
@@ -328,14 +335,19 @@ what the user sees waits for his review.
   name from `serviceHost()`. Setup saves the Slack token to `defaultTokenSource` (Keychain on macOS, `.env` elsewhere).
   The secret source picker and `setSource` offer the Keychain on macOS only. The pairing device key and `secretPort`
   use the Keychain on macOS and an owner-only file under `~/.local/share/serra` elsewhere (decision 3).
-  `src/cli/serra.ts` tells a Linux desktop (the app's prefs exist) from a server.
+  `src/cli/serra.ts` tells a Linux desktop (the app's prefs exist) from a server. **Settings › Command line**
+  on Linux writes a wrapper that runs the system Node on `src/cli/main.ts` in a stable copy of the app's
+  `release-source` under `~/.local/share/serra/cli/<version>`, which the app refreshes after each update. This is how
+  `scripts/install.sh` writes it on a server. The AppImage's own paths can't be used: they live in a mount that
+  changes on every launch.
 - [ ] Result: on Linux, first-run setup goes from the welcome to a running bot, and the tray can restart and stop it.
 - [ ] Unit: handler tests with `platform: 'linux'` for start, stop, install and profile removal (against a fake
   `ServiceDriver`), the Slack save choosing `.env`, and the picker without the Keychain. Each new test fails on trunk.
 - [ ] Live: in the Linux CI job, which has a real systemd user manager, drive `setup.installService` and `bot.restart`
   through `createEngine` on a fixture profile and read `systemctl --user is-active`. On the Ubuntu desktop VM, run setup
   with a Telegram test bot (no real workspace), then **Restart** from the tray. Pass: the unit is active, `status.sock`
-  answers, and the token is in the profile's `.env` with mode 600.
+  answers, and the token is in the profile's `.env` with mode 600. Then quit the app and run `serra status --json`
+  in a terminal. Pass: it answers `"ok":true` with no app running.
 - [ ] Perf: none. The change adds no work on a hot path. Say so in the PR.
 
 ### L3. `fix(app): Linux wording, paths and tool hints in the app`
@@ -344,7 +356,8 @@ what the user sees waits for his review.
 - [ ] Files: `app/renderer/**` copy and logic, `src/tool-catalog.ts`, `app/main/tool-path.ts`, `docs/app/install.md`.
 - [ ] Change: one `platformWords(platform)` in a pure module (Keychain or `.env`, "this Mac" or "this computer",
   Finder or "the file manager", the menu bar or the tray), used by the screens. `homeOf` matches `/home/<name>` too.
-  `Sidebar.tsx:186` and `Servers.tsx:206` use `mod`. Tool hints give `apt`, `dnf` and the vendor install script off
+  `Sidebar.tsx:186` and `Servers.tsx:206` use `mod`. `keys.ts` takes the platform from the bridge's
+  `app.info().platform`, not the user agent, so the screens and the hints agree. Tool hints give `apt`, `dnf` and the vendor install script off
   macOS.
 - [ ] Result: no Mac-only words on Linux screens.
 - [ ] Unit: `*.logic.ts` tests for `platformWords`, `homeOf` and the tool hints on both platforms.
@@ -379,8 +392,9 @@ what the user sees waits for his review.
   CI's `app` job. Docs: Linux install (download, `chmod +x`, run, where to keep the file, the `--no-sandbox` note), the
   desktop path beside the server path in `docs/linux.md`, release notes naming the new files.
 - [ ] Result: the next release has `.dmg`, two `.AppImage` files and one `SHA256SUMS`.
-- [ ] Unit: a test runs alpha.12's `pickUpdate` (from the `v0.1.0-alpha.12` tag) against a fixture release with all
-  the new assets and gets the same `.dmg`. A `scripts/release.ts` test for the file list.
+- [ ] Unit: a test runs alpha.12's `dmgFor` and `pickUpdate`, copied into a test fixture from the `v0.1.0-alpha.12`
+  tag (CI's `check` job doesn't fetch tags), against a fixture release with all the new assets, and gets the same
+  `.dmg`. The file list to hash lives in the workflow, so the live check below covers it.
 - [ ] Live: a dry run of **Release: publish** by `workflow_dispatch` on a fork, or with `gh release create --draft` on
   a test tag that Isac approves first. Pass: the draft has four files and `sha256sum -c SHA256SUMS` passes on each.
   After the real release: an alpha.12 Mac updates to it, and the Linux AppImage from it opens on the desktop VM.
@@ -447,7 +461,7 @@ update time against the Mac, release wall time.
    the slow one.
 8. **Windows core work is wider than it looks.** The status socket alone is about 50 files with tests. W1 should be
    split further if its diff passes a few hundred lines.
-9. **Bot updates need Node and pnpm on the desktop.** Same as macOS. The Linux server's `install.sh` downloads Node,
+9. **Bot updates and the `serra` command need Node and pnpm on the desktop.** Same as macOS for the bot. The Linux server's `install.sh` downloads Node,
    but the desktop app does not. Diagnostics already reports a missing Node or pnpm.
 
 ## Not checked
