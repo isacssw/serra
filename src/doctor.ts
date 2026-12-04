@@ -1,13 +1,14 @@
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { webApi } from '@slack/bolt';
 import { loadConfig, type Config } from './config.ts';
 import { fillBrief } from './brief.ts';
 import { createKnowledge } from './knowledge.ts';
+import { installedOrcaAgents, listOrcaRepos, orcaStatus, type OrcaCallOptions, type OrcaRunner } from './orca.ts';
 import { createStore } from './state.ts';
 import { run } from './t3.ts';
-import { readAgentBackend } from './agent/acp-agents.ts';
+import { orcaView, readAgentBackend } from './agent/acp-agents.ts';
 import { acpRunner, chosenAcpAgent } from './agent/select.ts';
 import { secretSource, sourceLabel } from './secrets.ts';
 import type { SecretName } from './contracts.ts';
@@ -15,7 +16,7 @@ import type { SecretName } from './contracts.ts';
 export interface Diagnostic { name: string; ok: boolean; detail: string }
 
 export interface DiagnoseOptions {
-  /** Skip the checks that reach T3, GitHub and Slack over the network. */
+  /** Skip the checks that reach T3, Orca, GitHub and Slack over the network. */
   offline?: boolean;
   /**
    * Where the Node the bot runs on is. Inside the app `process.versions.node` is Electron's bundled Node, so the
@@ -28,7 +29,19 @@ export interface DiagnoseOptions {
    * Defaults to Slack's `auth.test` and `users.info`. Tests (and the first-run wizard's test) pass a fake.
    */
   slack?: SlackAccountCheck;
+  /** Injectable Orca CLI runner, search PATH and default app bundle path for deterministic tests. */
+  orcaExec?: OrcaRunner;
+  orcaDefaultBin?: string;
+  path?: string;
 }
+
+const safeRealpath = (filePath: string): string => {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return resolve(filePath);
+  }
+};
 
 export type SlackAccountCheck = (botToken: string, owner: string) => Promise<string>;
 
@@ -47,7 +60,10 @@ export const nodeProblem = (version: string): string | null => {
 };
 
 /** Read-only connectivity checks. Never opens a Socket Mode connection or starts a T3 thread. */
-export const diagnose = async (config: Config, { offline = false, nodeBinary, slack = slackAccount }: DiagnoseOptions = {}): Promise<Diagnostic[]> => {
+export const diagnose = async (
+  config: Config,
+  { offline = false, nodeBinary, slack = slackAccount, orcaExec, orcaDefaultBin, path: customPath }: DiagnoseOptions = {},
+): Promise<Diagnostic[]> => {
   const results: Diagnostic[] = [];
   const check = async (name: string, work: () => string | Promise<string>): Promise<void> => {
     try { results.push({ name, ok: true, detail: await work() }); }
@@ -103,10 +119,26 @@ export const diagnose = async (config: Config, { offline = false, nodeBinary, sl
     if (!name) throw new Error('Set git user.name and user.email in the project');
     return 'An author identity is configured';
   });
-  // The agent the owner picked is the one checked: T3, or an ACP agent (Claude Code, Codex…), never T3 for an ACP pick.
-  const onT3 = readAgentBackend(config.profileDir).backend === 't3';
-  if (onT3) await check('T3 executable', async () => { await run(config.t3Bin, ['thread', 'start', '--help']); return config.t3Bin; });
-  else {
+  // The agent the owner picked is the one checked: T3, Orca, or an ACP agent (Claude Code, Codex…).
+  const settings = readAgentBackend(config.profileDir);
+  let resolvedOrcaBin: string | null = null;
+  if (settings.backend === 't3') {
+    await check('T3 executable', async () => { await run(config.t3Bin, ['thread', 'start', '--help']); return config.t3Bin; });
+  } else if (settings.backend === 'orca') {
+    await check('Orca executable', () => {
+      const searchPath = customPath ?? process.env.PATH ?? '';
+      const view = orcaView(
+        settings,
+        searchPath,
+        orcaDefaultBin !== undefined ? { env: {}, defaultBin: orcaDefaultBin } : undefined,
+      );
+      if (!view.bin) {
+        throw new Error("Serra can't find Orca's `orca` command. Install Orca and try again.");
+      }
+      resolvedOrcaBin = view.bin;
+      return view.bin;
+    });
+  } else {
     await check('Coding agent', async () => {
       const agent = chosenAcpAgent(config.profileDir);
       if (!agent) return 'eve on Vercel (checked in Settings › Worker)';
@@ -117,10 +149,37 @@ export const diagnose = async (config: Config, { offline = false, nodeBinary, sl
   }
   await check('GitHub CLI', async () => { await run('gh', ['--version']); return 'Installed'; });
   if (!offline) {
-    if (onT3) await check('T3 connection and project', async () => {
-      await run(config.t3Bin, ['thread', 'list', '--project', config.project, '--json'], { timeoutMs: 15_000 });
-      return 'Server reachable; project registered';
-    });
+    if (settings.backend === 't3') {
+      await check('T3 connection and project', async () => {
+        await run(config.t3Bin, ['thread', 'list', '--project', config.project, '--json'], { timeoutMs: 15_000 });
+        return 'Server reachable; project registered';
+      });
+    } else if (settings.backend === 'orca') {
+      await check('Orca connection and project', async () => {
+        if (!resolvedOrcaBin) {
+          throw new Error("Serra can't find Orca's `orca` command. Install Orca and try again.");
+        }
+        const callOptions: OrcaCallOptions = {
+          ...(settings.orca?.environment ? { environment: settings.orca.environment } : {}),
+          ...(orcaExec ? { exec: orcaExec } : {}),
+          timeoutMs: 15_000,
+        };
+        const status = await orcaStatus(resolvedOrcaBin, callOptions);
+        if (!status.reachable) {
+          throw new Error("Orca isn't running. Open Orca and try again.");
+        }
+        if (settings.orca?.agent) {
+          const agents = await installedOrcaAgents(resolvedOrcaBin, callOptions);
+          if (!agents.some((entry) => entry.id === settings.orca?.agent)) {
+            throw new Error(`Orca agent "${settings.orca.agent}" isn't installed in Orca.`);
+          }
+        }
+        const repos = await listOrcaRepos(resolvedOrcaBin, callOptions);
+        const canonical = safeRealpath(config.project);
+        const registered = repos.some((repo) => repo.path === config.project || safeRealpath(repo.path) === canonical);
+        return registered ? 'Server reachable; project registered' : 'Server reachable; project will register on first run';
+      });
+    }
     await check('GitHub account', async () => {
       const login = (await run('gh', ['api', 'user', '--jq', '.login'])).trim();
       if (config.githubLogin && login.toLowerCase() !== config.githubLogin.toLowerCase()) throw new Error(`Expected ${config.githubLogin}; gh uses ${login}`);

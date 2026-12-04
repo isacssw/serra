@@ -24,6 +24,7 @@ import { worktreeRun, type AgentBackend, type QuestionRequest } from './agent/ba
 import { singleBackend, type AgentBackends } from './agent/pool.ts';
 import { attachedImages } from './agent/images.ts';
 import { createT3Backend } from './agent/t3.ts';
+import { ORCA_WORKTREES_DIR } from './orca.ts';
 import { findThreads, jobThreadInput, run, sendToThread, showThread, startThread } from './t3.ts';
 import { answerQuestion, listQuestions, type T3QuestionRequest } from './t3-questions.ts';
 import { FOLLOW_UP_MS, follow, followed, forgetRun, looksRunning, replied, RECENT_MESSAGES, seeRun, seenRun, settle, step, stopWaiting, waitFor, waitStep, withProgress, type PollStep } from './lifecycle.ts';
@@ -190,7 +191,7 @@ export const createBot = ({
   };
 
   /** Paths a reply may name. Inside these, a local path is shown from the repository root. */
-  const pathRoots = { repos: [config.project, ...config.repositories.map((repo) => repo.path)], worktrees: [join(homedir(), '.t3/worktrees'), join(homedir(), '.serra/worktrees')] };
+  const pathRoots = { repos: [config.project, ...config.repositories.map((repo) => repo.path)], worktrees: [join(homedir(), '.t3/worktrees'), join(homedir(), '.serra/worktrees'), ORCA_WORKTREES_DIR] };
 
   /** A person's name as the chat shows it, safe to use as a speaker label. */
   const displayName = async (user: PersonId): Promise<string> => speakerName(await chat.displayName(user));
@@ -997,10 +998,17 @@ export const createBot = ({
     });
   };
 
-  /** Secrets, approvals and forms the chat cannot display stay in T3. Queued follow-ups wait for their resolution. */
+  /** Secrets, approvals and forms the chat cannot display stay in T3, Orca, or the app. Queued follow-ups wait for their resolution. */
   const postWaitingNotice = async (key: string, job: Job, thread: T3Thread): Promise<void> => {
     await setLoading(job.channel, job.threadTs, false, job.loadingRequested === true);
-    await notify(job.channel, job.threadTs, agentOf(job).capabilities.transcriptLink ? { kind: 'waiting-in-t3', link: t3LinkOf(thread.link) } : { kind: 'waiting-in-t3', link: null, where: 'app' });
+    const agent = agentOf(job);
+    await notify(
+      job.channel,
+      job.threadTs,
+      agent.capabilities.transcriptLink
+        ? { kind: 'waiting-in-t3', link: t3LinkOf(thread.link) }
+        : { kind: 'waiting-in-t3', link: null, where: agent.id === 'orca' ? 'orca' : 'app' },
+    );
     updateJob(key, (latest) => ({ phase: waitFor(latest.phase), ownerFollows: true, lastActivityAt: new Date(now()).toISOString() }));
     logger.info(`T3 thread ${job.threadId} is waiting on a request; told the owner in ${key}`);
     events('waiting_in_t3', { key, t3ThreadId: job.threadId });

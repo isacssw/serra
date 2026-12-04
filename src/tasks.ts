@@ -20,6 +20,7 @@ import { threadOf } from './state.ts';
 import { worktreeRun, type AgentBackend } from './agent/backend.ts';
 import { createT3Backend } from './agent/t3.ts';
 import { jobThreadInput, run, showThread, startThread, threadPullRequest } from './t3.ts';
+import type { OrcaRunner } from './orca.ts';
 import type { StartThreadInput } from './types.ts';
 
 /** The channel a task's Jobs row shows, where a Slack job shows its channel ID. Slack IDs are upper case, so it can't clash. */
@@ -122,6 +123,9 @@ export interface TaskDeps {
   showThread?: typeof showThread;
   /** The agent backend the task runs on. T3 (over `startThread`/`showThread`) when absent: Jobs reads tasks from T3. */
   agent?: AgentBackend;
+  /** Injectable Orca CLI runner and search PATH, for deterministic handler tests when `backend === 'orca'`. */
+  orcaExec?: OrcaRunner;
+  searchPath?: () => Promise<string>;
   /** Brings the base branch up to date first, as the daemon does before every job. */
   fetchBase?: (config: Config) => Promise<unknown>;
   now?: () => Date;
@@ -186,6 +190,8 @@ export interface TaskState {
   updatedAt?: string;
   /** The thread's newest run, going or finished. Absent before its first run. */
   latestRunId?: string;
+  /** Why the latest turn failed, when the backend reports it. */
+  failed?: string;
 }
 
 /** Reads a task's thread. Resolves null when it can't, so one unreadable thread never fails the list. */

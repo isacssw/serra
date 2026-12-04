@@ -149,5 +149,9 @@ export const agentDraftChanged = (saved: AgentDraft, draft: AgentDraft): boolean
   saved.choice !== draft.choice || (draft.choice !== 't3' && saved.model !== draft.model.trim());
 
 /** The `setAgentBackend` call for a draft. */
-export const agentChoice = (draft: AgentDraft): { backend: 't3' } | { backend: 'acp'; agent: string; model: string } =>
-  draft.choice === 't3' ? { backend: 't3' } : { backend: 'acp', agent: draft.choice.slice(4), model: draft.model.trim() };
+export const agentChoice = (draft: AgentDraft): { backend: 't3' } | { backend: 'orca'; orca?: { model: string | null } } | { backend: 'acp'; agent: string; model: string } =>
+  draft.choice === 't3'
+    ? { backend: 't3' }
+    : draft.choice === 'orca'
+      ? { backend: 'orca', orca: { model: draft.model.trim() || null } }
+      : { backend: 'acp', agent: draft.choice.slice(4), model: draft.model.trim() };

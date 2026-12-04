@@ -87,7 +87,7 @@ const safeRealpath = (filePath: string): string => {
 
 const hashTurnId = (seed: string): string => `turn-${createHash('sha256').update(seed).digest('hex').slice(0, 12)}`;
 
-const groupTurns = (entries: OrcaReadEntry[], limited: boolean): Turn[] => {
+export const groupOrcaTurns = (entries: OrcaReadEntry[], limited: boolean): Turn[] => {
   const turns: Turn[] = [];
   let turnIndex = 0;
   const seenUserTexts = new Map<string, number>();
@@ -220,7 +220,7 @@ export const createOrcaBackend = ({
       readOrcaAgent(threadId, limit, bin, callOptions),
     ]);
 
-    const turns = groupTurns(transcript.entries, transcript.limited);
+    const turns = groupOrcaTurns(transcript.entries, transcript.limited);
     const placeState = shown.place?.state;
     const isWaiting = placeState === 'waiting' || placeState === 'blocked';
     const isWorking = !isWaiting && (placeState === 'working' || transcript.state === 'working');

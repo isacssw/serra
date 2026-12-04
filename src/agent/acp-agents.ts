@@ -222,7 +222,7 @@ const normalizeOrcaField = (
   return trimmed;
 };
 
-const normalizeOrcaChoice = (current: OrcaConfig | undefined, input: unknown): OrcaConfig | undefined => {
+export const normalizeOrcaChoice = (current: OrcaConfig | undefined, input: unknown): OrcaConfig | undefined => {
   if (!isRecord(input)) throw new Error('Invalid Orca configuration.');
   const agent = normalizeOrcaField(input.agent, current?.agent, isOrcaAgent, 'Pick a valid Orca agent ID.');
   const model = normalizeOrcaField(input.model, current?.model, isModel, 'That isn’t a model name.');

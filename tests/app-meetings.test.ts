@@ -241,3 +241,100 @@ test('agent picker: T3 first, built-in agents, then custom ones; marks by id; a 
   assert.deepEqual(agentChoice({ choice: 'acp:claude', model: ' sonnet ' }), { backend: 'acp', agent: 'claude', model: 'sonnet' });
   assert.deepEqual(agentChoice({ choice: 't3', model: 'x' }), { backend: 't3' });
 });
+
+test('setAgentBackend with orca validates binary, older-release guard, and config; orcaStatus probes runtime and handles errors', async (t) => {
+  const f = setup(t);
+  const binDir = join(f.root, 'orca-bin');
+  mkdirSync(binDir);
+  const missingDefault = join(f.root, 'missing-orca-bundle');
+  let pushes = 0;
+  const ctxWithPush: AppContext = { ...f.context, push: (channel) => { if (channel === 'profiles') pushes += 1; } };
+
+  // When Orca is not installed, setAgentBackend refuses and orcaStatus reports installed: false.
+  const missingHandlers = meetingsHandlers(engineContext(ctxWithPush), {
+    searchPath: async () => binDir,
+    orcaDefaultBin: missingDefault,
+  });
+  await assert.rejects(
+    async () => missingHandlers.setAgentBackend({ backend: 'orca' }),
+    /Orca isn’t installed on this Mac\./,
+  );
+  assert.deepEqual(await missingHandlers.orcaStatus(), {
+    installed: false,
+    running: false,
+    reachable: false,
+    version: null,
+    agents: [],
+  });
+
+  // Install executable `orca` on searchPath.
+  const orcaBin = join(binDir, 'orca');
+  writeFileSync(orcaBin, '#!/bin/sh\n', { mode: 0o755 });
+
+  // Older bot release without src/agent/orca.ts blocks switching to Orca.
+  const oldRelease = join(f.profileDir, 'releases/alpha-12');
+  mkdirSync(join(oldRelease, 'src/agent'), { recursive: true });
+  writeFileSync(join(f.profileDir, 'active.json'), JSON.stringify({ version: 1, release: oldRelease }));
+  await assert.rejects(
+    async () => missingHandlers.setAgentBackend({ backend: 'orca' }),
+    /Update the bot first: it runs an older Serra without Orca/,
+  );
+  writeFileSync(join(oldRelease, 'src/agent/orca.ts'), '');
+
+  // Invalid Orca config is rejected before saving.
+  await assert.rejects(
+    async () => missingHandlers.setAgentBackend({ backend: 'orca', orca: { agent: '--bad' } }),
+    /Pick a valid Orca agent ID/,
+  );
+
+  let failRuntime = false;
+  const liveHandlers = meetingsHandlers(engineContext(ctxWithPush), {
+    searchPath: async () => binDir,
+    orcaDefaultBin: missingDefault,
+    orcaExec: async (_cmd, args) => {
+      if (failRuntime) throw new Error('connect ECONNREFUSED');
+      if (args[0] === 'status') {
+        return JSON.stringify({ id: '1', ok: true, result: { app: { running: true }, runtime: { reachable: true, state: 'ready', appVersion: '1.4.278' } } });
+      }
+      if (args[0] === 'agent' && args[1] === 'installed') {
+        return JSON.stringify({
+          id: '1',
+          ok: true,
+          result: { agents: [{ id: 'claude', name: 'Claude', default: true }, { id: 'codex', name: 'Codex', default: false }] },
+        });
+      }
+      throw new Error(`unexpected Orca call: ${args.join(' ')}`);
+    },
+  });
+
+  const saved = await liveHandlers.setAgentBackend({
+    backend: 'orca',
+    orca: { agent: 'claude', model: 'claude-sonnet-4-5', effort: 'high' },
+  });
+  assert.equal(saved.backend, 'orca');
+  assert.equal(saved.orca.installed, true);
+  assert.equal(saved.orca.agent, 'claude');
+  assert.equal(saved.orca.model, 'claude-sonnet-4-5');
+  assert.equal(saved.orca.effort, 'high');
+  assert.equal(pushes, 1);
+
+  assert.deepEqual(await liveHandlers.orcaStatus(), {
+    installed: true,
+    running: true,
+    reachable: true,
+    version: '1.4.278',
+    agents: [
+      { id: 'claude', name: 'Claude', default: true },
+      { id: 'codex', name: 'Codex', default: false },
+    ],
+  });
+
+  failRuntime = true;
+  const offlineStatus = await liveHandlers.orcaStatus();
+  assert.equal(offlineStatus.installed, true);
+  assert.equal(offlineStatus.running, false);
+  assert.equal(offlineStatus.reachable, false);
+  assert.equal(offlineStatus.version, null);
+  assert.deepEqual(offlineStatus.agents, []);
+  assert.match(offlineStatus.error ?? '', /Orca isn't running/);
+});

@@ -74,7 +74,7 @@ export const diagnoseHost = async (options: HostOptions = {}): Promise<HostCheck
     add('T3 Code', help.code === 0 ? 'ok' : 'fail', help.code === 0 ? t3 : `${t3} doesn’t support "t3 thread". Update T3 Code`);
   }
 
-  const agents = [['claude', 'Claude Code'], ['codex', 'Codex']].filter(([bin]) => findExecutable(bin!, path)).map(([, name]) => name!);
+  const agents = [['claude', 'Claude Code'], ['codex', 'Codex'], ['orca', 'Orca']].filter(([bin]) => findExecutable(bin!, path)).map(([, name]) => name!);
   add('Coding agents', agents.length ? 'ok' : 'warn', agents.length ? `${agents.join(', ')}. Sign in to each on this computer` : 'Neither Claude Code nor Codex is installed');
 
   try {

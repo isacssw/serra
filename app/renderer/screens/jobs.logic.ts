@@ -95,6 +95,7 @@ export const ICON_LABELS: Record<RowIcon, string> = {
 
 const REASON_TEXT: Record<NeedsYouReason, string> = {
   'waiting in T3': 'Waiting on you in T3',
+  'waiting in Orca': 'Waiting on you in Orca',
   question: 'A question is waiting for you',
   'owner pinged': 'Blocked, waiting on you in Slack',
   failed: 'Failed',
@@ -109,6 +110,7 @@ export const rowDetail = (job: JobRow): string | undefined => {
 
 const REASON_PILLS: Record<NeedsYouReason, string> = {
   'waiting in T3': 'Waiting in T3',
+  'waiting in Orca': 'Waiting in Orca',
   question: 'Asked in chat',
   'owner pinged': 'Blocked in Slack',
   failed: 'Failed',
@@ -165,10 +167,10 @@ const LINK_HINTS: Record<LinkKind, { label: string; open: string; none: string }
 /** Only `https:` links become buttons: the main process opens them in the browser. */
 const safe = (url: string | undefined): string | undefined => (url && /^https:\/\//.test(url) ? url : undefined);
 
-/** The kinds of button a row shows, in order. The chat opens in the app; an ACP run has no web link, so no T3 button. */
+/** The kinds of button a row shows, in order. The chat opens in the app; ACP and Orca runs have no T3 web link, so no T3 button. */
 const linkKinds = (job: JobRow): readonly LinkKind[] => {
   if (!job.chat) return ['slack', 't3', 'pr'];
-  return job.chat.backend === 'acp' ? ['slack', 'chat', 'pr'] : ['slack', 'chat', 't3', 'pr'];
+  return job.chat.backend === 't3' ? ['slack', 'chat', 't3', 'pr'] : ['slack', 'chat', 'pr'];
 };
 
 export const linkButtons = (job: JobRow): LinkButton[] =>

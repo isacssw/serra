@@ -2,6 +2,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, extname, sep } from 'node:path';
 import type { WorkerFile } from './chat/port.ts';
+import { ORCA_WORKTREES_DIR } from './orca.ts';
 
 /**
  * A Markdown image with an absolute local path, the way `show-visually` and the QA skills hand back an image or a video.
@@ -39,31 +40,35 @@ const realRoots = (roots: string[]): string[] => roots.flatMap((root) => {
  * Resolved at each check: a folder made after Serra started (the first ACP worktree) still counts. The app's Jobs ›
  * Chat shows images from these too (src/agent/runs-view.ts), so an image the reply shares in Slack shows there.
  */
-export const allowedRoots = (): string[] => realRoots([
+export const allowedRoots = (): string[] => [...new Set(realRoots([
   `${homedir()}/.codex/generated_images`,
   `${homedir()}/.t3/worktrees`,
-  // Worktrees Serra makes for a job on an ACP agent (src/agent/worktree.ts).
+  // Worktrees Serra makes for a job on an ACP agent (src/agent/worktree.ts) or Orca.
   `${homedir()}/.serra/worktrees`,
+  `${homedir()}/orca/workspaces`,
+  ORCA_WORKTREES_DIR,
   `${homedir()}/.claude/qa-runs`,
   `${homedir()}/.codex/qa-runs`,
   tmpdir(),
   '/tmp',
   '/private/tmp',
   '/private/var/folders',
-]);
+]))];
 
 /**
  * Where a linked deliverable (HTML, PDF, ZIP, text) may come from: QA runs, worktrees and /tmp. Narrower than images,
  * since any file type goes: the per-user temp area (macOS `/var/folders`) holds other programs' files.
  */
-const fileRoots = (): string[] => realRoots([
+const fileRoots = (): string[] => [...new Set(realRoots([
   `${homedir()}/.t3/worktrees`,
   `${homedir()}/.serra/worktrees`,
+  `${homedir()}/orca/workspaces`,
+  ORCA_WORKTREES_DIR,
   `${homedir()}/.claude/qa-runs`,
   `${homedir()}/.codex/qa-runs`,
   '/tmp',
   '/private/tmp',
-]);
+]))];
 
 /** The real path of `path` when it lies under an allowed root and is at most `max` bytes, or the reason it can't be shared. */
 const checkShareable = (path: string, max: number, roots = allowedRoots()): { path: string } | { problem: string } => {

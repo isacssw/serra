@@ -14,9 +14,10 @@ import {
   agentParts, atBottom, BOTTOM_SLACK, blocks, chatItems, composer, contentSize, follow, inline, sentMessage, statusLabel, toolBrand, toolSummary, toolTitle, userMessage,
   type ChatItem,
 } from '../app/renderer/screens/chat/chat.logic.ts';
-import { linkButtons, type JobRow } from '../app/renderer/screens/jobs.logic.ts';
+import { linkButtons, rowDetail, rowPill, type JobRow } from '../app/renderer/screens/jobs.logic.ts';
 import type { TranscriptEntry } from '../src/agent/acp.ts';
-import { acpChat, chatImage, t3Chat, T3_CHAT_MESSAGES, type RunChat } from '../src/agent/runs-view.ts';
+import { writeAgentBackend } from '../src/agent/acp-agents.ts';
+import { acpChat, chatImage, orcaChat, t3Chat, T3_CHAT_MESSAGES, type RunChat } from '../src/agent/runs-view.ts';
 import { shareImages } from '../src/images.ts';
 import { listJobs } from '../src/jobs.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
@@ -315,4 +316,131 @@ test('jobs.chat, image and reply: ACP from its record, T3 through `t3 thread sho
   assert.match(await handlers.image(join(dir, 'attachments', 'fixture-ci-runs.png')) ?? '', /^data:image\/png/);
   assert.equal(await handlers.image(join(dir, 'profile.json')), null);
   assert.equal(await handlers.image(42 as never), null);
+});
+
+test('orcaChat, Jobs row helpers, and jobsHandlers (list, chat, reply) support Orca runs', async (t) => {
+  const waitingOrca = await orcaChat(
+    {
+      label: 'Orca (Claude)',
+      read: async (threadId) => ({
+        thread: { threadId, link: '', status: 'waiting', latestRunId: 'turn-1', activeRunId: 'turn-2', pendingRequestCount: 1 },
+        messages: [
+          { role: 'user', runId: 'turn-1', text: 'Ship it' },
+          { role: 'assistant', runId: 'turn-1', text: 'Need approval' },
+        ],
+      }),
+    },
+    'sess-orca-1',
+    'Ship feature',
+    'claude',
+  );
+  assert.equal(waitingOrca.backend, 'orca');
+  assert.equal(waitingOrca.agentId, 'claude');
+  assert.equal(waitingOrca.agent, 'Orca (Claude)');
+  assert.equal(waitingOrca.status, 'waiting');
+  assert.equal(waitingOrca.replyBlocked, 'Answer in Orca');
+  assert.deepEqual(composer(waitingOrca, true), { mode: 'blocked', reason: 'Answer in Orca' });
+  assert.deepEqual(waitingOrca.lines.map((entry) => [entry.role, entry.text]), [
+    ['user', 'Ship it'],
+    ['assistant', 'Need approval'],
+  ]);
+
+  const orcaJobRow: JobRow = {
+    key: 'C0123456789:2.2',
+    group: 'needs you',
+    needsYouReason: 'waiting in Orca',
+    requester: 'U0123456789',
+    channel: 'C0123456789',
+    title: 'Ship feature',
+    createdAt: '',
+    lastActivityAt: '',
+    links: {},
+    chat: { threadId: 'sess-orca-1', backend: 'orca' },
+  };
+  assert.equal(rowDetail(orcaJobRow), 'Waiting on you in Orca');
+  assert.deepEqual(rowPill(orcaJobRow), { label: 'Waiting in Orca', tone: 'warn' });
+  assert.deepEqual(linkButtons(orcaJobRow).map((button) => button.kind), ['slack', 'chat', 'pr']);
+
+  const { dir } = profile(t);
+  const orcaBin = join(dir, 'bin', 'orca');
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  writeFileSync(orcaBin, '#!/bin/sh\n', { mode: 0o755 });
+  const example = JSON.parse(readFileSync(new URL('../examples/profile.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+  writeFileSync(join(dir, 'profile.json'), JSON.stringify({ ...example, t3Bin: join(dir, 'bin', 't3') }));
+  writeAgentBackend(dir, { backend: 'orca', orca: { bin: orcaBin, agent: 'codex' } });
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({
+    'C0123456789:3.3': {
+      threadId: 'sess-claude',
+      backend: 'orca:claude',
+      channel: 'C0123456789',
+      threadTs: '3.3',
+      requester: 'U0123456789',
+      waitingInT3: true,
+      createdAt: new Date().toISOString(),
+    },
+  }));
+
+  const orcaCalls: string[][] = [];
+  const sent: unknown[] = [];
+  const handlers = jobsHandlers(engineContext(context(dir)), {
+    run: async (cmd, args) => {
+      orcaCalls.push([cmd, ...args]);
+      if (args[0] === 'agent' && args[1] === 'show') {
+        return JSON.stringify({
+          id: '1',
+          ok: true,
+          result: {
+            orcaSessionId: `orca_session_id:${args[2]}`,
+            kind: 'chat',
+            place: {
+              agent: 'claude',
+              state: 'done',
+              worktreeId: null,
+              workspace: '/Users/you/orca/workspaces/w1',
+              repo: 'repo-1',
+              title: 'Friday: Fix Orca wiring',
+              lastAssistantMessage: 'Opened https://github.com/acme/project/pull/15',
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        });
+      }
+      if (args[0] === 'agent' && args[1] === 'read') {
+        return JSON.stringify({
+          id: '1',
+          ok: true,
+          result: {
+            orcaSessionId: `orca_session_id:${args[2]}`,
+            kind: 'chat',
+            agent: 'claude',
+            limited: false,
+            state: 'done',
+            entries: [
+              { kind: 'message', role: 'user', text: 'Fix Orca wiring' },
+              { kind: 'message', role: 'assistant', text: 'Opened https://github.com/acme/project/pull/15' },
+            ],
+          },
+        });
+      }
+      throw new Error(`unexpected call: ${cmd} ${args.join(' ')}`);
+    },
+    daemon: async (_profile, request) => { sent.push(request); return {} as never; },
+  });
+
+  const rows = await handlers.list();
+  const slackRow = rows.find((row) => row.key === 'C0123456789:3.3');
+  assert.equal(slackRow?.title, 'Fix Orca wiring');
+  assert.equal(slackRow?.needsYouReason, 'waiting in Orca');
+  assert.equal(slackRow?.links.pr, 'https://github.com/acme/project/pull/15');
+  assert.deepEqual(slackRow?.chat, { threadId: 'sess-claude', backend: 'orca' });
+  assert.ok(orcaCalls.some((call) => call[0] === orcaBin && call[1] === 'agent' && call[2] === 'show'));
+
+  const chatView = await handlers.chat({ threadId: 'sess-claude', backend: 'orca', title: 'Fix Orca wiring' });
+  assert.equal(chatView?.backend, 'orca');
+  assert.equal(chatView?.agentId, 'claude', 'uses the job’s saved orca:<agent> inner agent');
+  assert.equal(chatView?.agent, 'Orca (Claude)');
+  assert.equal(chatView?.lines.length, 2);
+
+  await handlers.reply({ threadId: 'sess-claude', backend: 'orca' }, '  Ship it now  ');
+  assert.deepEqual(sent, [{ op: 'send', backend: 'orca', threadId: 'sess-claude', message: 'Ship it now' }]);
 });

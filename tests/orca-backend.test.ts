@@ -1,9 +1,32 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { RESTOptions } from '@discordjs/rest';
 import type { WaitOptions } from '../src/agent/backend.ts';
 import { createOrcaBackend } from '../src/agent/orca.ts';
+import { singleBackend } from '../src/agent/pool.ts';
+import { createBot } from '../src/bot.ts';
+import { createThreadStore } from '../src/chat/threads.ts';
+import { createClickUpApi } from '../src/clickup/api.ts';
+import { createClickUpChat } from '../src/clickup/chat.ts';
+import { createDiscordApi, createDiscordRest } from '../src/discord/api.ts';
+import { createDiscordChat } from '../src/discord/chat.ts';
+import { createKnowledge } from '../src/knowledge.ts';
 import { IDLE, step } from '../src/lifecycle.ts';
-import type { OrcaReadEntry, OrcaRunner } from '../src/orca.ts';
+import { ORCA_WORKTREES_DIR, type OrcaReadEntry, type OrcaRunner } from '../src/orca.ts';
+import { createSlackChat } from '../src/slack/chat.ts';
+import { createStore } from '../src/state.ts';
+import { createTelegramApi } from '../src/telegram/api.ts';
+import { createTelegramChat } from '../src/telegram/chat.ts';
+import { slackChat } from './fakes/chat.ts';
+import { CLICKUP_BOT, CLICKUP_TOKEN, createFakeClickUp, WORKSPACE } from './fakes/clickup.ts';
+import { fakeClock } from './fakes/clock.ts';
+import { createFakeDiscord, DISCORD_BOT, DISCORD_TOKEN } from './fakes/discord.ts';
+import { OWNER, testProfile } from './fakes/profile.ts';
+import { createFakeSlack } from './fakes/slack.ts';
+import { createFakeTelegram, TELEGRAM_BOT, TELEGRAM_TOKEN } from './fakes/telegram.ts';
 
 const okJson = (result: unknown): string => JSON.stringify({ id: 'req-1', ok: true, result });
 const errJson = (code: string, message: string): string => JSON.stringify({ id: 'req-1', ok: false, error: { code, message } });
@@ -495,4 +518,112 @@ test('settle(), interrupt(), and check() meet backend contract', async () => {
   await backend.settle('missing-session-id');
   fake.sessions.get(threadId)!.closed = true;
   await backend.settle(threadId);
+});
+
+test('bot posts where: "orca" waiting notice and rewrites Orca worktree paths; all four chat adapters render Orca waiting copy', async (t: TestContext) => {
+  const { config } = testProfile(t);
+  const fake = createFakeOrcaCli();
+  const orca = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+  const slack = createFakeSlack({ names: { [OWNER]: 'Alex' } });
+  const clock = fakeClock();
+  const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+  const bot = createBot({
+    config,
+    ...slackChat(slack.client, config, { botUserId: 'UBOT' }),
+    agents: singleBackend(orca),
+    store: createStore(config.statePath),
+    loadIndex: createKnowledge(config.knowledgeDir).loadIndex,
+    loadKnowledge: (visibility) => createKnowledge(config.knowledgeDir).briefKnowledge(visibility),
+    logger: quiet,
+    fetchBase: async () => {},
+    clock,
+  });
+
+  await bot.handle({ channel: 'C0123456789', threadTs: '100.001', messageTs: '100.001', user: OWNER, text: '<@UBOT> update config', direct: true });
+  const session = fake.sessions.get('sess-1')!;
+
+  // Waiting in Orca posts the Slack Orca waiting notice (not T3 or Serra app).
+  session.state = 'waiting';
+  await bot.poll();
+  const posts = slack.callsTo('chat.postMessage');
+  assert.equal(posts.length, 1);
+  assert.match(String(posts[0]?.text), /waiting for you in Orca: open Orca to answer/);
+  assert.doesNotMatch(String(posts[0]?.text), /Jobs › Transcript|waiting for you in T3/);
+
+  // Finishing with a local file link inside ORCA_WORKTREES_DIR rewrites it relative to the worktree root.
+  session.state = 'done';
+  session.readState = 'done';
+  const orcaFile = join(ORCA_WORKTREES_DIR, 'project', 'wt-a', 'src', 'index.ts');
+  session.entries.push({ kind: 'message', role: 'assistant', text: `Updated [index.ts](${orcaFile}).` });
+  await bot.poll();
+  const afterDone = slack.callsTo('chat.postMessage');
+  assert.equal(afterDone.length, 2);
+  assert.doesNotMatch(JSON.stringify(afterDone[1]), new RegExp(ORCA_WORKTREES_DIR.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(JSON.stringify(afterDone[1]), /src\/index\.ts/);
+
+  // Direct adapter check across Slack, Telegram, Discord, and ClickUp for `where: 'orca'`, `where: 'app'`, and default T3.
+  const dir = mkdtempSync(join(tmpdir(), 'serra-orca-notices-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const slackAdapter = createSlackChat({
+    client: slack.client,
+    owner: OWNER,
+    botUserId: () => 'UBOT',
+    botToken: config.botToken,
+    profileDir: dir,
+    logger: quiet,
+    clock,
+  });
+  await slackAdapter.chat.notice({ conversation: 'C0123456789', thread: '200.001' }, { kind: 'waiting-in-t3', link: null, where: 'app' });
+  assert.match(String(slack.callsTo('chat.postMessage').at(-1)?.text), /Jobs › Transcript/);
+
+  const tgFake = createFakeTelegram();
+  const tgApi = createTelegramApi(() => TELEGRAM_TOKEN, tgFake.fetch);
+  const tgChat = createTelegramChat({
+    api: tgApi,
+    store: createThreadStore(dir, 'telegram'),
+    botId: () => String(TELEGRAM_BOT.id),
+    username: () => TELEGRAM_BOT.username,
+    owner: () => '4242',
+    names: new Map(),
+    profileDir: dir,
+    logger: quiet,
+    clock,
+  });
+  await tgChat.chat.notice({ conversation: 'telegram:4242', thread: '1' }, { kind: 'waiting-in-t3', link: null, where: 'orca' });
+  assert.match(String(tgFake.sent.at(-1)?.text), /waiting for you in Orca: open Orca to answer/);
+
+  const dcFake = createFakeDiscord();
+  const dcApi = createDiscordApi(createDiscordRest(() => DISCORD_TOKEN, { makeRequest: dcFake.makeRequest as unknown as RESTOptions['makeRequest'] }));
+  const dcChat = createDiscordChat({
+    api: dcApi,
+    store: createThreadStore(dir, 'discord'),
+    botId: () => DISCORD_BOT.id,
+    owner: () => '3333333333333333333',
+    names: new Map(),
+    channels: { dms: new Map([['5555555555555555555', '3333333333333333333']]), guilds: new Map() },
+    profileDir: dir,
+    logger: quiet,
+    clock,
+  });
+  await dcChat.chat.notice({ conversation: 'discord:5555555555555555555', thread: '1' }, { kind: 'waiting-in-t3', link: null, where: 'orca' });
+  assert.match(String(dcFake.sent.at(-1)?.content), /waiting for you in Orca: open Orca to answer/);
+
+  const cuFake = createFakeClickUp({ now: () => clock.now() });
+  cuFake.addChannel({ id: 'dm-owner', type: 'DM' });
+  const cuApi = createClickUpApi(() => CLICKUP_TOKEN, { fetch: cuFake.fetch });
+  const cuChat = createClickUpChat({
+    api: cuApi,
+    workspace: WORKSPACE,
+    store: createThreadStore(dir, 'clickup'),
+    botId: () => CLICKUP_BOT.id,
+    username: () => CLICKUP_BOT.username,
+    owner: () => ({ id: '2222222', dm: 'dm-owner' }),
+    names: new Map(),
+    poller: { track: () => {}, closeCopy: () => {}, typeOf: () => 'DM' },
+    logger: quiet,
+    clock,
+  });
+  await cuChat.chat.notice({ conversation: 'clickup:dm-owner', thread: null }, { kind: 'waiting-in-t3', link: null, where: 'orca' });
+  assert.match(String(cuFake.posts.at(-1)?.content), /waiting for you in Orca: open Orca to answer/);
 });

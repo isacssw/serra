@@ -16,11 +16,11 @@ import { chatItems, composer, contentSize, follow, statusLabel, type ChatItem, t
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export interface ChatRun { threadId: string; backend: 'acp' | 't3'; title: string }
+export interface ChatRun { threadId: string; backend: 'acp' | 't3' | 'orca'; title: string }
 
-/** How often the open chat reads the run: often while a turn streams, less when it's idle. T3 is a CLI call each time. */
+/** How often the open chat reads the run: often while a turn streams, less when it's idle. T3 and Orca are a CLI call each time. */
 const pollMs = (chat: Chat | null, backend: ChatRun['backend']): number => {
-  if (backend === 't3') return 4000;
+  if (backend === 't3' || backend === 'orca') return 4000;
   return chat?.status === 'running' ? 800 : 2500;
 };
 
@@ -241,7 +241,7 @@ export const RunChat = ({ run, onClose }: { run: ChatRun | null; onClose: () => 
               : <ToolIcon brand={brand} fallback={<Bot size={15} />} label={chat?.agent ?? 'Agent'} className="size-8 bg-raised!" />}
             <div className="flex min-w-0 flex-1 flex-col">
               <h2 className="truncate text-[15px] leading-5 font-semibold" title={run.title || chat?.title}>{run.title || chat?.title || 'Untitled'}</h2>
-              <p className="truncate text-xs leading-4 text-muted">{chat?.agent ?? (run.backend === 't3' ? 'T3' : 'Agent')}</p>
+              <p className="truncate text-xs leading-4 text-muted">{chat?.agent ?? (run.backend === 't3' ? 'T3' : run.backend === 'orca' ? 'Orca' : 'Agent')}</p>
             </div>
             {chat && <StatusPill chat={chat} />}
             {chat?.link && (

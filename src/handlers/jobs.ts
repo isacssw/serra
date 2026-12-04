@@ -1,10 +1,15 @@
 // Jobs screen (APP-12), on APP-7's read service and worktree cleanup. Only parses input and calls `src/`.
+import { join } from 'node:path';
+import { readAgentBackend } from '../agent/acp-agents.ts';
+import { createOrcaBackend } from '../agent/orca.ts';
 import { applyWorktreeCleanup, planWorktreeCleanup, profileT3Bin, runCommand, type Runner } from '../cleanup.ts';
 import { listJobs, t3ThreadLookup, type ThreadInfo, type ThreadLookup } from '../jobs.ts';
+import { findOrca, type OrcaCallOptions, type OrcaRunner } from '../orca.ts';
 import { slackWorkspace } from '../secrets.ts';
 import { slackMentions, slackPlainText, type SlackNames } from '../slack-names.ts';
-import { t3TaskState } from '../tasks.ts';
-import { acpChat, chatImage, t3Chat } from '../agent/runs-view.ts';
+import { readState } from '../state.ts';
+import { readTasks, t3TaskState } from '../tasks.ts';
+import { acpChat, chatImage, orcaChat, orcaTaskState, orcaThreadLookup, t3Chat } from '../agent/runs-view.ts';
 import { createT3Backend } from '../agent/t3.ts';
 import { showThread } from '../t3.ts';
 import { isRecord } from '../json-guards.ts';
@@ -35,32 +40,37 @@ const runThread = (value: unknown): string => {
 };
 
 /** A run as the renderer names it: its thread and backend. */
-const runOf = (value: unknown): { threadId: string; backend: 'acp' | 't3' } => {
+const runOf = (value: unknown): { threadId: string; backend: 'acp' | 't3' | 'orca' } => {
   const run = isRecord(value) ? value : {};
-  if (run.backend !== 'acp' && run.backend !== 't3') throw new Error('That run is missing.');
+  if (run.backend !== 'acp' && run.backend !== 't3' && run.backend !== 'orca') throw new Error('That run is missing.');
   return { threadId: runThread(run.threadId), backend: run.backend };
 };
 
 /** How long a thread without a PR is remembered before T3 is asked again: its worker may open one any minute. */
 export const THREAD_RECHECK_MS = 30_000;
 
+const cachedThreadLookup = (
+  cache: Map<string, { info: ThreadInfo; until: number }>,
+  prefix: string,
+  lookup: ThreadLookup,
+  now: () => number,
+): ThreadLookup => async (threadId) => {
+  const key = `${prefix}\0${threadId}`;
+  const hit = cache.get(key);
+  if (hit && hit.until > now()) return hit.info;
+  const info = await lookup(threadId);
+  if (info && (info.title || info.link)) cache.set(key, { info, until: info.pr ? Infinity : now() + THREAD_RECHECK_MS });
+  // A backend not answering this time keeps what it said before.
+  return info ?? hit?.info ?? null;
+};
+
 /**
  * A thread lookup that remembers what T3 answered, per binary. The list reloads on every daemon event, so a thread
  * costs one `t3 thread show` per app run once T3 reports its PR, and one every `THREAD_RECHECK_MS` until then: title
  * and link don't change, but a PR appears once the worker opens it. Misses aren't remembered: T3 may be starting up.
  */
-export const cachedLookup = (cache: Map<string, { info: ThreadInfo; until: number }>, t3Bin: string, run: Runner, now: () => number = Date.now): ThreadLookup => {
-  const lookup = t3ThreadLookup(t3Bin, run);
-  return async (threadId) => {
-    const key = `${t3Bin}\0${threadId}`;
-    const hit = cache.get(key);
-    if (hit && hit.until > now()) return hit.info;
-    const info = await lookup(threadId);
-    if (info && (info.title || info.link)) cache.set(key, { info, until: info.pr ? Infinity : now() + THREAD_RECHECK_MS });
-    // T3 not answering this time keeps what it said before.
-    return info ?? hit?.info ?? null;
-  };
-};
+export const cachedLookup = (cache: Map<string, { info: ThreadInfo; until: number }>, t3Bin: string, run: Runner, now: () => number = Date.now): ThreadLookup =>
+  cachedThreadLookup(cache, t3Bin, t3ThreadLookup(t3Bin, run), now);
 
 const cleanupDays = (days: unknown): number | undefined => {
   if (days === undefined) return undefined;
@@ -127,6 +137,20 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
     bin: profileT3Bin(context.profileDir()),
     cli: { showThread: (threadId, bin, count) => showThread(threadId, bin, count, run) },
   });
+  const orcaExec: OrcaRunner = (cmd, args) => run(cmd, args);
+  const orcaInnerAgent = (profileDir: string, threadId: string, fallback: string | null | undefined): string | undefined => {
+    try {
+      const fromJob = Object.values(readState(join(profileDir, 'state.json')).jobs)
+        .find((job) => job.threadId === threadId && job.backend?.startsWith('orca:'))?.backend?.slice(5);
+      if (fromJob) return fromJob;
+    } catch { /* ignore unreadable state.json */ }
+    try {
+      const fromTask = readTasks(profileDir)
+        .find((task) => task.threadId === threadId && task.backend?.startsWith('orca:'))?.backend?.slice(5);
+      if (fromTask) return fromTask;
+    } catch { /* ignore unreadable tasks.json */ }
+    return fallback ?? undefined;
+  };
   const threads = new Map<string, { info: ThreadInfo; until: number }>();
   const namesFor = names ?? profileSlackNames(context, slackNames);
   return {
@@ -136,25 +160,53 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
       const slackUrl = slackWorkspace(profileDir)?.url;
       // A profile.json that doesn't load still lists the jobs, just without T3 titles and links.
       const t3Bin = (() => { try { return profileT3Bin(profileDir); } catch { return undefined; } })();
+      const settings = readAgentBackend(profileDir);
+      const orcaBin = settings.orca?.bin ?? findOrca(process.env.PATH ?? '');
+      const orcaOptions: OrcaCallOptions = {
+        ...(settings.orca?.environment ? { environment: settings.orca.environment } : {}),
+        exec: orcaExec,
+      };
       const { jobs } = await listJobs(profileDir, {
         now: now(),
         ...(slackUrl ? { slackUrl } : {}),
-        // Tasks started in the app, and Slack jobs saved as running, are read from T3 on every reload: T3 says what runs.
+        // Tasks started in the app, and Slack jobs saved as running, are read from T3/Orca on every reload.
         ...(t3Bin ? { threads: cachedLookup(threads, t3Bin, run, () => now().getTime()), tasks: t3TaskState(t3Bin, run), runs: t3TaskState(t3Bin, run) } : {}),
+        ...(orcaBin ? {
+          orcaThreads: cachedThreadLookup(threads, `${orcaBin}\0${settings.orca?.environment ?? ''}`, orcaThreadLookup(orcaBin, orcaOptions), () => now().getTime()),
+          orcaRuns: orcaTaskState(orcaBin, orcaOptions),
+        } : {}),
       });
       return withNames(jobs, namesFor(profileDir), channelNames(profileDir));
     },
     chat: async (value) => {
       const { threadId, backend } = runOf(value);
-      if (backend === 'acp') return acpChat(context.profileDir(), threadId);
+      const profileDir = context.profileDir();
+      if (backend === 'acp') return acpChat(profileDir, threadId);
       const title = isRecord(value) && typeof value.title === 'string' ? value.title.slice(0, 300) : '';
+      if (backend === 'orca') {
+        const settings = readAgentBackend(profileDir);
+        const orcaBin = settings.orca?.bin ?? findOrca(process.env.PATH ?? '') ?? undefined;
+        const innerAgent = orcaInnerAgent(profileDir, threadId, settings.orca?.agent);
+        const orca = createOrcaBackend({
+          ...(orcaBin ? { bin: orcaBin } : {}),
+          ...(innerAgent ? { agent: innerAgent } : {}),
+          ...(settings.orca?.environment ? { environment: settings.orca.environment } : {}),
+          exec: orcaExec,
+        });
+        return orcaChat(orca, threadId, title, innerAgent ?? 'orca');
+      }
       return t3Chat(t3(), threadId, title);
     },
     image: (path) => (typeof path === 'string' && path.length < 4096 ? chatImage(context.profileDir(), path) : null),
     reply: async (value, message) => {
       const { threadId, backend } = runOf(value);
       if (typeof message !== 'string' || !message.trim() || message.length > 8_000) throw new Error('Write a reply.');
-      await daemon(context.profileDir(), { op: 'send', backend: backend === 'acp' ? backendOf(threadId) : 't3', threadId, message: message.trim() });
+      await daemon(context.profileDir(), {
+        op: 'send',
+        backend: backend === 'acp' ? backendOf(threadId) : backend === 'orca' ? 'orca' : 't3',
+        threadId,
+        message: message.trim(),
+      });
     },
     answer: async (threadId, requestId, answers) => {
       const id = runThread(threadId);

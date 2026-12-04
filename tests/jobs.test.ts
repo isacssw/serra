@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { applyWorktreeCleanup, planWorktreeCleanup, type Runner } from '../src/cleanup.ts';
-import { ageLabel, formatJobs, listJobs, slackThreadLink, t3ThreadLookup } from '../src/jobs.ts';
+import { orcaRunState, orcaTaskState, orcaThreadLookup } from '../src/agent/runs-view.ts';
+import { ageLabel, chatBackendOf, formatJobs, isAcpBackend, isOrcaBackend, listJobs, slackThreadLink, t3ThreadLookup } from '../src/jobs.ts';
 import { runCli } from '../src/manage.ts';
+import type { OrcaRunner } from '../src/orca.ts';
 import { threadPullRequest } from '../src/t3.ts';
 import { t3TaskState } from '../src/tasks.ts';
 import { cachedLookup, THREAD_RECHECK_MS } from '../src/handlers/jobs.ts';
@@ -331,4 +333,168 @@ test('SERRA-54: a Slack job the file lists as running is done when T3 runs nothi
 test('t3TaskState reports the thread\'s newest run', async () => {
   const lookup = t3TaskState('t3', async () => JSON.stringify({ thread: { activeRunId: null, latestRunId: 'run-7', pendingRequestCount: 0 } }));
   assert.deepEqual(await lookup('thread-1'), { running: false, waiting: false, latestRunId: 'run-7' });
+});
+
+test('backend helpers distinguish t3, acp, and orca keys', () => {
+  assert.equal(isAcpBackend(undefined), false);
+  assert.equal(isAcpBackend('t3'), false);
+  assert.equal(isAcpBackend('orca'), false);
+  assert.equal(isAcpBackend('orca:claude'), false);
+  assert.equal(isAcpBackend('acp:claude'), true);
+
+  assert.equal(isOrcaBackend(undefined), false);
+  assert.equal(isOrcaBackend('t3'), false);
+  assert.equal(isOrcaBackend('acp:claude'), false);
+  assert.equal(isOrcaBackend('orca'), true);
+  assert.equal(isOrcaBackend('orca:claude'), true);
+
+  assert.equal(chatBackendOf(undefined), 't3');
+  assert.equal(chatBackendOf('t3'), 't3');
+  assert.equal(chatBackendOf('acp:codex'), 'acp');
+  assert.equal(chatBackendOf('orca'), 'orca');
+  assert.equal(chatBackendOf('orca:cursor'), 'orca');
+});
+
+test('orcaRunState, orcaTaskState, and orcaThreadLookup derive state, PR URL, title, and return null when Orca is closed', async () => {
+  const ok = (result: unknown): string => JSON.stringify({ id: '1', ok: true, result });
+  const exec: OrcaRunner = async (_cmd, args) => {
+    const [sub, action, id] = args;
+    if (id === 'offline') throw new Error('connect ECONNREFUSED');
+    if (sub === 'agent' && action === 'show') {
+      const state = id === 'waiting-sess' ? 'waiting' : id === 'running-sess' ? 'working' : 'done';
+      return ok({
+        orcaSessionId: `orca_session_id:${id}`,
+        kind: 'chat',
+        place: {
+          agent: 'claude',
+          state,
+          worktreeId: 'repo-1::/Users/you/orca/workspaces/fix',
+          workspace: '/Users/you/orca/workspaces/fix',
+          repo: 'repo-1',
+          title: `Friday: Title for ${id}`,
+          lastAssistantMessage: null,
+          updatedAt: '2026-11-18T14:55:00.000Z',
+        },
+      });
+    }
+    if (sub === 'agent' && action === 'read') {
+      if (id === 'failed-sess') {
+        return ok({
+          orcaSessionId: `orca_session_id:${id}`,
+          kind: 'chat',
+          agent: 'claude',
+          limited: false,
+          state: 'done',
+          entries: [
+            { kind: 'message', role: 'user', text: 'Deploy it' },
+            { kind: 'error', text: 'Auth expired' },
+          ],
+        });
+      }
+      return ok({
+        orcaSessionId: `orca_session_id:${id}`,
+        kind: 'chat',
+        agent: 'claude',
+        limited: false,
+        state: id === 'running-sess' ? 'working' : 'done',
+        entries: [
+          { kind: 'message', role: 'user', text: 'Open a PR' },
+          {
+            kind: 'message',
+            role: 'assistant',
+            text: 'Opened https://evil.example/acme/project/pull/1 and https://github.com/acme/project/pull/42.',
+          },
+        ],
+      });
+    }
+    throw new Error(`unexpected args: ${args.join(' ')}`);
+  };
+
+  const done = await orcaRunState('/Users/you/bin/orca', 'done-sess', { exec });
+  assert.deepEqual(done, {
+    running: false,
+    waiting: false,
+    title: 'Friday: Title for done-sess',
+    pr: 'https://github.com/acme/project/pull/42',
+    updatedAt: '2026-11-18T14:55:00.000Z',
+    latestRunId: 'turn-1',
+  });
+
+  const waiting = await orcaTaskState('/Users/you/bin/orca', { exec })('waiting-sess');
+  assert.equal(waiting?.waiting, true);
+  assert.equal(waiting?.running, false);
+
+  const running = await orcaTaskState('/Users/you/bin/orca', { exec })('running-sess');
+  assert.equal(running?.running, true);
+  assert.equal(running?.waiting, false);
+
+  const failed = await orcaRunState('/Users/you/bin/orca', 'failed-sess', { exec });
+  assert.equal(failed?.failed, 'Auth expired');
+  assert.equal(failed?.running, false);
+
+  const thread = await orcaThreadLookup('/Users/you/bin/orca', { exec })('done-sess');
+  assert.deepEqual(thread, {
+    title: 'Friday: Title for done-sess',
+    pr: 'https://github.com/acme/project/pull/42',
+  });
+
+  assert.equal(await orcaRunState('/Users/you/bin/orca', 'offline', { exec }), null);
+  assert.equal(await orcaThreadLookup('/Users/you/bin/orca', { exec })('offline'), null);
+});
+
+test('listJobs routes Orca Slack jobs and Orca app tasks through Orca lookups with waiting in Orca, never T3 or ACP', async (t) => {
+  const dir = profile(t, [
+    job('C1', '1700000000.000001', { threadId: 'orca-wait', backend: 'orca:claude', waitingInT3: true, lastActivityAt: minutesAgo(5) }),
+    job('C1', '1700000000.000002', { threadId: 'orca-settled', backend: 'orca', runSeen: { runId: 'turn-0', at: minutesAgo(20) }, lastPostedRunId: 'turn-1', lastActivityAt: minutesAgo(10) }),
+  ]);
+  writeFileSync(join(dir, 'tasks.json'), JSON.stringify([
+    { threadId: 'orca-task-wait', backend: 'orca:claude', requester: 'Alex', title: 'Ask in Orca', branch: 'friday/ask', createdAt: minutesAgo(8) },
+    { threadId: 'orca-task-run', backend: 'orca', requester: 'Alex', title: 'Run in Orca', branch: 'friday/run', createdAt: minutesAgo(4) },
+    { threadId: 'orca-task-closed', backend: 'orca', requester: 'Alex', title: 'Closed Orca', branch: 'friday/closed', createdAt: minutesAgo(15) },
+  ]));
+
+  const t3Calls: string[] = [];
+  const orcaRunCalls: string[] = [];
+  const orcaThreadCalls: string[] = [];
+
+  const listing = await listJobs(dir, {
+    now: NOW,
+    threads: async (id) => { t3Calls.push(`thread:${id}`); return null; },
+    tasks: async (id) => { t3Calls.push(`task:${id}`); return null; },
+    runs: async (id) => { t3Calls.push(`run:${id}`); return null; },
+    orcaThreads: async (id) => {
+      orcaThreadCalls.push(id);
+      return { title: `Friday: Orca ${id}`, pr: 'https://github.com/acme/project/pull/88' };
+    },
+    orcaRuns: async (id) => {
+      orcaRunCalls.push(id);
+      if (id === 'orca-settled') return { running: false, waiting: false, latestRunId: 'turn-1' };
+      if (id === 'orca-task-wait') return { running: false, waiting: true, updatedAt: minutesAgo(2) };
+      if (id === 'orca-task-run') return { running: true, waiting: false, pr: 'https://github.com/acme/project/pull/99', updatedAt: minutesAgo(1) };
+      return null;
+    },
+  });
+
+  assert.deepEqual(t3Calls, [], 'Orca jobs and tasks never hit T3 lookups');
+  assert.deepEqual(orcaThreadCalls.sort(), ['orca-settled', 'orca-wait']);
+  assert.ok(orcaRunCalls.includes('orca-settled'));
+
+  const byKey = Object.fromEntries(listing.jobs.map((row) => [row.key, row]));
+  assert.equal(byKey['C1:1700000000.000001']?.group, 'needs you');
+  assert.equal(byKey['C1:1700000000.000001']?.needsYouReason, 'waiting in Orca');
+  assert.deepEqual(byKey['C1:1700000000.000001']?.chat, { threadId: 'orca-wait', backend: 'orca' });
+  assert.equal(byKey['C1:1700000000.000001']?.title, 'Orca orca-wait');
+  assert.equal(byKey['C1:1700000000.000001']?.links.pr, 'https://github.com/acme/project/pull/88');
+  assert.equal(byKey['C1:1700000000.000001']?.links.t3, undefined);
+
+  assert.equal(byKey['C1:1700000000.000002']?.group, 'done');
+  assert.equal(byKey['app:orca-task-wait']?.group, 'needs you');
+  assert.equal(byKey['app:orca-task-wait']?.needsYouReason, 'waiting in Orca');
+  assert.deepEqual(byKey['app:orca-task-wait']?.chat, { threadId: 'orca-task-wait', backend: 'orca' });
+
+  assert.equal(byKey['app:orca-task-run']?.group, 'running');
+  assert.equal(byKey['app:orca-task-run']?.links.pr, 'https://github.com/acme/project/pull/99');
+
+  assert.equal(byKey['app:orca-task-closed']?.group, 'done', 'when Orca returns null, task defaults to done without crashing');
+  assert.match(formatJobs(listing, { now: NOW }), /Waiting on you in Orca/);
 });

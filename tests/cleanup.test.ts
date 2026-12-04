@@ -220,3 +220,25 @@ test('a clock slightly ahead never reads as "-0.0 days ago"', async (t) => {
   assert.equal(reasons.ahead, 'active 0.0 days ago, under 3');
   assert.equal(reasons['t3-ahead'], 'changed in T3 0.0 days ago, under 3');
 });
+
+test('cleanup skips ACP and Orca jobs and tasks without calling t3 thread show on their session IDs', async (t) => {
+  const f = fixture(t);
+  const path = f.worktree('t3-only');
+  f.job('t3-1', daysAgo(5), { worktreePath: path, branch: 'serra/t3-only' });
+  const existing = JSON.parse(readFileSync(f.statePath, 'utf8')) as Record<string, unknown>;
+  writeFileSync(f.statePath, JSON.stringify({
+    ...existing,
+    'C1:acp-1': { threadId: 'acp-sess-1', backend: 'acp:claude', channel: 'C1', threadTs: 'acp-1', createdAt: daysAgo(10), lastActivityAt: daysAgo(10) },
+    'C1:orca-1': { threadId: 'orca-sess-1', backend: 'orca', channel: 'C1', threadTs: 'orca-1', createdAt: daysAgo(10), lastActivityAt: daysAgo(10) },
+    'C1:orca-2': { threadId: 'orca-sess-2', backend: 'orca:claude', channel: 'C1', threadTs: 'orca-2', createdAt: daysAgo(10), lastActivityAt: daysAgo(10) },
+  }));
+  writeFileSync(join(f.dir, 'tasks.json'), JSON.stringify([
+    { threadId: 'acp-task-1', backend: 'acp:codex', title: 'ACP task', branch: 'serra/acp', requester: 'Alex', createdAt: daysAgo(10) },
+    { threadId: 'orca-task-1', backend: 'orca:cursor', title: 'Orca task', branch: 'serra/orca', requester: 'Alex', createdAt: daysAgo(10) },
+  ]));
+
+  const verdicts = await f.clean();
+  assert.deepEqual(verdicts.map((v) => v.threadId), ['t3-1']);
+  const t3Shown = f.calls.filter((call) => call.cmd === 't3').map((call) => call.args.at(-1));
+  assert.deepEqual(t3Shown, ['t3-1']);
+});

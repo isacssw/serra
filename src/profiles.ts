@@ -61,6 +61,7 @@ export const profileName = (dir: string): string => {
 export const agentName = (dir: string): string => {
   const settings = readAgentBackend(dir);
   if (settings.backend === 't3') return 'T3';
+  if (settings.backend === 'orca') return settings.orca?.agent ? `Orca (${settings.orca.agent})` : 'Orca';
   return acpAgents(settings).find((agent) => agent.id === settings.agent)?.name ?? settings.agent ?? 'T3';
 };
 
