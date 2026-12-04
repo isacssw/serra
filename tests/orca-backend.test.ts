@@ -1,0 +1,498 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { WaitOptions } from '../src/agent/backend.ts';
+import { createOrcaBackend } from '../src/agent/orca.ts';
+import { IDLE, step } from '../src/lifecycle.ts';
+import type { OrcaReadEntry, OrcaRunner } from '../src/orca.ts';
+
+const okJson = (result: unknown): string => JSON.stringify({ id: 'req-1', ok: true, result });
+const errJson = (code: string, message: string): string => JSON.stringify({ id: 'req-1', ok: false, error: { code, message } });
+
+const fastWait: Omit<WaitOptions, 'after'> = {
+  timeoutMs: 5_000,
+  pollMs: 1,
+  sleep: async () => {},
+  now: Date.now,
+};
+
+interface FakeSessionState {
+  sessionId: string;
+  agent: string;
+  title: string;
+  repoId: string;
+  worktreeId: string | null;
+  workspace: string;
+  state: 'working' | 'waiting' | 'blocked' | 'done';
+  readState?: 'working' | 'done';
+  closed?: boolean;
+  limited?: boolean;
+  entries: OrcaReadEntry[];
+  updatedAt: string;
+}
+
+const createFakeOrcaCli = () => {
+  const repos: { id: string; path: string; displayName: string; kind: 'git' | 'folder' }[] = [];
+  const sessions = new Map<string, FakeSessionState>();
+  const calls: { args: string[]; input?: string }[] = [];
+  let seq = 0;
+  let status = { running: true, reachable: true, state: 'ready', appVersion: '1.4.278' as string | null };
+  let installed = [
+    { id: 'claude', name: 'Claude', default: false },
+    { id: 'codex', name: 'Codex', default: true },
+  ];
+
+  const argAfter = (args: string[], flag: string): string | undefined => {
+    const idx = args.indexOf(flag);
+    return idx >= 0 ? args[idx + 1] : undefined;
+  };
+
+  const exec: OrcaRunner = async (_cmd, args, options) => {
+    calls.push({ args, ...(options?.input !== undefined ? { input: options.input } : {}) });
+    const [sub, action] = args;
+
+    if (sub === 'status') {
+      return okJson({ app: { running: status.running }, runtime: status.running ? { reachable: status.reachable, state: status.state, appVersion: status.appVersion } : null });
+    }
+    if (sub === 'agent' && action === 'installed') {
+      return okJson({ agents: installed });
+    }
+    if (sub === 'repo' && action === 'list') {
+      return okJson({ repos });
+    }
+    if (sub === 'repo' && action === 'add') {
+      const path = argAfter(args, '--path') ?? '';
+      const kind = argAfter(args, '--kind') === 'folder' ? 'folder' : 'git';
+      const id = `repo-${repos.length + 1}`;
+      repos.push({ id, path, displayName: path.split('/').at(-1) ?? 'repo', kind });
+      return okJson({ id });
+    }
+    if (sub === 'worktree' && action === 'create') {
+      seq += 1;
+      const sessionId = `sess-${seq}`;
+      const repoId = (argAfter(args, '--repo') ?? '').replace(/^id:/, '');
+      const name = argAfter(args, '--name') ?? `wt-${seq}`;
+      const agent = argAfter(args, '--agent') ?? 'claude';
+      const prompt = argAfter(args, '--prompt') ?? '';
+      const workspace = `/Users/you/orca/workspaces/${name}`;
+      const worktreeId = `${repoId}::${workspace}`;
+      sessions.set(sessionId, {
+        sessionId,
+        agent,
+        title: name,
+        repoId,
+        worktreeId,
+        workspace,
+        state: 'working',
+        readState: 'working',
+        entries: prompt ? [{ kind: 'message', role: 'user', text: prompt }] : [],
+        updatedAt: '2026-12-04T18:00:00.000Z',
+      });
+      return okJson({ worktree: { id: worktreeId }, launch: { outcome: { kind: 'chat', sessionId } } });
+    }
+    if (sub === 'agent' && action === 'launch') {
+      seq += 1;
+      const sessionId = `sess-${seq}`;
+      const agent = argAfter(args, '--agent') ?? 'claude';
+      const workspace = (argAfter(args, '--worktree') ?? '').replace(/^path:/, '');
+      const prompt = argAfter(args, '--prompt') ?? '';
+      const repo = repos.find((r) => r.path === workspace);
+      sessions.set(sessionId, {
+        sessionId,
+        agent,
+        title: 'Untitled',
+        repoId: repo?.id ?? 'folder-0',
+        worktreeId: null,
+        workspace,
+        state: 'working',
+        readState: 'working',
+        entries: prompt ? [{ kind: 'message', role: 'user', text: prompt }] : [],
+        updatedAt: '2026-12-04T18:00:00.000Z',
+      });
+      return okJson({ outcome: { kind: 'chat', sessionId } });
+    }
+    if (sub === 'chat' && action === 'rename') {
+      const id = argAfter(args, '--session') ?? '';
+      const name = argAfter(args, '--name') ?? '';
+      const session = sessions.get(id);
+      if (session) session.title = name;
+      return okJson({});
+    }
+    if (sub === 'agent' && action === 'show') {
+      const id = (args[2] ?? '').replace(/^orca_session_id:/, '');
+      const session = sessions.get(id);
+      if (!session) return errJson('agent_unknown', `No agent ${id} on this Orca.`);
+      return okJson({
+        orcaSessionId: `orca_session_id:${session.sessionId}`,
+        kind: 'chat',
+        place: session.closed
+          ? null
+          : {
+              agent: session.agent,
+              state: session.state,
+              worktreeId: session.worktreeId,
+              workspace: session.workspace,
+              repo: session.repoId,
+              title: session.title,
+              lastAssistantMessage: session.entries.findLast((e) => e.kind === 'message' && e.role === 'assistant')?.text ?? null,
+              updatedAt: session.updatedAt,
+            },
+      });
+    }
+    if (sub === 'agent' && action === 'read') {
+      const id = (args[2] ?? '').replace(/^orca_session_id:/, '');
+      const session = sessions.get(id);
+      if (!session) return errJson('agent_unknown', `No agent ${id} on this Orca.`);
+      const limit = Number(argAfter(args, '--limit') ?? '20');
+      const slice = session.entries.slice(-limit);
+      const limited = session.limited ?? session.entries.length > limit;
+      return okJson({
+        orcaSessionId: `orca_session_id:${session.sessionId}`,
+        kind: 'chat',
+        agent: session.agent,
+        entries: slice,
+        limited,
+        ...(session.readState ? { state: session.readState } : {}),
+      });
+    }
+    if (sub === 'agent' && action === 'list') {
+      return okJson({
+        agents: [...sessions.values()].map((s) => ({
+          orcaSessionId: `orca_session_id:${s.sessionId}`,
+          kind: 'chat',
+          agent: s.agent,
+          state: s.state,
+          worktreeId: s.worktreeId,
+          workspace: s.workspace,
+          repo: s.repoId,
+          title: s.title,
+          updatedAt: s.updatedAt,
+        })),
+      });
+    }
+    if (sub === 'orchestration' && action === 'send') {
+      const to = (argAfter(args, '--to') ?? '').replace(/^orca_session_id:/, '');
+      const session = sessions.get(to);
+      if (!session) return errJson('agent_unknown', `No agent ${to} on this Orca.`);
+      const wrapped = `──── From: SERRA (serra) · Follow-up ────\n\n${options?.input ?? ''}\n\n─────────────────────────────────────────`;
+      session.entries.push({ kind: 'message', role: 'user', text: wrapped });
+      session.state = 'working';
+      session.readState = 'working';
+      return okJson({ delivered: true });
+    }
+    if (sub === 'worktree' && action === 'set') {
+      return okJson({ updated: true });
+    }
+    throw new Error(`Unhandled fake Orca call: ${args.join(' ')}`);
+  };
+
+  return {
+    exec,
+    calls,
+    repos,
+    sessions,
+    setStatus: (next: typeof status) => { status = next; },
+    setInstalled: (next: typeof installed) => { installed = next; },
+  };
+};
+
+test('createOrcaBackend exposes identity, labels, and exact capabilities', async () => {
+  const withAgent = createOrcaBackend({ agent: 'claude' });
+  assert.equal(withAgent.id, 'orca');
+  assert.equal(withAgent.key, 'orca:claude');
+  assert.equal(withAgent.label, 'Orca (Claude)');
+  assert.deepEqual(withAgent.capabilities, {
+    steer: false,
+    worktrees: true,
+    persistentRuns: true,
+    transcriptLink: false,
+    readOnly: false,
+    toolResults: false,
+  });
+
+  const generic = createOrcaBackend();
+  assert.equal(generic.id, 'orca');
+  assert.equal(generic.key, 'orca');
+  assert.equal(generic.label, 'Orca');
+  await generic.close();
+  await withAgent.close();
+});
+
+test('start handles worktree and folder workspaces, resolves default agent, and refuses readOnly', async () => {
+  const fake = createFakeOrcaCli();
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', model: 'gpt-5', effort: 'high', environment: 'remote-1', exec: fake.exec });
+
+  await assert.rejects(
+    backend.start({ workspace: { kind: 'folder', path: '/Users/you/meetings', name: 'Meetings' }, title: 'T', brief: 'hi', readOnly: true }),
+    /Orca doesn't support read-only runs yet\./,
+  );
+
+  // Without options.agent, picks Orca's default installed agent ('codex') and ignores T3 input.provider/input.model
+  const wtSession = await backend.start({
+    workspace: { kind: 'worktree', project: '/Users/you/acme/project', baseRef: 'origin/main', branch: 'serra/task-1' },
+    title: 'Serra: task 1',
+    brief: 'Implement feature',
+    provider: 'claudeAgent',
+    model: 't3-only-model',
+  });
+  assert.equal(wtSession, 'sess-1');
+  assert.equal(fake.sessions.get('sess-1')?.agent, 'codex');
+  const wtCreate = fake.calls.find((c) => c.args[0] === 'worktree' && c.args[1] === 'create');
+  assert.ok(wtCreate?.args.includes('--environment'));
+  assert.ok(wtCreate?.args.includes('remote-1'));
+  const modelFlagIdx = wtCreate?.args.indexOf('--model') ?? -1;
+  assert.ok(modelFlagIdx >= 0);
+  assert.equal(wtCreate?.args[modelFlagIdx + 1], 'gpt-5');
+  assert.ok(wtCreate?.args.includes('--effort'));
+
+  // Folder workspace launches in folder; --effort is omitted when Orca has no model set
+  const noModelBackend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', effort: 'high', exec: fake.exec });
+  const folderSession = await noModelBackend.start({
+    workspace: { kind: 'folder', path: '/Users/you/notes', name: 'Notes' },
+    title: 'Notes run',
+    brief: 'Read notes',
+    provider: 'claudeAgent',
+    model: 't3-only-model',
+  });
+  assert.equal(folderSession, 'sess-2');
+  assert.equal(fake.sessions.get('sess-2')?.agent, 'claude');
+  const launch = fake.calls.find((c) => c.args[0] === 'agent' && c.args[1] === 'launch');
+  assert.ok(launch?.args.includes('path:/Users/you/notes'));
+  assert.ok(!launch?.args.includes('--model'));
+  assert.ok(!launch?.args.includes('--effort'));
+});
+
+test('multi-turn read() and wait() follow runs to settlement, unwrap mail envelopes, and integrate with lifecycle.step', async () => {
+  const fake = createFakeOrcaCli();
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+
+  const threadId = await backend.start({
+    workspace: { kind: 'worktree', project: '/Users/you/acme/project', baseRef: 'origin/main', branch: 'serra/hello' },
+    title: 'Serra: hello',
+    brief: 'Say hello.',
+  });
+
+  // Immediately after start (even if transcript has not flushed entries yet)
+  const session = fake.sessions.get(threadId)!;
+  session.entries = [];
+  const emptyGoing = await backend.read(threadId);
+  assert.equal(emptyGoing.thread.status, 'running');
+  assert.equal(emptyGoing.thread.activeRunId, 'turn-1');
+  assert.equal(emptyGoing.thread.latestRunId, null);
+
+  // First user entry appears while still running
+  session.entries.push({ kind: 'message', role: 'user', text: 'Say hello.' });
+  const going = await backend.read(threadId);
+  assert.equal(going.thread.status, 'running');
+  assert.equal(going.thread.activeRunId, 'turn-1');
+  assert.equal(step({ phase: IDLE, lastPostedRunId: null }, going).do, 'follow');
+
+  // Turn 1 finishes on the second poll
+  let polls = 0;
+  const first = await backend.wait(threadId, {
+    ...fastWait,
+    after: null,
+    sleep: async () => {
+      polls += 1;
+      if (polls === 2) {
+        session.entries.push({ kind: 'message', role: 'assistant', text: 'Hello from Orca!' });
+        session.state = 'done';
+        session.readState = 'done';
+      }
+    },
+  });
+  assert.equal(first.kind, 'settled');
+  assert.equal(first.kind === 'settled' ? first.runId : '', 'turn-1');
+  assert.equal(first.kind === 'settled' ? first.answer : '', 'Hello from Orca!');
+  assert.equal(step({ phase: IDLE, lastPostedRunId: null }, first.detail).do, 'post');
+
+  // Send follow-up (Orca wraps it in mail envelope)
+  await backend.send(threadId, 'Say it again.', { mode: 'steer' });
+  const turn2Going = await backend.read(threadId);
+  assert.equal(turn2Going.thread.status, 'running');
+  assert.equal(turn2Going.thread.activeRunId, 'turn-2');
+  assert.equal(turn2Going.thread.latestRunId, 'turn-1');
+  assert.equal(turn2Going.messages.at(-1)?.text, 'Say it again.', 'mail envelope stripped on user message');
+
+  // Turn 2 finishes
+  session.entries.push({ kind: 'message', role: 'assistant', text: 'Hello again!' });
+  session.state = 'done';
+  session.readState = 'done';
+  const second = await backend.wait(threadId, { ...fastWait, after: 'turn-1' });
+  assert.equal(second.kind, 'settled');
+  assert.equal(second.kind === 'settled' ? second.runId : '', 'turn-2');
+  assert.equal(second.kind === 'settled' ? second.answer : '', 'Hello again!');
+
+  // Settled lifecycle once lastPostedRunId matches
+  const idleDetail = await backend.read(threadId, 10);
+  assert.equal(idleDetail.thread.activeRunId, null);
+  assert.equal(idleDetail.thread.latestRunId, 'turn-2');
+  assert.equal(step({ phase: IDLE, lastPostedRunId: 'turn-2' }, idleDetail).do, 'settle');
+});
+
+test('limited: true produces stable hash-based runIds across polls and fresh IDs for new or duplicate turns', async () => {
+  const fake = createFakeOrcaCli();
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+  const threadId = await backend.start({
+    workspace: { kind: 'folder', path: '/Users/you/notes', name: 'Notes' },
+    title: 'Long chat',
+    brief: 'Initial',
+  });
+  const session = fake.sessions.get(threadId)!;
+  session.limited = true;
+  session.state = 'done';
+  session.readState = 'done';
+  session.entries = [
+    { kind: 'message', role: 'assistant', text: 'Orphan reply from truncated earlier turn' },
+    { kind: 'message', role: 'user', text: 'Check tests' },
+    { kind: 'message', role: 'assistant', text: 'Tests failed' },
+  ];
+
+  const pollA = await backend.read(threadId, 10);
+  const pollB = await backend.read(threadId, 10);
+  assert.ok(pollA.thread.latestRunId?.startsWith('turn-'));
+  assert.equal(pollA.thread.latestRunId, pollB.thread.latestRunId, 'stable across repeated idle polls');
+  const turnA = pollA.thread.latestRunId!;
+
+  // Duplicate user text in the same limited window still gets a fresh runId
+  session.entries.push(
+    { kind: 'message', role: 'user', text: 'Check tests' },
+    { kind: 'message', role: 'assistant', text: 'Tests pass now' },
+  );
+  const pollC = await backend.read(threadId, 10);
+  assert.notEqual(pollC.thread.latestRunId, turnA, 'new turn gets fresh ID even with identical text');
+  const pollD = await backend.read(threadId, 10);
+  assert.equal(pollC.thread.latestRunId, pollD.thread.latestRunId, 'stable again once idle');
+
+  const outcome = await backend.wait(threadId, { ...fastWait, after: turnA });
+  assert.equal(outcome.kind, 'settled');
+  assert.equal(outcome.kind === 'settled' ? outcome.answer : '', 'Tests pass now');
+});
+
+test('waiting/blocked states map to pendingRequestCount: 1 and error entries map to failed status', async () => {
+  const fake = createFakeOrcaCli();
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+  const threadId = await backend.start({
+    workspace: { kind: 'folder', path: '/Users/you/notes', name: 'Notes' },
+    title: 'Approval test',
+    brief: 'Run migration',
+  });
+  const session = fake.sessions.get(threadId)!;
+
+  // Waiting state takes priority even if read.state reports 'working'
+  session.state = 'waiting';
+  session.readState = 'working';
+  const waiting = await backend.read(threadId);
+  assert.equal(waiting.thread.status, 'waiting');
+  assert.equal(waiting.thread.pendingRequestCount, 1);
+  assert.equal(waiting.thread.activeRunId, 'turn-1');
+  assert.equal((await backend.wait(threadId, { ...fastWait, after: null })).kind, 'pending');
+
+  // Blocked state also maps to waiting + pendingRequestCount: 1
+  session.state = 'blocked';
+  const blocked = await backend.read(threadId);
+  assert.equal(blocked.thread.status, 'waiting');
+  assert.equal(blocked.thread.pendingRequestCount, 1);
+
+  // Latest turn ending with an error entry -> status: 'failed' with error text
+  session.state = 'done';
+  session.readState = 'done';
+  session.entries.push({ kind: 'error', text: 'Authentication failed: sign in to Claude and try again.' });
+  const failed = await backend.read(threadId);
+  assert.equal(failed.thread.status, 'failed');
+  assert.equal(failed.thread.activeRunId, null);
+  assert.equal(failed.thread.latestRunId, 'turn-1');
+  assert.equal(failed.thread.error, 'Authentication failed: sign in to Claude and try again.');
+  const settledFailed = await backend.wait(threadId, { ...fastWait, after: null });
+  assert.equal(settledFailed.kind, 'settled');
+  assert.equal(settledFailed.kind === 'settled' ? settledFailed.answer : 'x', null);
+
+  // If an assistant reply follows an error in the same turn, the turn recovered -> idle without error
+  session.entries.push({ kind: 'message', role: 'assistant', text: 'Recovered and completed.' });
+  const recovered = await backend.read(threadId);
+  assert.equal(recovered.thread.status, 'idle');
+  assert.equal(recovered.thread.error, undefined);
+
+  // Closed session (place: null) still reads as idle with its transcript
+  session.closed = true;
+  const closed = await backend.read(threadId);
+  assert.equal(closed.thread.status, 'idle');
+  assert.equal(closed.thread.activeRunId, null);
+  assert.equal(closed.thread.latestRunId, 'turn-1');
+});
+
+test('list() supports crash recovery matching repo, title, and since (newest first), and returns [] for unknown repo', async () => {
+  const fake = createFakeOrcaCli();
+  fake.repos.push(
+    { id: 'repo-a', path: '/Users/you/acme/project', displayName: 'project', kind: 'git' },
+    { id: 'repo-b', path: '/Users/you/acme/other', displayName: 'other', kind: 'git' },
+  );
+  fake.sessions.set('s-older', {
+    sessionId: 's-older', agent: 'claude', title: 'Serra: deploy', repoId: 'repo-a',
+    worktreeId: 'repo-a::/Users/you/orca/workspaces/w1', workspace: '/Users/you/orca/workspaces/w1',
+    state: 'done', entries: [], updatedAt: '2026-12-04T18:01:00.000Z',
+  });
+  fake.sessions.set('s-newer', {
+    sessionId: 's-newer', agent: 'claude', title: 'Serra: deploy', repoId: 'repo-a',
+    worktreeId: 'repo-a::/Users/you/orca/workspaces/w2', workspace: '/Users/you/orca/workspaces/w2',
+    state: 'working', entries: [], updatedAt: '2026-12-04T18:05:00.000Z',
+  });
+  fake.sessions.set('s-stale', {
+    sessionId: 's-stale', agent: 'claude', title: 'Serra: deploy', repoId: 'repo-a',
+    worktreeId: 'repo-a::/Users/you/orca/workspaces/w3', workspace: '/Users/you/orca/workspaces/w3',
+    state: 'done', entries: [], updatedAt: '2026-12-04T17:00:00.000Z',
+  });
+  fake.sessions.set('s-other-repo', {
+    sessionId: 's-other-repo', agent: 'claude', title: 'Serra: deploy', repoId: 'repo-b',
+    worktreeId: 'repo-b::/Users/you/orca/workspaces/w4', workspace: '/Users/you/orca/workspaces/w4',
+    state: 'done', entries: [], updatedAt: '2026-12-04T18:06:00.000Z',
+  });
+  fake.sessions.set('s-other-title', {
+    sessionId: 's-other-title', agent: 'claude', title: 'Serra: something else', repoId: 'repo-a',
+    worktreeId: 'repo-a::/Users/you/orca/workspaces/w5', workspace: '/Users/you/orca/workspaces/w5',
+    state: 'done', entries: [], updatedAt: '2026-12-04T18:07:00.000Z',
+  });
+
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+  assert.deepEqual(
+    await backend.list({ project: '/Users/you/acme/project', title: 'Serra: deploy', since: '2026-12-04T18:00:00.000Z' }),
+    ['s-newer', 's-older'],
+  );
+  // Missing repo never throws
+  assert.deepEqual(
+    await backend.list({ project: '/Users/you/acme/unregistered', title: 'Serra: deploy', since: '2026-12-04T18:00:00.000Z' }),
+    [],
+  );
+});
+
+test('settle(), interrupt(), and check() meet backend contract', async () => {
+  const fake = createFakeOrcaCli();
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+
+  // check() returns appVersion when reachable, throws clearly when unreachable
+  assert.deepEqual(await backend.check!(), { version: '1.4.278' });
+  fake.setStatus({ running: false, reachable: false, state: 'stopped', appVersion: null });
+  await assert.rejects(backend.check!(), /Orca isn't running\. Open Orca and try again\./);
+  fake.setStatus({ running: true, reachable: true, state: 'ready', appVersion: '1.4.278' });
+
+  // interrupt() throws a truthful plain sentence
+  await assert.rejects(
+    backend.interrupt('sess-1', 'stop'),
+    /Orca chat sessions can't be interrupted from Serra yet — stop it in Orca\./,
+  );
+
+  // settle() marks worktree completed
+  const threadId = await backend.start({
+    workspace: { kind: 'worktree', project: '/Users/you/acme/project', baseRef: 'origin/main', branch: 'serra/settle-me' },
+    title: 'Settle test',
+    brief: 'Done',
+  });
+  await backend.settle(threadId);
+  const setCall = fake.calls.find((c) => c.args[0] === 'worktree' && c.args[1] === 'set');
+  assert.ok(setCall?.args.includes('--workspace-status'));
+  assert.ok(setCall?.args.includes('completed'));
+
+  // settle() never throws for missing or already-closed sessions
+  await backend.settle('missing-session-id');
+  fake.sessions.get(threadId)!.closed = true;
+  await backend.settle(threadId);
+});
