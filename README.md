@@ -5,6 +5,8 @@
 <p align="center">Message your bot in Slack, Telegram, Discord or ClickUp. A coding agent on your Mac works on it in its own
 Git worktree, and the answer, or a draft PR, comes back to the chat.</p>
 
+<p align="center"><a href="https://serraagents.com">Website</a></p>
+
 <p align="center">
   <a href="https://github.com/isacssw/serra/releases"><img alt="Release" src="https://img.shields.io/github/v/release/isacssw/serra?include_prereleases&label=release&color=1a1a1c"></a>
   <a href="https://github.com/isacssw/serra/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/isacssw/serra/actions/workflows/ci.yml/badge.svg?branch=main"></a>
