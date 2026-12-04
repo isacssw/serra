@@ -53,7 +53,7 @@ Files each PR may touch:
 
 | PR | Files |
 |---|---|
-| L1 | `electron-builder.yml`, `package.json` (scripts only), `.github/workflows/ci.yml`, `app/main/smoke.ts`, `tests/app-*.test.ts` (platform fixtures), `docs/app/electron-build.md` |
+| L1 | `electron-builder.yml`, `package.json` (scripts and `desktopName`), `.github/workflows/ci.yml`, `app/main/smoke.ts`, `tests/app-*.test.ts` (platform fixtures), `docs/app/electron-build.md` |
 | L2 | `src/handlers/bot.ts`, `src/handlers/setup.ts`, `src/handlers/profiles.ts`, `src/handlers/secrets.ts`, `app/main/index.ts`, `app/renderer/setup/SlackStep.tsx`, `app/renderer/screens/secrets.logic.ts`, `src/gateway/pairing.ts` (store only), `src/cli/serra.ts`, `src/cli/commands.ts`, `app/main/cli-install.ts`, `app/main/index.ts` (environment clean-up), tests for each |
 | L3 | `app/renderer/**` copy and `*.logic.ts`, `src/tool-catalog.ts`, `app/main/tool-path.ts`, `docs/app/install.md` |
 | L4 | `src/app-updates.ts`, `app/main/app-updater.ts`, `app/main/index.ts` (bundle path only), `app/renderer/screens/updates.logic.ts`, `tests/app-updates.test.ts` |
@@ -132,6 +132,7 @@ Each row was checked in the code. The PR column says which slice fixes it.
 | Slack token in setup | `app/renderer/setup/SlackStep.tsx:59` | saves to `{ kind: 'keychain' }`, which throws off macOS (`src/secrets.ts:31-44`) | L2 |
 | Secret source picker | `app/renderer/screens/secrets.logic.ts:20-24`, `src/handlers/secrets.ts:53-56` | offers the Keychain first, on every platform | L2 |
 | Server pairing key | `app/main/index.ts:253`, `src/gateway/pairing.ts` | `keychainStore()` for the device key | L2 |
+| eve secret | `src/agent/eve-connect.ts:124-130` | `keychainStore()`. Off macOS it already asks for a 1Password `op://` reference instead, so it works, and L3 fixes its wording | L3 |
 | Profile moves | `app/main/index.ts:284` | `secretPort({ keychain: true })`, where `src/commands/server.ts:70` already checks the platform | L2 |
 | `serra` command | `src/cli/serra.ts:181,189`, `src/cli/commands.ts:165` | "not darwin" means "a server with no app" | L2 |
 | `serra` command install | `app/main/index.ts:199`, `app/main/cli-install.ts:31` | the wrapper runs `app.getPath('exe')` on the bundle in the app folder. In an AppImage both are under `/tmp/.mount_Serra*`, which changes on every launch and is gone once the app quits | L2 |
@@ -244,8 +245,9 @@ release that has the new assets.
   is the release's. This replaces the `PlistBuddy` and `codesign` checks.
 - Swap: the same detached script, with a Linux branch: `mv` the old file to `<file>.previous`, `mv` the new one in,
   clear `APPDIR`, `APPIMAGE`, `ARGV0` and `OWD`, and drop the old mount's entries from `PATH`, `LD_LIBRARY_PATH`,
-  `XDG_DATA_DIRS` and `GSETTINGS_SCHEMA_DIR` (the same clean-up as L2), start it with `setsid` (instead of `open -n`), wait for the started marker, and restore `<file>.previous` if it
-  doesn't come.
+  `XDG_DATA_DIRS` and `GSETTINGS_SCHEMA_DIR` (the same clean-up as L2), start it with `setsid` (instead of `open -n`) and record its process group, wait for the started marker, and if it
+  doesn't come, kill that group (the Mac's `pkill -f "$target/Contents/MacOS/"` can't match a process running from
+  `/tmp/.mount_*`) and restore `<file>.previous`.
 - The bot follows the app's version as on macOS (`src/bot-sync.ts`), from the new app's `release-source`. That needs
   Node and pnpm on the machine, as on the Mac.
 
@@ -271,8 +273,11 @@ Plan, one PR per row in the table above:
   A `statusEndpoint(profileDir)` helper that returns the socket path on macOS and Linux and a named pipe on Windows,
   used everywhere `status.sock` is built. `node.exe` and `pnpm.cmd` in tool lookup. Shell lookup from `ComSpec` and
   PowerShell. A `windows` CI job, like `linux`, running the core tests on `windows-latest`.
-- **W2, background service.** A `taskSchedulerHost` beside `launchdHost` and `systemdHost`: a per-user logon task
-  (`schtasks /Create /SC ONLOGON /RL LIMITED`) that runs the bot's Node hidden and restarts it on failure. No admin
+- **W2, background service.** A `taskSchedulerHost` beside `launchdHost` and `systemdHost`: a per-user logon task,
+  registered from XML (`schtasks /Create /XML`) so it can carry restart-on-failure settings, that runs the bot's Node
+  hidden. Its check creates the task as a non-admin user on `windows-latest`, because a plain `/SC ONLOGON` task can
+  be refused without admin rights. Fallback: an `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry that
+  starts a small supervisor. No admin
   rights, no Windows service. The `ServiceDriver` interface stays the same.
 - **W3, packaging.** electron-builder `win` target `nsis` with `oneClick: true`, `perMachine: false` (installs to
   `%LOCALAPPDATA%\Programs\Serra` without admin), named `Serra-<version>-x64-setup.exe`. A `windows-latest` leg in CI's
@@ -314,7 +319,8 @@ what the user sees waits for his review.
 - [ ] Files: `electron-builder.yml`, `package.json` scripts, `.github/workflows/ci.yml`, `app/main/smoke.ts`,
   `tests/app-package.test.ts`, `docs/app/electron-build.md`.
 - [ ] Change: a `linux:` section (`target: AppImage`, `icon: assets/brand/serra-icon.png`, `category: Development`,
-  `executableName: serra`, `artifactName`, `desktopName`, `syncDesktopName: true`), `toolsets.appimage: "1.0.3"`,
+  `executableName: serra`, `artifactName`, `syncDesktopName: true`), `"desktopName": "dev.serra.app.desktop"` at the
+  top level of `package.json` (electron-builder and Electron read it there, not under `linux:`), `toolsets.appimage: "1.0.3"`,
   scripts `app:package:mac` and `app:package:linux` (`app:package` keeps building for the current OS), and `app`
   matrix legs on `ubuntu-24.04` (x64) and `ubuntu-24.04-arm` (arm64) that build, smoke-test and keep the AppImage for a
   week. The arm64 leg is here, not in L5, because the desktop VM for live checks is arm64 (decision 5). `smoke.ts`
@@ -342,17 +348,21 @@ what the user sees waits for his review.
   The secret source picker and `setSource` offer the Keychain on macOS only. The pairing device key and `secretPort`
   use the Keychain on macOS and an owner-only file under `~/.local/share/serra` elsewhere (decision 3).
   `src/cli/serra.ts` tells a Linux desktop (the app's prefs exist) from a server. **Settings › Command line**
-  on Linux copies the bundled command (`resources/app/package.json`, `out/cli/serra.mjs` and `node_modules`, about
-  54 MB) to `~/.local/share/serra/cli/<version>`, keeps the current and previous copies, refreshes it after each update,
-  and writes a wrapper that runs the system Node on that `serra.mjs`. `release-source` can't be used: it has no
-  `node_modules`, and `src/cli/main.ts` imports `@slack/bolt` and the ACP SDK. The AppImage's own paths can't be used
+  on Linux copies `resources/app` and `resources/release-source` side by side to
+  `~/.local/share/serra/cli/<version>/{app,release-source}`, keeps the current and previous copies, refreshes them
+  after each update, and writes a wrapper that runs the system Node on `app/app/out/cli/serra.mjs`. Both folders are
+  needed: the command reads `templates/` from its `codeRoot`, and `serra prepare` finds the bot's code through
+  `releaseSourceRoot` (`src/deploy.ts:145`), which looks for `release-source` beside the app folder. `release-source`
+  alone can't run the command: it has no `node_modules`, and `src/cli/main.ts` imports `@slack/bolt` and the ACP SDK. The AppImage's own paths can't be used
   either: they live in a mount that changes on every launch.
   At the start of the main process, when `APPIMAGE` is set, remove the `$APPDIR` entries that `AppRun` put in `PATH`,
   `LD_LIBRARY_PATH`, `XDG_DATA_DIRS` and `GSETTINGS_SCHEMA_DIR`, before any spawn or unit write. Otherwise
   `serviceUnit` (`src/service.ts:188`) writes a `/tmp/.mount_Serra*` path into the bot's systemd unit, and `serra` on
   the bot's `PATH` would be the Electron binary (`$APPDIR/serra`).
 - [ ] Result: on Linux, first-run setup goes from the welcome to a running bot, and the tray can restart and stop it.
-- [ ] Unit: the installed wrapper runs `serra --help` from a temporary `HOME` with system Node. The environment clean-up
+- [ ] Unit: the installed wrapper runs `serra --help` from a temporary `HOME` with system Node, and
+  `releaseSourceRoot` resolves from the copied app folder, so `serra prepare` gets past the source lookup on a fixture
+  profile. The environment clean-up
   leaves no `.mount_` path in a generated unit. Handler tests with `platform: 'linux'` for start, stop, install and profile removal (against a fake
   `ServiceDriver`), the Slack save choosing `.env`, and the picker without the Keychain. Each new test fails on trunk.
 - [ ] Live: in the Linux CI job, which has a real systemd user manager, drive `setup.installService` and `bot.restart`
@@ -374,7 +384,8 @@ what the user sees waits for his review.
 - [ ] Result: no Mac-only words on Linux screens.
 - [ ] Unit: `*.logic.ts` tests for `platformWords`, `homeOf` and the tool hints on both platforms.
 - [ ] Live: the verify skill's screen walk with the mock bridge reporting `platform: 'linux'`, every screen captured.
-  Pass: a text search of the captured pages finds no "Keychain", "Mac", "Finder", "launchd" or "⌘". Screenshots in the
+  Pass: a whole-word search of the captured pages (`\bKeychain\b`, `\bMac\b`, `\bFinder\b`, `\blaunchd\b`, and `⌘`)
+  finds nothing. Screenshots in the
   PR.
 - [ ] Perf: none, copy only.
 
@@ -390,7 +401,8 @@ what the user sees waits for his review.
   version check refuses an AppImage whose `package.json` names another version.
 - [ ] Live: on the Ubuntu runner, build version N and N+1, serve both through the updater's local feed, start N under
   `xvfb-run`, trigger download and restart. Pass: the process now running reports N+1, `<file>.previous` is gone.
-  Second run with a broken N+1 that exits at start. Pass: N is back in place and running. Then once on the Ubuntu
+  Second run with a broken N+1 that exits at start, third with one that hangs at start. Pass both times: N is back in
+  place and running, and no N+1 process is left. Then once on the Ubuntu
   desktop VM by hand.
 - [ ] Perf: download, check and swap time for a 130 MB AppImage on the runner, baseline the same steps for the `.dmg`
   on `macos-latest`. Fails if more than twice the Mac time.
