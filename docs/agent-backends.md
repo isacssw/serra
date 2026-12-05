@@ -1,6 +1,6 @@
 # Agent backends
 
-Serra runs its work on an agent backend. **T3 Code is the default.** You can switch to an agent that speaks the
+Serra runs its work on an agent backend. **T3 Code is the default.** You can switch to **Orca** or an agent that speaks the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP) in Settings › Worker › **Agent**: pick its card, then **Save**.
 
 | Agent | What you need |
@@ -12,6 +12,18 @@ Serra runs its work on an agent backend. **T3 Code is the default.** You can swi
 
 Serra installs nothing. Each agent keeps its own login; Serra never reads it. Pick a model per agent under **Model**,
 or leave it empty for the agent's own default. The choice applies to the next job.
+
+## Orca
+
+[Orca](https://github.com/stablyai/orca) manages workspaces, worktrees (`~/orca/workspaces/`), and your enabled coding agents (`cursor`, `claude`, `codex`, `opencode`, etc.) out-of-process.
+
+- **Binary discovery:** Serra checks `ORCA_BIN`, `orca` on `PATH`, then `/Applications/Orca.app/Contents/Resources/bin/orca`.
+- **Setup:** pick **Orca** in **Settings › Worker › Agent**, with an inner **Agent** (live installed agents populate when Orca is running), optional **Model**, and optional **Effort** (`--effort` requires a model). In `agent-backend.json`, set `"backend": "orca"` and `"orca": { "agent", "model", "effort", "bin", "environment" }` (all `orca` fields are optional).
+- **Persistence:** runs live out-of-process in Orca and persist across Serra restarts.
+- **Worktrees and files:** worktrees live in `~/orca/workspaces/`. **Jobs › Clean up** only removes T3's; Orca manages its own. Images and files saved in `~/orca/workspaces/` can be shared back to Slack and **Jobs › Chat**.
+- **Transcripts and follow-ups:** Orca runs have no web link; **Jobs › Chat** shows the transcript. Follow-ups queue via `orca orchestration send` while a turn runs, and waiting or blocked prompts notify in chat so you can answer in Orca.
+- **Meetings and weekly review:** these still run on T3, since Orca's CLI doesn't expose read-only mode or raw tool results yet.
+- **Rollback safety:** an older bot build ignores `"orca"` in `agent-backend.json` and falls back to T3 safely.
 
 ## Adding your own ACP agent
 
@@ -90,5 +102,5 @@ Serra talks to the agent over stdio and opens no server.
 
 ## Files
 
-- `agent-backend.json`: the backend you picked, the model per agent, and agents you added.
+- `agent-backend.json`: the backend you picked (`t3`, `acp`, or `orca`), the model per agent, `orca` settings, and agents you added.
 - `agent-runs/<session>.json`: each ACP run's transcript, and what a restart needs to carry it on.
