@@ -2,6 +2,8 @@
 
 Serra runs its work on an agent backend. **T3 Code is the default.** You can switch to an agent that speaks the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP) in Settings › Worker › **Agent**: pick its card, then **Save**.
+Without the app, as on a Linux server, run `serra agent set <id>`; `serra agent list` shows the IDs
+([linux.md](linux.md#run-jobs-on-claude-code-without-t3-code)).
 
 | Agent | What you need |
 |---|---|

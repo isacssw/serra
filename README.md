@@ -106,7 +106,8 @@ under **Serra › Set Up Serra…** and ⌘K. Full setup details: [docs/app/inst
 ### Linux (bot only)
 
 The bot also runs on a Linux machine or server, without the app, as a systemd user service. You set it up from a
-checkout on the command line, with Slack and T3 Code, and the Mac app can pair with it: [docs/linux.md](docs/linux.md).
+checkout on the command line, with any of the chats and either T3 Code or an ACP agent such as Claude Code. The Mac
+app can pair with it: [docs/linux.md](docs/linux.md).
 
 ### From the command line
 

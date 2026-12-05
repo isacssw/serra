@@ -9,8 +9,10 @@ Two ways, both running the bot as a systemd user service:
 
 ## Install
 
-You need Git, the GitHub CLI signed in (`gh auth login`), [T3 Code](https://github.com/pingdotgg/t3code) with its `t3`
-command, and the repository the bot works in. Node isn't needed: the installer adds it for you if it's missing.
+You need Git, the GitHub CLI signed in (`gh auth login`), a coding agent, and the repository the bot works in. The
+agent is [T3 Code](https://github.com/pingdotgg/t3code) with its `t3` command, or an [ACP agent](agent-backends.md)
+such as Claude Code. For an ACP agent, see [Run jobs on Claude Code](#run-jobs-on-claude-code-without-t3-code). Node
+isn't needed: the installer adds it for you if it's missing.
 
 ```sh
 git clone https://github.com/isacssw/serra.git ~/serra
@@ -24,9 +26,58 @@ The installer:
   `~/.local/share/serra/runtime`, for you only, and refuses it unless it matches the SHA-256 pinned in the script.
 - installs the bot's dependencies (not the app's), adds a `serra` command to `~/.local/bin` ([cli.md](cli.md)), and
   starts setup.
-- never uses sudo, never runs as root, and opens no port. Slack is reached over an outgoing connection only.
+- never uses sudo, never runs as root, and opens no port. Chats are reached over outgoing connections only.
 
-`./scripts/install.sh --no-setup` installs without setup; `--check` only checks.
+`./scripts/install.sh --no-setup` installs without setup; `--check` only checks. Both the full install and `--check`
+stop when T3 Code is missing.
+
+If the installer added Node for you, `pnpm` isn't on your `PATH`. Add Serra's Node before you run a `pnpm` command:
+
+```sh
+export PATH="$(dirname "$(ls ~/.local/share/serra/runtime/node-*/bin/node | tail -n 1)"):$PATH"
+```
+
+## Run jobs on Claude Code without T3 Code
+
+The bot can run every job on Claude Code over ACP, with no T3 Code on the server. Codex, OpenCode, Gemini CLI and
+your own ACP agents work the same way ([agent-backends.md](agent-backends.md)). The steps below set up a bot on
+Telegram only.
+
+1. Install the `claude` command on the server and sign in to it as the user the bot runs as. The agent starts in your
+   login shell's environment, so a key you export in `~/.profile` (such as `ANTHROPIC_API_KEY`) reaches it.
+2. Install Serra without setup, since the full install stops when T3 Code is missing:
+
+   ```sh
+   ./scripts/install.sh --no-setup
+   ```
+
+3. Create the bot's profile with `pnpm run setup`. Leave **Your Slack member ID** empty: the bot then runs without
+   Slack. Setup then prints the steps to connect Slack; skip them.
+4. Pick the profile and the agent. A new profile uses T3 Code until you change it:
+
+   ```sh
+   serra profile use <bot-id>
+   serra agent set claude          # serra agent list shows the agents this computer has
+   ```
+
+5. Connect Telegram ([telegram.md](telegram.md)) with the token from @BotFather:
+
+   ```sh
+   serra channel add telegram --token-stdin < bot-token.txt
+   ```
+
+6. Check the profile, then start the service:
+
+   ```sh
+   pnpm run doctor --profile ~/.local/share/serra/<bot-id>   # checks Claude Code, not T3
+   serra prepare
+   serra activate
+   ```
+
+7. Open the `t.me` link that `serra channel list` shows, in Telegram, and press **Start**. Then send the bot a job.
+
+`serra server doctor` still marks T3 Code as `FAIL` when it's missing. On a bot that runs on an ACP agent, you can
+ignore that line: the profile doctor checks the agent the bot uses.
 
 ## Check, start and stop
 
