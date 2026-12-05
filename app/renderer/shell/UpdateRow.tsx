@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { ArrowDownToLine, ExternalLink, LoaderCircle, RotateCw, TriangleAlert } from 'lucide-react';
 import { serra } from '../bridge.ts';
+import { words } from '../platform.ts';
 import { Button, cx, useToast } from '../ui/index.ts';
 import { useAppUpdate } from './app-update.tsx';
 import { ringDash, sidebarUpdateView, UPDATES_PATH } from './update.logic.ts';
@@ -20,7 +21,7 @@ export const UpdateRow = () => {
   const update = useAppUpdate();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const view = sidebarUpdateView(update);
+  const view = sidebarUpdateView(update, words);
   if (!view) return null;
 
   switch (view.kind) {

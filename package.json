@@ -23,7 +23,8 @@
     "app:dev": "pnpm app:build && node node_modules/electron/install.js && electron .",
     "app:renderer": "vite --config app/renderer/vite.config.ts",
     "app:package": "pnpm app:build && electron-builder --mac --publish never",
-    "app:package:linux": "pnpm app:build && electron-builder --linux AppImage --publish never"
+    "app:package:linux": "pnpm app:build && electron-builder --linux AppImage --publish never",
+    "app:update-check:linux": "node scripts/appimage-update-check.ts"
   },
   "engines": {
     "node": "^22.18.0 || >=24.0.0"

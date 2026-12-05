@@ -107,10 +107,17 @@ export const appCard = (view: AppUpdateView, now = new Date(), words: PlatformWo
         body: 'Serra closes, installs the new version and opens again.',
         primary: { action: 'install', label: 'Restart to update' },
       }
-      : {
+      : words.mac
+      ? {
         ...base, tone: 'new', title: `Serra ${view.release.version} is ready`, meta: `You have ${view.current}`,
         body: `${view.install.reason} Open the installer, quit Serra, then drag it into ${view.install.folder}, replacing the old copy.`,
         primary: { action: 'openInstaller', label: 'Open installer' },
+      }
+      // Linux: the checked AppImage is shown in the file manager; the owner moves it over the old file.
+      : {
+        ...base, tone: 'new', title: `Serra ${view.release.version} is ready`, meta: `You have ${view.current}`, link: view.release.url,
+        body: `${view.install.reason} Show the download, quit Serra, then move the new AppImage ${view.install.folder ? `into ${view.install.folder}` : 'to where you keep Serra'}, replacing the old one.`,
+        primary: { action: 'openInstaller', label: 'Show download' },
       };
     case 'installing': return { ...base, tone: 'busy', title: `Installing Serra ${view.release.version}`, meta: `You have ${view.current}`, body: 'Serra is closing and will open again in a moment.' };
     case 'error': return {

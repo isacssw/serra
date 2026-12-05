@@ -2,6 +2,7 @@
 // and when to pop the dismissible in-app notification card. Kept free of React and Electron so `node --test` tests it.
 import type { AppUpdateView } from '../../../src/app-updates.ts';
 import { keepVersions, progressPercent } from '../screens/updates.logic.ts';
+import { MAC, type PlatformWords } from '../platform.logic.ts';
 
 export const UPDATES_PATH = '/settings/updates';
 
@@ -29,7 +30,7 @@ export type SidebarUpdateView =
   | { kind: 'error'; version: string; short: string; label: string; detail: string; ariaLabel: string };
 
 /** Persistent sidebar footer view while an app update is relevant across screens; null when idle or up to date. */
-export const sidebarUpdateView = (view: AppUpdateView | null): SidebarUpdateView | null => {
+export const sidebarUpdateView = (view: AppUpdateView | null, words: Pick<PlatformWords, 'mac'> = MAC): SidebarUpdateView | null => {
   if (!view) return null;
   switch (view.state) {
     case 'available': {
@@ -76,7 +77,8 @@ export const sidebarUpdateView = (view: AppUpdateView | null): SidebarUpdateView
         short: shortVersion(version),
         label: 'Update ready',
         action: replace ? 'install' : 'openInstaller',
-        actionLabel: replace ? 'Restart to update' : 'Open installer',
+        // Linux has no installer: the downloaded AppImage is shown in the file manager.
+        actionLabel: replace ? 'Restart to update' : words.mac ? 'Open installer' : 'Show download',
         ariaLabel: keepVersions(`Serra ${version} is ready to install`),
       };
     }

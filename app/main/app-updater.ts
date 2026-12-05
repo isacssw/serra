@@ -1,8 +1,9 @@
-// App updates from GitHub Releases (SERRA-46): check, download, verify, then replace Serra.app and relaunch, or open
-// the installer when the app can't replace itself. Free of Electron imports: `index.ts` passes in `net.fetch`, the
-// app's paths and `app.quit`, and tests pass fakes. The release logic itself is in `src/app-updates.ts`.
-import { spawn } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+// App updates from GitHub Releases (SERRA-46): check, download, verify, then replace Serra.app (or, on Linux, the
+// AppImage) and relaunch, or open the installer when the app can't replace itself. Free of Electron imports:
+// `index.ts` passes in `net.fetch`, the app's paths and `app.quit`, and tests pass fakes. The release logic itself is
+// in `src/app-updates.ts`.
+import { execFile, spawn } from 'node:child_process';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
@@ -15,13 +16,18 @@ import { run } from '../../src/t3.ts';
 export interface AppUpdaterDeps {
   current: string;
   arch: string;
+  /**
+   * The system, as `process.platform` names it: `linux` downloads the AppImage and swaps that file. Anything else
+   * (and left out) is macOS, as before Linux had updates.
+   */
+  platform?: string;
   /** Null when updates work here; otherwise why not, shown on the screen. */
   unavailable: string | null;
   /** Where downloads, the staged app and the install marker live (`<userData>/updates`). */
   dir: string;
   fetch: Fetch;
   feedUrl: string;
-  /** The running `Serra.app`, or null when not packaged. */
+  /** The running `Serra.app` (on Linux, the AppImage file), or null when not packaged or not known. */
   bundlePath: string | null;
   getChoice: () => boolean | null;
   setChoice: (choice: boolean | null) => void;
@@ -35,6 +41,8 @@ export interface AppUpdaterDeps {
   /** The arguments to open the new version with: the ones this process was started with (profile, user data). */
   relaunchArgs?: string[];
   openPath: (path: string) => Promise<void>;
+  /** Linux: shows the downloaded AppImage in the file manager, for an install by hand. Defaults to opening its folder. */
+  reveal?: (path: string) => void;
   push?: (view: AppUpdateView) => void;
   log?: (line: string) => void;
   /** How long the download may receive nothing before it fails as stalled. Defaults to a minute. */
@@ -138,6 +146,151 @@ relaunch "$@"
 exit 1
 `;
 
+// ---------------------------------------------------------------------------------------------------------------
+// Linux: the AppImage is one file, swapped like the Mac's bundle
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Whether the running AppImage (`$APPIMAGE`, null when Serra wasn't started from one) can swap itself: the file and its
+ * folder must be writable by this user. Otherwise the owner moves the downloaded file over it by hand.
+ */
+export const appImageInstallPlan = (file: string | null, writable: (path: string) => boolean = canWrite): InstallPlan => {
+  if (!file) return { kind: 'installer', reason: "This copy of Serra can't replace itself.", folder: '' };
+  const folder = dirname(file);
+  if (!writable(folder) || !writable(file)) return { kind: 'installer', reason: `Serra can't write to ${folder}, so it can't replace itself.`, folder };
+  return { kind: 'replace' };
+};
+
+/** Where electron-builder puts the app's package.json inside the AppImage (`asar: false`, so a plain file). */
+const APPIMAGE_PACKAGE_JSON = 'resources/app/package.json';
+/** The name in that package.json: `serra`. */
+const PACKAGE_NAME = 'serra';
+
+/**
+ * Reads the package.json inside an AppImage without starting the app: the AppImage's own runtime extracts that one file
+ * (`--appimage-extract <path>`) into a temporary folder, with no FUSE mount.
+ */
+const appImagePackage = async (file: string): Promise<{ name: unknown; version: unknown }> => {
+  const work = mkdtempSync(join(tmpdir(), 'serra-update-check-'));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      execFile(file, ['--appimage-extract', APPIMAGE_PACKAGE_JSON], { cwd: work, timeout: 120_000 }, (error, _stdout, stderr) => {
+        if (error) reject(new Error(`The AppImage couldn't be read: ${(String(stderr).trim() || error.message).slice(-500)}`));
+        else resolve();
+      });
+    });
+    let parsed: unknown;
+    try { parsed = JSON.parse(readFileSync(join(work, 'squashfs-root', APPIMAGE_PACKAGE_JSON), 'utf8')); }
+    catch { throw new Error("The AppImage holds no Serra app (no readable resources/app/package.json)."); }
+    return isRecord(parsed) ? { name: parsed.name, version: parsed.version } : { name: undefined, version: undefined };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+};
+
+/**
+ * Makes the checked download runnable and checks it is Serra at the release's version, reading its package.json
+ * (`read`, the AppImage runtime by default). Leaves it at `into`. This replaces the Mac's Info.plist and `codesign`
+ * checks; like those, it proves what the file is, not who built it.
+ */
+export const stageAppImage = async (
+  file: string, expected: { version: string }, into: string, read: (file: string) => Promise<{ name: unknown; version: unknown }> = appImagePackage,
+): Promise<string> => {
+  chmodSync(file, 0o755);
+  const { name, version } = await read(file);
+  if (name !== PACKAGE_NAME) throw new Error(`The AppImage holds ${isString(name) ? name : 'another app'}, not Serra.`);
+  if (version !== expected.version) throw new Error(`The AppImage holds version ${isString(version) ? version : 'unknown'}, not ${expected.version}.`);
+  if (into !== file) renameSync(file, into);
+  return into;
+};
+
+/**
+ * The Linux swap, run by bash after Serra quits. The same steps as `SWAP_SCRIPT`, on one file: the old AppImage goes to
+ * `<file>.previous`, the new one takes its name, and it starts in its own session (`setsid`) with the arguments Serra
+ * had. The script was started from the old AppImage, so it first drops that AppImage's variables and its mount's
+ * folders from the search paths (as `appimage-env.logic.ts` does), so the new file starts as from the desktop. When the
+ * new version doesn't confirm its start within two minutes, or exits first, its whole process group is stopped (its
+ * processes run from its own `/tmp/.mount_*`, so no path names them), the old file goes back and opens again.
+ */
+export const LINUX_SWAP_SCRIPT = `#!/bin/bash
+set -u
+pid="$1"; target="$2"; staged="$3"; log="$4"; started="$5"; version="$6"
+shift 6
+exec >>"$log" 2>&1
+# Close what the old app passed down (its listening sockets among them), so the new one doesn't inherit them. Bash
+# reads this script from fd 255.
+for fd in /proc/$$/fd/*; do
+  fd="\${fd##*/}"
+  if [ "$fd" -gt 2 ] && [ "$fd" != 255 ]; then eval "exec $fd>&-" 2>/dev/null; fi
+done
+mount="\${APPDIR:-}"; mount="\${mount%/}"
+unset APPDIR APPIMAGE ARGV0 OWD
+# Drops the old AppImage's mount from a search path; unsets it when nothing else is left.
+strip() {
+  local name="$1" kept="" entry
+  local value="\${!name-}"
+  if [ -z "$mount" ] || [ -z "$value" ]; then return 0; fi
+  local IFS=:
+  set -f
+  for entry in $value; do
+    case "\${entry%/}" in "$mount"|"$mount"/*) continue ;; esac
+    if [ -n "$entry" ]; then kept="\${kept:+$kept:}$entry"; fi
+  done
+  set +f
+  if [ -n "$kept" ]; then export "$name=$kept"; elif [ "$name" = PATH ]; then export PATH=/usr/bin:/bin; else unset "$name"; fi
+}
+for name in PATH LD_LIBRARY_PATH XDG_DATA_DIRS GSETTINGS_SCHEMA_DIR; do strip "$name"; done
+# The rest are the arguments Serra was started with, so it opens again the same way. Its output goes beside the log,
+# never into it: Serra reads the log's last line to tell why an update didn't apply.
+group=""
+relaunch() { setsid "$target" "$@" </dev/null >>"$(dirname "$log")/relaunch.log" 2>&1 & group=$!; }
+# Until setsid made it a group, the new process is only its PID.
+alive() { [ -n "$group" ] && { kill -0 -- "-$group" 2>/dev/null || kill -0 "$group" 2>/dev/null; }; }
+# One swap at a time: the app refuses to start another while this lock names a live helper.
+lock="$(dirname "$log")/swap.lock"
+echo "$$ $pid" > "$lock"
+trap 'rm -f "$lock"' EXIT
+echo "$(date) swap: waiting for $pid"
+# Quitting can wait for a bot restart to finish, so allow it ten minutes.
+for _ in $(seq 1 6000); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$pid" 2>/dev/null; then echo "Serra is still running; not replacing it"; exit 1; fi
+# Chromium's helper processes outlive the main one for a moment, holding its sockets: give them ten seconds to go.
+old_helpers() {
+  [ -n "$mount" ] || return 1
+  local exe
+  for exe in /proc/[0-9]*/exe; do case "$(readlink "$exe" 2>/dev/null)" in "$mount"/*) return 0 ;; esac; done
+  return 1
+}
+for _ in $(seq 1 100); do old_helpers || break; sleep 0.1; done
+previous="$target.previous"; incoming="$target.incoming"
+rm -f "$previous" "$started" "$incoming"
+# Put the new file beside the old one first (a copy when the file systems differ), so the switch is two renames.
+if ! mv "$staged" "$incoming"; then echo "couldn't place the new app next to the old one"; rm -f "$incoming"; relaunch "$@"; exit 1; fi
+if ! mv "$target" "$previous"; then echo "couldn't move the old app aside"; rm -f "$incoming"; relaunch "$@"; exit 1; fi
+if ! mv "$incoming" "$target"; then echo "couldn't move the new app in; restoring the old one"; mv "$previous" "$target"; rm -f "$incoming"; relaunch "$@"; exit 1; fi
+echo "$(date) swap: done, opening $target"
+relaunch "$@"
+echo "$(date) swap: the new version runs as process group $group"
+# The new version writes its version to "started" once its window drew its first screen.
+confirmed() { [ "$(cat "$started" 2>/dev/null)" = "$version" ]; }
+for _ in $(seq 1 1200); do confirmed && break; alive || break; sleep 0.1; done
+if confirmed; then echo "$(date) swap: the new version started"; rm -f "$previous" "$started"; exit 0; fi
+sleep 1; if confirmed; then echo "$(date) swap: the new version started (late)"; rm -f "$previous" "$started"; exit 0; fi
+if [ ! -e "$previous" ]; then echo "$(date) swap: the new version didn't confirm its start, and there is no old copy to restore; keeping it"; exit 1; fi
+kill -TERM -- "-$group" 2>/dev/null; kill -TERM "$group" 2>/dev/null
+for _ in $(seq 1 50); do alive || break; sleep 0.1; done
+kill -KILL -- "-$group" 2>/dev/null; kill -KILL "$group" 2>/dev/null
+for _ in $(seq 1 50); do alive || break; sleep 0.1; done
+rm -f "$target.failed"
+if mv "$target" "$target.failed"; then
+  if mv "$previous" "$target"; then rm -f "$target.failed"; else mv "$target.failed" "$target"; fi
+fi
+# The last line before the old version opens: it reads it to say why the update didn't apply.
+echo "$(date) swap: the new version didn't start; restoring the old one"
+relaunch "$@"
+exit 1
+`;
+
 interface Pending { from: string; to: string; target: string; release?: AppRelease }
 const isPending = (value: unknown): value is Pending =>
   isRecord(value) && isString(value.from) && isString(value.to) && isString(value.target) && isOptional(isAppRelease)(value.release);
@@ -150,8 +303,12 @@ const isFailedStart = (value: unknown): value is FailedStart =>
 /** The app's updater. One check, download or install at a time; every change is pushed to the window. */
 export const createAppUpdater = (deps: AppUpdaterDeps) => {
   const log = deps.log ?? (() => {});
-  const stage = deps.stage ?? stageFromDmg;
-  const plan = deps.plan ?? ((path: string | null) => installPlan(path));
+  const linux = deps.platform === 'linux';
+  const stage = deps.stage ?? (linux ? stageAppImage : stageFromDmg);
+  const plan = deps.plan ?? ((path: string | null) => (linux ? appImageInstallPlan(path) : installPlan(path)));
+  const swapScript = linux ? LINUX_SWAP_SCRIPT : SWAP_SCRIPT;
+  /** Where the checked update waits for the swap: the Mac's app copied out of its disk image, Linux's AppImage as downloaded. */
+  const stagedPath = (release: AppRelease): string => join(deps.dir, release.version, linux ? release.dmg.name : 'Serra.app');
   const launchSwap = deps.launchSwap ?? ((script: string, args: string[]) => {
     spawn('/bin/bash', [script, ...args], { detached: true, stdio: 'ignore' }).unref();
   });
@@ -170,7 +327,7 @@ export const createAppUpdater = (deps: AppUpdaterDeps) => {
   const failedStartPath = join(deps.dir, 'failed-start.json');
   let failedStart: FailedStart | null = readJsonOrNull(failedStartPath, isFailedStart);
   const didNotStart = (failed: FailedStart): string =>
-    `Serra ${failed.version} didn't start on this Mac, so Serra put ${failed.from} back. It isn't offered again; a newer version will be.`;
+    `Serra ${failed.version} didn't start on ${linux ? 'this computer' : 'this Mac'}, so Serra put ${failed.from} back. It isn't offered again; a newer version will be.`;
   // A helper whose process is gone (killed, or the Mac restarted) leaves its lock behind.
   try {
     const [helper] = readFileSync(join(deps.dir, 'swap.lock'), 'utf8').trim().split(' ').map(Number);
@@ -239,7 +396,9 @@ export const createAppUpdater = (deps: AppUpdaterDeps) => {
     set({ state: 'checking' });
     try {
       const releases = await fetchReleases(deps.fetch, deps.feedUrl);
-      const result = pickUpdate(releases, { current: deps.current, arch: deps.arch, prereleases: includePrereleases(deps.getChoice(), deps.current) });
+      const result = pickUpdate(releases, {
+        current: deps.current, arch: deps.arch, prereleases: includePrereleases(deps.getChoice(), deps.current), ...(linux ? { platform: 'linux' } : {}),
+      });
       const checkedAt = now();
       if (result.kind === 'available' && failedStart && compareVersions(result.release.version, failedStart.version) <= 0) {
         set({ state: 'error', stage: 'install', message: didNotStart(failedStart), release: result.release });
@@ -275,7 +434,7 @@ export const createAppUpdater = (deps: AppUpdaterDeps) => {
       set({ state: 'verifying', release });
       try {
         await verifyChecksum(dmg, release.dmg.name, sums);
-        await stage(dmg, { version: release.version, bundleId: BUNDLE_ID }, join(folder, 'Serra.app'));
+        await stage(dmg, { version: release.version, bundleId: BUNDLE_ID }, stagedPath(release));
       } catch (error) {
         clear();
         set({ state: 'error', stage: 'verify', message: `${message(error)} The download was deleted.`, release });
@@ -312,7 +471,7 @@ export const createAppUpdater = (deps: AppUpdaterDeps) => {
     install: (): AppUpdateView => {
       if (phase.state !== 'ready' || phase.install.kind !== 'replace' || !deps.bundlePath) return view();
       const release = phase.release;
-      const staged = join(deps.dir, release.version, 'Serra.app');
+      const staged = stagedPath(release);
       if (!existsSync(staged)) { set({ state: 'error', stage: 'install', message: 'The downloaded update is gone. Check again to download it.', release }); return view(); }
       // A helper from an earlier click may still be waiting for Serra to quit: never start a second one.
       try {
@@ -324,7 +483,7 @@ export const createAppUpdater = (deps: AppUpdaterDeps) => {
       set({ state: 'installing', release });
       try {
         const script = join(deps.dir, 'swap.sh');
-        writeFileSync(script, SWAP_SCRIPT, { mode: 0o700 });
+        writeFileSync(script, swapScript, { mode: 0o700 });
         writeFileSync(pendingPath, JSON.stringify({ from: deps.current, to: release.version, target: deps.bundlePath, release } satisfies Pending));
         // If the helper gives up (Serra didn't quit within its wait) and exits, offer Restart again.
         const watch = setInterval(() => {
@@ -343,10 +502,18 @@ export const createAppUpdater = (deps: AppUpdaterDeps) => {
       }
       return view();
     },
-    /** Opens the verified disk image in Finder, for the owner to drag Serra to Applications. */
+    /**
+     * Opens the verified disk image in Finder, for the owner to drag Serra to Applications. On Linux, shows the verified
+     * AppImage in the file manager instead (opening it would start it).
+     */
     openInstaller: async (): Promise<AppUpdateView> => {
       if (phase.state !== 'ready') return view();
       const dmg = join(deps.dir, phase.release.version, phase.release.dmg.name);
+      if (linux) {
+        if (deps.reveal) deps.reveal(dmg);
+        else await deps.openPath(dirname(dmg));
+        return view();
+      }
       await deps.openPath(dmg);
       return view();
     },

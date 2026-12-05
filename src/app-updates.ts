@@ -1,5 +1,5 @@
 /**
- * App updates from GitHub Releases: which release is newer, which file to download for this Mac, and whether the
+ * App updates from GitHub Releases: which release is newer, which file to download for this computer, and whether the
  * download matches the release's `SHA256SUMS`. No Electron here, so `node --test` covers it; the app's updater
  * (`app/main/app-updater.ts`) passes Electron's `net.fetch` in as `fetch`.
  */
@@ -86,11 +86,18 @@ export interface AppRelease {
   publishedAt: string | null;
   /** The release page on GitHub. */
   url: string;
+  /**
+   * The file to download: the `.dmg` on macOS, the `.AppImage` on Linux. Still named `dmg`: the updater's
+   * `pending.json` stores it, and an older Serra reads that file back.
+   */
   dmg: { name: string; url: string; size: number };
   sums: { url: string };
 }
 
-/** How a downloaded update gets installed: Serra swaps itself, or the owner drags it from the opened disk image. */
+/**
+ * How a downloaded update gets installed: Serra swaps itself, or the owner installs it by hand (on macOS from the opened
+ * disk image, on Linux by moving the downloaded AppImage over the old one).
+ */
 export type InstallPlan = { kind: 'replace' } | { kind: 'installer'; reason: string; folder: string };
 
 export type AppUpdatePhase =
@@ -144,17 +151,33 @@ export const dmgFor = (assets: GithubRelease['assets'], arch: string): GithubRel
   return dmgs.find((asset) => suffix(asset.name) === arch) ?? dmgs.find((asset) => suffix(asset.name) === 'universal') ?? null;
 };
 
+/** electron-builder's AppImage names (`linux.artifactName`): `Serra-<version>-x86_64.AppImage` for x64, `-arm64` for arm64. */
+const APPIMAGE_ARCH: Partial<Record<string, string>> = { x64: 'x86_64', arm64: 'arm64' };
+
 /**
- * The newest release above `current` this Mac can install: not a draft, a prerelease only when they're included, with a
- * `.dmg` for `arch` and a `SHA256SUMS` to check it against. When the newest one has no build for this Mac, says so.
+ * The file this computer installs from a release: on macOS the `.dmg` for `arch` (`dmgFor`, unchanged), on Linux the
+ * AppImage for `arch` (as `process.arch` names it). Never a file built for another system: a Linux arm64 app never
+ * gets the Mac's arm64 `.dmg`. Null when the release has none, and on any other system.
  */
-export const pickUpdate = (releases: GithubRelease[], { current, arch, prereleases }: { current: string; arch: string; prereleases: boolean }): UpdateCheck => {
+export const assetFor = (assets: GithubRelease['assets'], platform: string, arch: string): GithubRelease['assets'][number] | null => {
+  if (platform === 'darwin') return dmgFor(assets, arch);
+  const name = APPIMAGE_ARCH[arch];
+  if (platform !== 'linux' || !name) return null;
+  return assets.find((asset) => asset.name.endsWith(`-${name}.AppImage`)) ?? null;
+};
+
+/**
+ * The newest release above `current` this computer can install: not a draft, a prerelease only when they're included,
+ * with a file for `platform` and `arch` (`assetFor`; macOS when `platform` is left out) and a `SHA256SUMS` to check it
+ * against. When the newest one has no build for this computer, says so.
+ */
+export const pickUpdate = (releases: GithubRelease[], { current, arch, prereleases, platform = 'darwin' }: { current: string; arch: string; prereleases: boolean; platform?: string }): UpdateCheck => {
   const newer = releases
     .filter((release) => !release.draft && (prereleases || !release.prerelease) && parseVersion(release.tag_name))
     .filter((release) => compareVersions(release.tag_name, current) > 0)
     .sort((a, b) => compareVersions(b.tag_name, a.tag_name));
   for (const release of newer) {
-    const dmg = dmgFor(release.assets, arch);
+    const dmg = assetFor(release.assets, platform, arch);
     const sums = release.assets.find((asset) => asset.name === 'SHA256SUMS');
     if (!dmg || !sums) continue;
     return {
@@ -172,7 +195,7 @@ export const pickUpdate = (releases: GithubRelease[], { current, arch, prereleas
   }
   const first = newer[0];
   if (!first) return { kind: 'up-to-date' };
-  return { kind: 'no-build', version: first.tag_name.replace(/^v/, ''), url: first.html_url, reason: dmgFor(first.assets, arch) ? 'checksum' : 'arch' };
+  return { kind: 'no-build', version: first.tag_name.replace(/^v/, ''), url: first.html_url, reason: assetFor(first.assets, platform, arch) ? 'checksum' : 'arch' };
 };
 
 export type Fetch = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response>;

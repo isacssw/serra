@@ -216,6 +216,37 @@ jobs:
           echo "smoke took $(( $(date +%s) - start ))s"
           # It ran from the runtime's FUSE mount, not an extracted copy.
           grep -q '^\[serra\] smoke linux: .*APPDIR /tmp/\.mount_' smoke.log
+      # In-app updates, for real: the next version (N+1) of this build, and two copies of it that don't start (one exits
+      # at once, one never opens its window), each built from this same code with its main file changed here.
+      - name: Build the next version, and two that don't start
+        run: |
+          set -eu
+          from=$(node -p "require('./package.json').version")
+          to="${from%.*}.$(( ${from##*.} + 1 ))"
+          echo "FROM_VERSION=$from" >> "$GITHUB_ENV"
+          echo "TO_VERSION=$to" >> "$GITHUB_ENV"
+          build() { pnpm exec electron-builder --linux AppImage --${{ matrix.arch }} --publish never -c.extraMetadata.version="$to" -c.directories.output="$1"; }
+          build release-next
+          main=app/out/main/index.mjs
+          cp "$main" "$RUNNER_TEMP/index.mjs"
+          { echo 'process.exit(3);'; cat "$RUNNER_TEMP/index.mjs"; } > "$main"
+          build release-exits
+          { echo 'await new Promise(() => {});'; cat "$RUNNER_TEMP/index.mjs"; } > "$main"
+          build release-hangs
+          cp "$RUNNER_TEMP/index.mjs" "$main"
+          ls -l release-*/*.AppImage
+      # Each case starts N from a scratch HOME, updates it through the window from a loopback releases list, and checks
+      # what runs after (scripts/appimage-update-check.ts). The swap waits up to two minutes for a start, so the hung
+      # copy takes about three.
+      - name: Update N to N+1 in place
+        timeout-minutes: 10
+        run: xvfb-run -a pnpm app:update-check:linux --from "release/Serra-$FROM_VERSION-${{ matrix.file }}.AppImage" --from-version "$FROM_VERSION" --to "release-next/Serra-$TO_VERSION-${{ matrix.file }}.AppImage" --to-version "$TO_VERSION" --expect updated
+      - name: An N+1 that exits at start is rolled back to N
+        timeout-minutes: 10
+        run: xvfb-run -a pnpm app:update-check:linux --from "release/Serra-$FROM_VERSION-${{ matrix.file }}.AppImage" --from-version "$FROM_VERSION" --to "release-exits/Serra-$TO_VERSION-${{ matrix.file }}.AppImage" --to-version "$TO_VERSION" --expect restored
+      - name: An N+1 that hangs at start is stopped and rolled back to N
+        timeout-minutes: 10
+        run: xvfb-run -a pnpm app:update-check:linux --from "release/Serra-$FROM_VERSION-${{ matrix.file }}.AppImage" --from-version "$FROM_VERSION" --to "release-hangs/Serra-$TO_VERSION-${{ matrix.file }}.AppImage" --to-version "$TO_VERSION" --expect restored
       - uses: actions/upload-artifact@v4
         with:
           name: serra-app-linux-${{ matrix.arch }}-${{ github.sha }}

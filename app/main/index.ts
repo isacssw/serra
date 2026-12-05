@@ -65,6 +65,8 @@ const pageUrl = (): string => {
   return pathToFileURL(existsSync(built) ? built : join(appDir, 'main/placeholder.html')).href;
 };
 
+/** The AppImage file Serra was started from (its runtime sets `APPIMAGE`): what an update replaces on Linux. */
+const appImageFile = process.platform === 'linux' ? process.env.APPIMAGE || null : null;
 // Started as a Linux AppImage, drop the image's own folders that `AppRun` put in the search paths, before anything is
 // spawned or a service unit is written (appimage-env.logic.ts). Nothing to do anywhere else.
 if (process.platform === 'linux') {
@@ -131,8 +133,11 @@ const start = async (): Promise<void> => {
       tray?.refresh();
     },
   };
-  /** The running Serra.app: `.../Serra.app/Contents/MacOS/Serra`, three folders up. */
-  const bundlePath = app.isPackaged ? join(app.getPath('exe'), '../../..') : null;
+  /**
+   * The running Serra.app: `.../Serra.app/Contents/MacOS/Serra`, three folders up. On Linux, the AppImage file; without
+   * one (an unpacked build) Serra can't replace itself, and the Updates screen says so.
+   */
+  const bundlePath = !app.isPackaged ? null : process.platform === 'linux' ? appImageFile : join(app.getPath('exe'), '../../..');
   // SERRA_UPDATES_FEED (QA's fake feed) turns updates on in a copy run from source; installing then opens the disk image.
   // In a packaged app only a feed on this Mac is accepted, so an environment variable can't point updates elsewhere.
   const loopback = (value: string): boolean => {
@@ -170,6 +175,7 @@ const start = async (): Promise<void> => {
   const appUpdater: AppUpdater = createAppUpdater({
     current: app.getVersion(),
     arch: process.arch,
+    platform: process.platform,
     unavailable: smoke ? 'Updates are off in the smoke test.' : app.isPackaged || feed ? null : 'Running from source. Pull the repository to update.',
     dir: join(app.getPath('userData'), 'updates'),
     // Electron's net follows the system's proxy settings. Files it writes carry no quarantine flag.
@@ -181,6 +187,7 @@ const start = async (): Promise<void> => {
     setChoice: (choice) => stored.set({ ...stored.get(), includePrereleases: choice }),
     quit: () => app.quit(),
     openPath: async (path) => { const error = await shell.openPath(path); if (error) throw new Error(error); },
+    reveal: (path) => shell.showItemInFolder(path),
     push: handleAppUpdate,
     log: (line) => console.log(`[serra] app update: ${line}`),
   });

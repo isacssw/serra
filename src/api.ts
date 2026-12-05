@@ -589,7 +589,7 @@ export interface SerraApi {
     cancelDownload(): AppUpdateView;
     /** Quits, replaces the app with the verified download and opens it again. */
     install(): AppUpdateView;
-    /** Opens the verified disk image in Finder, when the app can't replace itself. */
+    /** Opens the verified disk image in Finder (on Linux, shows the AppImage in the file manager), when the app can't replace itself. */
     openInstaller(): AppUpdateView;
     /** Whether to offer prereleases; null is the default (on while the installed version is a prerelease). */
     setPrereleases(choice: boolean | null): AppUpdateView;
