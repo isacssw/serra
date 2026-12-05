@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RESTOptions } from '@discordjs/rest';
 import type { WaitOptions } from '../src/agent/backend.ts';
-import { createOrcaBackend } from '../src/agent/orca.ts';
+import { createOrcaBackend, USER_ONLY_GRACE_MS } from '../src/agent/orca.ts';
 import { singleBackend } from '../src/agent/pool.ts';
 import { createBot } from '../src/bot.ts';
 import { createThreadStore } from '../src/chat/threads.ts';
@@ -15,7 +15,7 @@ import { createDiscordApi, createDiscordRest } from '../src/discord/api.ts';
 import { createDiscordChat } from '../src/discord/chat.ts';
 import { createKnowledge } from '../src/knowledge.ts';
 import { IDLE, step } from '../src/lifecycle.ts';
-import { orcaWorktreesDir, type OrcaReadEntry, type OrcaRunner } from '../src/orca.ts';
+import { OrcaError, orcaWorktreesDir, type OrcaReadEntry, type OrcaRunner } from '../src/orca.ts';
 import { createSlackChat } from '../src/slack/chat.ts';
 import { createStore } from '../src/state.ts';
 import { createTelegramApi } from '../src/telegram/api.ts';
@@ -427,9 +427,10 @@ test('turn ids stay stable across callers reading different counts and a sliding
   assert.equal(slid.thread.latestRunId, latest);
 });
 
-test('a user entry seen before Orca flips its state is running, not a settled empty turn', async () => {
+test('a user entry seen before Orca flips its state is running, not a settled empty turn; a dead one fails', async () => {
   const fake = createFakeOrcaCli();
-  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+  let clock = Date.now();
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec, now: () => clock });
   const threadId = await backend.start({
     workspace: { kind: 'folder', path: '/Users/you/notes', name: 'Notes' },
     title: 'Race',
@@ -449,6 +450,15 @@ test('a user entry seen before Orca flips its state is running, not a settled em
   assert.match(raced.thread.activeRunId ?? '', /^turn-/);
   assert.equal(raced.thread.latestRunId, settled.thread.latestRunId);
 
+  // Orca never flips state and never writes a reply: after the grace, the turn fails instead of running forever.
+  clock += USER_ONLY_GRACE_MS + 1;
+  const dead = await backend.read(threadId);
+  assert.equal(dead.thread.status, 'failed');
+  assert.equal(dead.thread.activeRunId, null);
+  assert.equal(dead.thread.latestRunId, raced.thread.activeRunId);
+  assert.equal(dead.thread.error, 'Orca stopped before replying.');
+
+  // A reply that does arrive clears the failure.
   session.entries.push({ kind: 'message', role: 'assistant', text: 'Second answer' });
   const answered = await backend.read(threadId);
   assert.equal(answered.thread.status, 'idle');
@@ -691,4 +701,64 @@ test('bot posts where: "orca" waiting notice and rewrites Orca worktree paths; a
   });
   await cuChat.chat.notice({ conversation: 'clickup:dm-owner', thread: null }, { kind: 'waiting-in-t3', link: null, where: 'orca' });
   assert.match(String(cuFake.posts.at(-1)?.content), /waiting for you in Orca: open Orca to answer/);
+
+  // A job whose Orca went away gets one fixed sentence per chat, never worker words.
+  await slackAdapter.chat.notice({ conversation: 'C0123456789', thread: '200.001' }, { kind: 'orca-unavailable' });
+  assert.match(String(slack.callsTo('chat.postMessage').at(-1)?.text), /Orca isn’t running\. Open Orca and this job will continue\./);
+  await tgChat.chat.notice({ conversation: 'telegram:4242', thread: '1' }, { kind: 'orca-unavailable' });
+  assert.match(String(tgFake.sent.at(-1)?.text), /Orca isn’t running\. Open Orca and this job will continue\./);
+  await dcChat.chat.notice({ conversation: 'discord:5555555555555555555', thread: '1' }, { kind: 'orca-unavailable' });
+  assert.match(String(dcFake.sent.at(-1)?.content), /Orca isn’t running\. Open Orca and this job will continue\./);
+  await cuChat.chat.notice({ conversation: 'clickup:dm-owner', thread: null }, { kind: 'orca-unavailable' });
+  assert.match(String(cuFake.posts.at(-1)?.content), /Orca isn’t running\. Open Orca and this job will continue\./);
+});
+
+test('a following Orca job says once when Orca is down, again after it returns, and settles when the run ends', async (t: TestContext) => {
+  const { config } = testProfile(t);
+  const fake = createFakeOrcaCli();
+  let down = false;
+  const exec: OrcaRunner = async (cmd, args, options) => {
+    if (down) throw new OrcaError('runtime_unavailable', "Orca isn't running.");
+    return fake.exec(cmd, args, options);
+  };
+  const orca = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec });
+  const slack = createFakeSlack({ names: { [OWNER]: 'Alex' } });
+  const clock = fakeClock();
+  const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+  const bot = createBot({
+    config,
+    ...slackChat(slack.client, config, { botUserId: 'UBOT' }),
+    agents: singleBackend(orca),
+    store: createStore(config.statePath),
+    loadIndex: createKnowledge(config.knowledgeDir).loadIndex,
+    loadKnowledge: (visibility) => createKnowledge(config.knowledgeDir).briefKnowledge(visibility),
+    logger: quiet,
+    fetchBase: async () => {},
+    clock,
+  });
+  await bot.handle({ channel: 'C0123456789', threadTs: '100.001', messageTs: '100.001', user: OWNER, text: '<@UBOT> update config', direct: true });
+  const notices = (): number => slack.callsTo('chat.postMessage').filter((call) => /Orca isn’t running/.test(String(call.text))).length;
+
+  down = true;
+  await bot.poll();
+  assert.equal(notices(), 1);
+  await bot.poll();
+  assert.equal(notices(), 1, 'the same outage is said once, not every poll');
+
+  down = false;
+  await bot.poll();
+  down = true;
+  await bot.poll();
+  assert.equal(notices(), 2, 'a new outage is said again');
+
+  down = false;
+  const session = fake.sessions.get('sess-1')!;
+  session.state = 'done';
+  session.readState = 'done';
+  session.entries.push({ kind: 'message', role: 'assistant', text: 'Updated.' });
+  await bot.poll();
+  await bot.poll();
+  const setCall = fake.calls.find((call) => call.args[0] === 'worktree' && call.args[1] === 'set');
+  assert.ok(setCall?.args.includes('--workspace-status'));
+  assert.ok(setCall?.args.includes('completed'));
 });

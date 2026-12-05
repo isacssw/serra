@@ -11,6 +11,7 @@ import {
   installedOrcaAgents,
   listOrcaAgents,
   listOrcaRepos,
+  ORCA_START_TIMEOUT_MS,
   OrcaError,
   orcaStatus,
   readOrcaAgent,
@@ -67,7 +68,12 @@ interface OrcaBackendOptions {
   environment?: string;
   /** Injectable CLI runner for deterministic offline tests. */
   exec?: OrcaRunner;
+  /** Clock for the user-only grace; tests advance it instead of sleeping. */
+  now?: () => number;
 }
+
+/** How long a turn with only the user's message may look in progress before it is treated as dead. */
+export const USER_ONLY_GRACE_MS = 2 * 60_000;
 
 interface Turn {
   id: string;
@@ -151,6 +157,10 @@ export interface OrcaProgress {
   activeRunId: string | null;
   latestRunId: string | null;
   error: string | null;
+  /** The last turn holds only the user's message. */
+  userOnly: boolean;
+  /** Orca itself says a turn is going (`working`, `running`, `starting`, `queued`, `pending`). */
+  stateActive: boolean;
 }
 
 /**
@@ -166,11 +176,8 @@ export const orcaProgress = (shown: OrcaAgentShow, transcript: OrcaAgentRead): O
   const prevTurn = turns.length >= 2 ? turns.at(-2) : undefined;
   const userOnly = lastTurn !== undefined && lastTurn.messages.length > 0
     && lastTurn.messages.every((message) => message.role === 'user') && lastTurn.endedWithError === null;
-  const running = !waiting && (
-    (placeState !== undefined && ACTIVE_STATES.has(placeState))
-    || transcript.state === 'working'
-    || (shown.place !== null && userOnly)
-  );
+  const stateActive = (placeState !== undefined && ACTIVE_STATES.has(placeState)) || transcript.state === 'working';
+  const running = !waiting && (stateActive || (shown.place !== null && userOnly));
   const currentTurnId = lastTurn?.id ?? (waiting || running ? 'turn-1' : null);
   return {
     turns,
@@ -179,6 +186,8 @@ export const orcaProgress = (shown: OrcaAgentShow, transcript: OrcaAgentRead): O
     activeRunId: waiting || running ? currentTurnId : null,
     latestRunId: waiting || running ? (prevTurn?.id ?? null) : currentTurnId,
     error: waiting || running ? null : (lastTurn?.endedWithError ?? null),
+    userOnly,
+    stateActive,
   };
 };
 
@@ -212,11 +221,15 @@ export const createOrcaBackend = ({
   effort,
   environment,
   exec,
+  now = Date.now,
 }: OrcaBackendOptions = {}): AgentBackend => {
   const callOptions: OrcaCallOptions = {
     ...(environment ? { environment } : {}),
     ...(exec ? { exec } : {}),
   };
+  // A turn whose only entry is the user's message is in progress, but not forever: when Orca never flips its state
+  // and never writes a reply, this is when it starts counting. Keyed by thread, reset when a real reply arrives.
+  const userOnlySince = new Map<string, { runId: string; at: number }>();
 
   const start = async (input: StartRun): Promise<string> => {
     if (input.readOnly === true) {
@@ -231,6 +244,8 @@ export const createOrcaBackend = ({
       ...(chosenModel ? { model: chosenModel } : {}),
       ...(chosenEffort ? { effort: chosenEffort } : {}),
     };
+    // A launch includes the checkout, setup hooks and the agent's first turn; a read's timeout would be too short.
+    const startOptions: OrcaCallOptions = { ...callOptions, timeoutMs: ORCA_START_TIMEOUT_MS };
 
     if (input.workspace.kind === 'worktree') {
       const started = await startOrcaWorktree(
@@ -244,7 +259,7 @@ export const createOrcaBackend = ({
           ...launchOpts,
         },
         bin,
-        callOptions,
+        startOptions,
       );
       return started.sessionId;
     }
@@ -258,7 +273,7 @@ export const createOrcaBackend = ({
         ...launchOpts,
       },
       bin,
-      callOptions,
+      startOptions,
     );
   };
 
@@ -272,6 +287,31 @@ export const createOrcaBackend = ({
     const progress = orcaProgress(shown, transcript);
     const allMessages = progress.turns.flatMap((turn) => turn.messages);
     const recentMessages = messages !== undefined ? allMessages.slice(-Math.max(1, messages)) : allMessages;
+
+    if (progress.userOnly && !progress.stateActive && progress.activeRunId) {
+      const held = userOnlySince.get(threadId);
+      if (held?.runId === progress.activeRunId) {
+        if (now() - held.at > USER_ONLY_GRACE_MS) {
+          // Orca says the session is done, has no reply for this turn, and stayed that way: the agent died without
+          // writing one. Report it instead of following a run nobody will finish.
+          return {
+            thread: {
+              threadId,
+              link: '',
+              status: 'failed',
+              latestRunId: progress.activeRunId,
+              activeRunId: null,
+              error: 'Orca stopped before replying.',
+            },
+            messages: recentMessages,
+          };
+        }
+      } else {
+        userOnlySince.set(threadId, { runId: progress.activeRunId, at: now() });
+      }
+    } else {
+      userOnlySince.delete(threadId);
+    }
 
     if (progress.waiting) {
       return {

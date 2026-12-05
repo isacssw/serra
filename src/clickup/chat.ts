@@ -53,6 +53,7 @@ const noticeText = (notice: Notice): string => {
       : notice.where === 'app'
       ? 'I\'m waiting for you in the Serra app: answer it in Jobs › Transcript. Messages here reach me once it\'s answered.'
       : 'I\'m waiting for you in T3: it needs an action there, such as a token, an approval, or a question ClickUp can\'t show. Messages here reach me once it\'s answered.';
+    case 'orca-unavailable': return 'Orca isn’t running. Open Orca and this job will continue.';
     case 'images-unsupported': return `${notice.agent} can't see images, so it only got the file's path.`;
     case 'question-hint': return QUESTION_HINTS[notice.hint];
   }

@@ -24,7 +24,7 @@ import { worktreeRun, type AgentBackend, type QuestionRequest } from './agent/ba
 import { singleBackend, type AgentBackends } from './agent/pool.ts';
 import { attachedImages } from './agent/images.ts';
 import { createT3Backend } from './agent/t3.ts';
-import { orcaWorktreesDir } from './orca.ts';
+import { OrcaError, orcaWorktreesDir } from './orca.ts';
 import { findThreads, jobThreadInput, run, sendToThread, showThread, startThread } from './t3.ts';
 import { answerQuestion, listQuestions, type T3QuestionRequest } from './t3-questions.ts';
 import { FOLLOW_UP_MS, follow, followed, forgetRun, looksRunning, replied, RECENT_MESSAGES, seeRun, seenRun, settle, step, stopWaiting, waitFor, waitStep, withProgress, type PollStep } from './lifecycle.ts';
@@ -306,6 +306,17 @@ export const createBot = ({
 
   const notify = (channel: string, threadTs: string, notice: Notice): Promise<unknown> =>
     chat.notice({ conversation: channel, thread: threadTs }, notice);
+
+  /** Jobs whose thread was told Orca is down during this outage, so a 15 s poll doesn't repeat it. */
+  const orcaDownNotified = new Set<string>();
+  /** Tells the thread once that Orca can't be reached; a later successful read clears the mark for the next outage. */
+  const noticeOrcaDown = async (key: string, job: Pick<Job, 'channel' | 'threadTs'>, error: unknown): Promise<void> => {
+    if (!(error instanceof OrcaError) || (error.code !== 'runtime_unavailable' && error.code !== 'missing_binary')
+      || orcaDownNotified.has(key)) return;
+    orcaDownNotified.add(key);
+    await notify(job.channel, job.threadTs, { kind: 'orca-unavailable' })
+      .catch((failure: unknown) => logger.warn(`Couldn't say Orca isn't running in ${key}: ${errorMessage(failure)}`));
+  };
 
   const refuse = (msg: IncomingMessage): Promise<void> => notify(msg.channel, msg.threadTs, { kind: 'refused' }).then(() => undefined);
 
@@ -1075,6 +1086,11 @@ export const createBot = ({
         // Nothing runs and every run is posted: a progress line or a seen run left from earlier is over too.
         await clearProgress(key, saved);
         await finishLoading(key, saved);
+        // A finished job files its Orca worktree away on Orca's board; T3 and ACP have nothing to settle here.
+        if ((saved.backend === 'orca' || saved.backend?.startsWith('orca:')) && saved.phase.state !== 'idle') {
+          await agentOf(saved).settle(saved.threadId)
+            .catch((error: unknown) => logger.warn(`Couldn't mark Orca session ${saved.threadId} completed: ${errorMessage(error)}`));
+        }
         updateJob(key, () => ({ phase: settle() }));
         return;
     }
@@ -1315,9 +1331,13 @@ export const createBot = ({
       for (const [key, job] of allJobs()) {
         if (job.staleCopies?.length) await exclusive(key, () => retryStaleCopies(key)).catch((error: unknown) => logger.debug(`Retrying copies in ${key} failed: ${errorMessage(error)}`));
         if (!isDue(key, job, at)) continue;
-        await exclusive(key, () => pollJob(key)).catch((error: unknown) => {
-          logger.error(`Polling ${key} (T3 thread ${job.threadId}) failed: ${errorMessage(error)}`);
-        });
+        try {
+          await exclusive(key, () => pollJob(key));
+          orcaDownNotified.delete(key);
+        } catch (error: unknown) {
+          logger.error(`Polling ${key} (${job.backend ?? 't3'} thread ${job.threadId}) failed: ${errorMessage(error)}`);
+          await noticeOrcaDown(key, job, error);
+        }
       }
     } finally {
       polling = false;
@@ -1356,8 +1376,12 @@ export const createBot = ({
     if (cardOf(saved)) await clearQuestion(key, getJob(key) ?? saved);
     const cleared = await clearEyes(saved);
     await finishLoading(key, saved);
+    if ((saved.backend === 'orca' || saved.backend?.startsWith('orca:')) && followed(saved.phase)) {
+      await agentOf(saved).settle(saved.threadId)
+        .catch((error: unknown) => logger.warn(`Couldn't mark Orca session ${saved.threadId} completed: ${errorMessage(error)}`));
+    }
     updateJob(key, (latest) => ({ ...withoutReactions(latest, cleared), phase: settle() }));
-    logger.info(`${key} was saved as running, but T3 thread ${saved.threadId} isn't: cleared it.`);
+    logger.info(`${key} was saved as running, but its ${saved.backend ?? 't3'} thread ${saved.threadId} isn't: cleared it.`);
     events('job_reconciled', { key, t3ThreadId: saved.threadId, unposted });
   };
 
@@ -1368,9 +1392,14 @@ export const createBot = ({
    */
   const reconcile = async (): Promise<void> => {
     for (const [key] of allJobs()) {
-      await exclusive(key, () => reconcileJob(key)).catch((error: unknown) => {
-        logger.warn(`Checking whether ${key} still runs in T3 failed: ${errorMessage(error)}`);
-      });
+      try {
+        await exclusive(key, () => reconcileJob(key));
+        orcaDownNotified.delete(key);
+      } catch (error: unknown) {
+        logger.warn(`Checking whether ${key} still runs failed: ${errorMessage(error)}`);
+        const job = getJob(key);
+        if (job) await noticeOrcaDown(key, job, error);
+      }
     }
   };
 

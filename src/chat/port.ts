@@ -83,6 +83,8 @@ export type Notice =
   /** The worker waits for something only T3, Orca, or the app can show (a token, an approval, a form too big for the chat). */
   /** `where`: the app's Jobs screen (ACP) or Orca, for a backend with no web link to answer in; absent: T3. */
   | { kind: 'waiting-in-t3'; link: T3Link | null; where?: 'app' | 'orca' }
+  /** The job's Orca runtime can't be reached: it resumes when Orca is opened, so the thread is told once. */
+  | { kind: 'orca-unavailable' }
   /** An image someone sent reached an agent that can't see images: it only has the file's path. */
   | { kind: 'images-unsupported'; agent: string }
   /** Feedback on an answer to a question card. */

@@ -222,6 +222,56 @@ test('startOrcaWorktree creates worktree chat, forwards model/effort, best-effor
   );
 });
 
+test('a timed-out worktree launch adopts the session Orca did start, or fails with a clear sentence', async () => {
+  const project = '/Users/you/acme/project';
+  const repos = { repos: [{ id: 'repo-42', path: project, kind: 'git' }] };
+  const timeout = () => Promise.reject(new CommandError('orca worktree create timed out', 'orca worktree create', '', 'timeout'));
+
+  const recovered = makeRunner(({ args }) => {
+    if (args[0] === 'repo') return okJson(repos);
+    if (args[0] === 'worktree' && args[1] === 'create') return timeout();
+    if (args[0] === 'agent' && args[1] === 'list') {
+      return okJson({
+        agents: [{
+          orcaSessionId: 'orca_session_id:sess-recovered',
+          kind: 'chat',
+          agent: 'claude',
+          state: 'working',
+          worktreeId: 'repo-42::/Users/you/orca/workspaces/serra-fix-flaky-test',
+          workspace: 'serra-fix-flaky-test',
+          repo: 'project',
+          title: 'Serra: Fix flaky test',
+          updatedAt: new Date().toISOString(),
+        }],
+      });
+    }
+    if (args[0] === 'chat' && args[1] === 'rename') return okJson({});
+    throw new Error(`unexpected: ${args.join(' ')}`);
+  });
+  const started = await startOrcaWorktree(
+    { project, baseRef: 'origin/main', branch: 'serra/fix', agent: 'claude', brief: 'Fix it.', title: 'Serra: Fix flaky test' },
+    '/Users/you/bin/orca',
+    { exec: recovered.exec },
+  );
+  assert.deepEqual(started, { sessionId: 'sess-recovered', worktreeId: 'repo-42::/Users/you/orca/workspaces/serra-fix-flaky-test' });
+  assert.ok(recovered.calls.some((call) => call.args[0] === 'chat' && call.args.includes('--name=Serra: Fix flaky test')));
+
+  const orphaned = makeRunner(({ args }) => {
+    if (args[0] === 'repo') return okJson(repos);
+    if (args[0] === 'worktree' && args[1] === 'create') return timeout();
+    if (args[0] === 'agent' && args[1] === 'list') return okJson({ agents: [] });
+    throw new Error(`unexpected: ${args.join(' ')}`);
+  });
+  await assert.rejects(
+    startOrcaWorktree(
+      { project, baseRef: 'origin/main', branch: 'serra/fix', agent: 'claude', brief: 'Fix it.', title: 'Serra: Fix flaky test' },
+      '/Users/you/bin/orca',
+      { exec: orphaned.exec },
+    ),
+    (error: unknown) => error instanceof OrcaError && error.code === 'start_timeout' && /didn't confirm the worktree launch/.test(error.message),
+  );
+});
+
 test('startOrcaFolder registers folder repo, launches chat agent, and renames best-effort', async () => {
   const { exec, calls } = makeRunner(({ args }) => {
     if (args[0] === 'repo' && args[1] === 'list') return okJson({ repos: [] });

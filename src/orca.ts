@@ -13,6 +13,9 @@ import { run } from './t3.ts';
 /** Default macOS path for the Orca CLI shipped inside Orca.app. */
 export const DEFAULT_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca';
 
+/** A launch checkout, setup hooks and the agent's first turn: longer than a read, which only asks what happened. */
+export const ORCA_START_TIMEOUT_MS = 180_000;
+
 /** The root directory where Orca creates managed worktrees, resolved now so a changed `HOME` is honoured. */
 export const orcaWorktreesDir = (): string => join(homedir(), 'orca', 'workspaces');
 
@@ -436,15 +439,23 @@ export const startOrcaWorktree = async (
     ...(input.effort ? ['--effort', flagValue('reasoning effort', input.effort)] : []),
     '--no-parent',
   ];
-  const result = await runOrca(bin, args, options);
-  const { sessionId, detail } = extractLaunchSession(result);
-  if (!sessionId) {
-    throw new OrcaError('invalid_response', detail ? `Orca didn't start a chat session: ${detail}` : 'Orca worktree create returned no chat session ID.');
+  const since = Date.now();
+  try {
+    const result = await runOrca(bin, args, options);
+    const { sessionId, detail } = extractLaunchSession(result);
+    if (!sessionId) {
+      throw new OrcaError('invalid_response', detail ? `Orca didn't start a chat session: ${detail}` : 'Orca worktree create returned no chat session ID.');
+    }
+    const worktree = isRecord(result) && isRecord(result.worktree) ? result.worktree : null;
+    const worktreeId = worktree && typeof worktree.id === 'string' && worktree.id ? worktree.id : null;
+    await renameOrcaChatBestEffort(sessionId, input.title, bin, options);
+    return { sessionId, worktreeId };
+  } catch (error) {
+    const recovered = await recoverTimedOutStart(error, { slug, ...(input.title ? { title: input.title } : {}), since }, bin, options);
+    if (!recovered) throw error;
+    await renameOrcaChatBestEffort(recovered.sessionId, input.title, bin, options);
+    return recovered;
   }
-  const worktree = isRecord(result) && isRecord(result.worktree) ? result.worktree : null;
-  const worktreeId = worktree && typeof worktree.id === 'string' && worktree.id ? worktree.id : null;
-  await renameOrcaChatBestEffort(sessionId, input.title, bin, options);
-  return { sessionId, worktreeId };
 };
 
 /** Ensures the folder is registered (`--kind folder`), launches a chat agent in it, best-effort renames it, and returns the session ID. */
@@ -463,13 +474,21 @@ export const startOrcaFolder = async (
     ...(input.model ? ['--model', flagValue('model', input.model)] : []),
     ...(input.effort ? ['--effort', flagValue('reasoning effort', input.effort)] : []),
   ];
-  const result = await runOrca(bin, args, options);
-  const { sessionId, detail } = extractLaunchSession(result);
-  if (!sessionId) {
-    throw new OrcaError('invalid_response', detail ? `Orca didn't start a chat session: ${detail}` : 'Orca agent launch returned no chat session ID.');
+  const since = Date.now();
+  try {
+    const result = await runOrca(bin, args, options);
+    const { sessionId, detail } = extractLaunchSession(result);
+    if (!sessionId) {
+      throw new OrcaError('invalid_response', detail ? `Orca didn't start a chat session: ${detail}` : 'Orca agent launch returned no chat session ID.');
+    }
+    await renameOrcaChatBestEffort(sessionId, input.title, bin, options);
+    return sessionId;
+  } catch (error) {
+    const recovered = await recoverTimedOutStart(error, { slug: basename(input.path), ...(input.title ? { title: input.title } : {}), since }, bin, options);
+    if (!recovered) throw error;
+    await renameOrcaChatBestEffort(recovered.sessionId, input.title, bin, options);
+    return recovered.sessionId;
   }
-  await renameOrcaChatBestEffort(sessionId, input.title, bin, options);
-  return sessionId;
 };
 
 const parsePlace = (value: unknown, fallbackAgent: string): OrcaAgentPlace | null => {
@@ -567,6 +586,39 @@ export const listOrcaAgents = async (
     });
   }
   return agents;
+};
+
+/**
+ * After a create/launch timeout, Orca may still have started the worktree and agent. Find the session it made so the
+ * job can adopt it instead of failing and leaving it orphaned. Returns null for any other error; when the timeout
+ * still has no matching session, throws `start_timeout` so the job fails with a sentence that says what to check.
+ */
+const recoverTimedOutStart = async (
+  error: unknown,
+  wanted: { slug: string; title?: string; since: number },
+  bin: string,
+  options?: OrcaCallOptions,
+): Promise<OrcaWorktreeStartResult | null> => {
+  if (!(error instanceof OrcaError) || error.code !== 'timeout') return null;
+  let agents: OrcaAgentSummary[];
+  try {
+    agents = await listOrcaAgents(bin, options);
+  } catch {
+    return null;
+  }
+  const at = (entry: OrcaAgentSummary): number => (entry.updatedAt === null ? 0 : Date.parse(entry.updatedAt));
+  const from = wanted.since - 60_000;
+  const newest = agents
+    .filter((entry) =>
+      (entry.workspace === wanted.slug
+        || (wanted.title !== undefined && entry.title === wanted.title)
+        || (entry.worktreeId !== null && entry.worktreeId.endsWith(`/${wanted.slug}`)))
+      && (entry.updatedAt === null || at(entry) >= from))
+    .sort((a, b) => at(b) - at(a))[0];
+  if (!newest) {
+    throw new OrcaError('start_timeout', "Orca didn't confirm the worktree launch in time. Check Orca for a worktree that may have started; the job wasn't saved.");
+  }
+  return { sessionId: rawSessionId(newest.orcaSessionId), worktreeId: newest.worktreeId };
 };
 
 /** Sends a follow-up message to an Orca chat session over orchestration mail, passing the body via stdin. */
