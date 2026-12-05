@@ -41,7 +41,7 @@ export PATH="$(dirname "$(ls ~/.local/share/serra/runtime/node-*/bin/node | tail
 
 The bot can run every job on Claude Code over ACP, with no T3 Code on the server. Codex, OpenCode, Gemini CLI and
 your own ACP agents work the same way ([agent-backends.md](agent-backends.md)). The steps below set up a bot on
-Telegram only.
+Telegram only. Run the commands in Serra's folder (`~/serra` above).
 
 1. Install the `claude` command on the server and sign in to it as the user the bot runs as. The agent starts in your
    login shell's environment, so a key you export in `~/.profile` (such as `ANTHROPIC_API_KEY`) reaches it.
@@ -51,8 +51,9 @@ Telegram only.
    ./scripts/install.sh --no-setup
    ```
 
-3. Create the bot's profile with `pnpm run setup`. Leave **Your Slack member ID** empty: the bot then runs without
-   Slack. Setup then prints the steps to connect Slack; skip them.
+3. Create the bot's profile with `pnpm run setup`. If the installer added Node, run the `export PATH=…` line above
+   first, in each new shell. Leave **Your Slack member ID** empty: the bot then runs without Slack. Setup then prints
+   the steps to connect Slack; skip them.
 4. Pick the profile and the agent. A new profile uses T3 Code until you change it:
 
    ```sh
@@ -64,6 +65,7 @@ Telegram only.
 
    ```sh
    serra channel add telegram --token-stdin < bot-token.txt
+   rm bot-token.txt
    ```
 
 6. Check the profile, then start the service:
@@ -74,7 +76,8 @@ Telegram only.
    serra activate
    ```
 
-7. Open the `t.me` link that `serra channel list` shows, in Telegram, and press **Start**. Then send the bot a job.
+7. Keep the bot running after you log out: `sudo loginctl enable-linger $USER`.
+8. Open the `t.me` link that `serra channel list` shows, in Telegram, and press **Start**. Then send the bot a job.
 
 `serra server doctor` still marks T3 Code as `FAIL` when it's missing. On a bot that runs on an ACP agent, you can
 ignore that line: the profile doctor checks the agent the bot uses.
@@ -96,8 +99,8 @@ serra status                   # the bot, its channels and agent; also stop, sta
 The service is `~/.config/systemd/user/dev.serra.<bot-id>.service`. It restarts after a crash and logs to the
 profile's `logs/bot.log`.
 
-A user service stops when you log out unless lingering is on. `serra server doctor` says when it's off; turning it
-on is one command you run yourself: `sudo loginctl enable-linger $USER`.
+A user service stops when you log out unless lingering is on. `loginctl show-user $USER --property=Linger` says
+`Linger=yes` when it's on; turning it on is one command you run yourself: `sudo loginctl enable-linger $USER`.
 
 Without systemd (WSL, a container), run the bot in the foreground: `pnpm start --profile …`.
 
