@@ -139,6 +139,8 @@ test('the composer answers what the run waits on, follows up otherwise, and says
   const question = { requestId: 'r', questions: [{ id: 'q', header: '', question: 'Which?', options: [], allowCustomAnswer: true }] };
   assert.deepEqual(composer(chat(), true), { mode: 'reply', placeholder: 'Follow up', note: null });
   assert.deepEqual(composer(chat({ status: 'running' }), true), { mode: 'reply', placeholder: 'Follow up', note: 'Sends after this turn' }, 'ACP queues behind a turn');
+  assert.deepEqual(composer(chat({ backend: 'orca', status: 'running' }), true), { mode: 'reply', placeholder: 'Follow up', note: 'Sends after this turn' }, 'Orca queues behind a turn');
+  assert.deepEqual(composer(chat({ backend: 'orca', status: 'idle' }), true), { mode: 'reply', placeholder: 'Follow up', note: null });
   assert.deepEqual(composer(chat({ backend: 't3', status: 'running' }), true), { mode: 'reply', placeholder: 'Follow up', note: null }, 'T3 takes it into the turn');
   assert.deepEqual(composer(chat({ status: 'waiting', waiting: [question] }), true), { mode: 'answer', placeholder: 'Or type an answer', note: null });
   assert.deepEqual(composer(chat({ replyBlocked: 'Read-only run' }), true), { mode: 'blocked', reason: 'Read-only run' });

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { applyWorktreeCleanup, planWorktreeCleanup, type Runner } from '../src/cleanup.ts';
+import { linkButtons, rowDetail, rowParts, rowPill, type JobRow } from '../app/renderer/screens/jobs.logic.ts';
 import { orcaRunState, orcaTaskState, orcaThreadLookup } from '../src/agent/runs-view.ts';
 import { ageLabel, chatBackendOf, formatJobs, isAcpBackend, isOrcaBackend, listJobs, slackThreadLink, t3ThreadLookup } from '../src/jobs.ts';
 import { runCli } from '../src/manage.ts';
@@ -497,4 +498,15 @@ test('listJobs routes Orca Slack jobs and Orca app tasks through Orca lookups wi
 
   assert.equal(byKey['app:orca-task-closed']?.group, 'done', 'when Orca returns null, task defaults to done without crashing');
   assert.match(formatJobs(listing, { now: NOW }), /Waiting on you in Orca/);
+
+  // Pure renderer row helpers for Orca jobs: Waiting in Orca pill, no T3 link button, and backend-aware untitled tooltip.
+  const waitingRow = byKey['C1:1700000000.000001']!;
+  assert.deepEqual(rowPill(waitingRow), { label: 'Waiting in Orca', tone: 'warn' });
+  assert.equal(rowDetail(waitingRow), 'Waiting on you in Orca');
+  assert.deepEqual(linkButtons(waitingRow).map((button) => button.kind), ['slack', 'chat', 'pr']);
+
+  const untitledOrca: JobRow = { ...waitingRow, title: '' };
+  assert.equal(rowParts(untitledOrca).tooltip, `Orca had no title for this job (${waitingRow.key})`);
+  const untitledT3: JobRow = { ...waitingRow, title: '', chat: { threadId: 't-1', backend: 't3' } };
+  assert.equal(rowParts(untitledT3).tooltip, `T3 had no title for this job (${waitingRow.key})`);
 });

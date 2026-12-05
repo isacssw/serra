@@ -14,7 +14,7 @@ import type { MeetingRunOptions } from '../src/meeting-runs.ts';
 import { saveSourceTest, sourceStatuses, SOURCE_TEST_TTL_MS } from '../src/meeting-source-tests.ts';
 import { testedLine, testLabel } from '../app/renderer/screens/settings/meetings.logic.ts';
 import {
-  agentChoice, agentDraftChanged, agentMark, agentOptions, customAgents, parseCommandLine, savedAgentDraft, slugifyAgentId,
+  agentChoice, agentDraftChanged, agentMark, agentOptions, customAgents, emptyAgentDraft, parseCommandLine, savedAgentDraft, slugifyAgentId,
   validateCustomAgentForm,
 } from '../app/renderer/screens/settings/agent-backend.logic.ts';
 import { t3Providers } from '../src/t3-providers.ts';
@@ -219,7 +219,7 @@ test('adding an ACP agent shows its exact command in a native confirm first; can
   assert.equal(readAgentBackend(f.profileDir).custom.some((entry) => entry.id === 'other'), false);
 });
 
-test('agent picker: T3 first, built-in agents, then custom ones; marks by id; a draft saves only what changed', () => {
+test('agent picker: T3 first, Orca second, built-in agents, then custom ones; marks by id; a draft saves only what changed', () => {
   const agents = [
     { id: 'mine', name: 'Mine', command: 'mine acp', installed: true, custom: true },
     { id: 'claude', name: 'Claude Code', command: 'claude', installed: true, custom: false },
@@ -227,19 +227,21 @@ test('agent picker: T3 first, built-in agents, then custom ones; marks by id; a 
   ];
   assert.deepEqual(agentOptions(agents).map((option) => [option.value, option.detail, option.mark, option.disabled]), [
     ['t3', 'Default · any provider', 't3', false],
+    ['orca', 'Not installed', 'orca', true],
     ['acp:claude', 'ACP', 'claude', false],
     ['acp:gemini', 'Not installed', 'gemini', true],
     ['acp:mine', 'Custom · ACP', 'custom', false],
   ]);
   assert.equal(agentMark('claudeAgent'), 'claude');
+  assert.equal(agentMark('orca'), 'orca');
   assert.equal(agentMark('somethingElse'), 'custom');
   const saved = savedAgentDraft({ backend: 'acp', agent: 'claude', models: { claude: 'opus' } });
-  assert.deepEqual(saved, { choice: 'acp:claude', model: 'opus' });
-  assert.equal(agentDraftChanged(saved, { choice: 'acp:claude', model: ' opus ' }), false);
-  assert.equal(agentDraftChanged(saved, { choice: 'acp:claude', model: '' }), true);
-  assert.equal(agentDraftChanged(saved, { choice: 't3', model: '' }), true);
-  assert.deepEqual(agentChoice({ choice: 'acp:claude', model: ' sonnet ' }), { backend: 'acp', agent: 'claude', model: 'sonnet' });
-  assert.deepEqual(agentChoice({ choice: 't3', model: 'x' }), { backend: 't3' });
+  assert.deepEqual(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: 'opus' });
+  assert.equal(agentDraftChanged(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: ' opus ' }), false);
+  assert.equal(agentDraftChanged(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: '' }), true);
+  assert.equal(agentDraftChanged(saved, emptyAgentDraft()), true);
+  assert.deepEqual(agentChoice({ ...emptyAgentDraft(), choice: 'acp:claude', model: ' sonnet ' }), { backend: 'acp', agent: 'claude', model: 'sonnet' });
+  assert.deepEqual(agentChoice({ ...emptyAgentDraft(), choice: 't3', model: 'x' }), { backend: 't3' });
 });
 
 test('setAgentBackend with orca validates binary, older-release guard, and config; orcaStatus probes runtime and handles errors', async (t) => {
