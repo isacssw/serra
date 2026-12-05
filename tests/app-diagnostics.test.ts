@@ -8,6 +8,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import { explainFailure, orderChecks, passValue, sharedCauses, reportText, runtimeLine, statusKey, summarize } from '../app/renderer/screens/diagnostics.logic.ts';
 import { tildePaths } from '../src/lib/tilde.ts';
+import { writeAgentBackend } from '../src/agent/acp-agents.ts';
 import { loadConfig, type Config, type Profile } from '../src/config.ts';
 import type { Diagnostic } from '../src/contracts.ts';
 import { diagnose, type DiagnoseOptions } from '../src/doctor.ts';
@@ -271,4 +272,98 @@ test('failing checks with the same error point at the first one instead of repea
     { name: 'Slack account', ok: false, detail: 'no token' },
   ];
   assert.deepEqual([...sharedCauses(failing)], [['Slack account', 'Tokens']]);
+});
+
+test('diagnose() checks Orca executable offline and Orca connection, inner agent, and project registration online', async (t) => {
+  const dir = tempProfile(t);
+  const binDir = mkdtempSync(join(tmpdir(), 'serra-orca-doc-bin-'));
+  t.after(() => rmSync(binDir, { recursive: true, force: true }));
+  const missingBundle = join(binDir, 'missing-orca-app');
+  writeAgentBackend(dir, { backend: 'orca', orca: { agent: 'claude' } });
+  const config = loadConfig({ profileDir: dir, env: {} });
+
+  // Missing Orca executable fails offline check and skips T3 / ACP checks.
+  const missingChecks = await diagnose(config, { offline: true, path: binDir, orcaDefaultBin: missingBundle });
+  assert.equal(missingChecks.some((c) => c.name.startsWith('T3') || c.name === 'Coding agent'), false);
+  const missingExec = missingChecks.find((c) => c.name === 'Orca executable')!;
+  assert.equal(missingExec.ok, false);
+  assert.equal(missingExec.detail, "Serra can't find Orca's `orca` command. Install Orca and try again.");
+
+  // Create executable `orca` on path.
+  const orcaBin = join(binDir, 'orca');
+  writeFileSync(orcaBin, '#!/bin/sh\n', { mode: 0o755 });
+  const passOffline = await diagnose(config, { offline: true, path: binDir, orcaDefaultBin: missingBundle });
+  assert.deepEqual(passOffline.find((c) => c.name === 'Orca executable'), {
+    name: 'Orca executable',
+    ok: true,
+    detail: orcaBin,
+  });
+
+  // Online check: registered vs unregistered project, missing inner agent, and unreachable runtime.
+  let reachable = true;
+  let installedAgents = [{ id: 'claude', name: 'Claude', default: true }];
+  let repos = [{ id: 'r1', path: config.project, displayName: 'project', kind: 'git' as const }];
+  const orcaExec = async (_cmd: string, args: string[]) => {
+    if (args[0] === 'status') {
+      return JSON.stringify({ id: '1', ok: true, result: { app: { running: reachable }, runtime: { reachable, state: reachable ? 'ready' : 'stopped', appVersion: '1.4.278' } } });
+    }
+    if (args[0] === 'agent' && args[1] === 'installed') {
+      return JSON.stringify({ id: '1', ok: true, result: { agents: installedAgents } });
+    }
+    if (args[0] === 'repo' && args[1] === 'list') {
+      return JSON.stringify({ id: '1', ok: true, result: { repos } });
+    }
+    throw new Error(`unexpected Orca call: ${args.join(' ')}`);
+  };
+
+  const registeredChecks = await diagnose(config, {
+    offline: false,
+    path: binDir,
+    orcaDefaultBin: missingBundle,
+    orcaExec,
+    slack: async () => 'ok',
+  });
+  assert.deepEqual(registeredChecks.find((c) => c.name === 'Orca connection and project'), {
+    name: 'Orca connection and project',
+    ok: true,
+    detail: 'Server reachable; project registered',
+  });
+
+  repos = [];
+  const unregisteredChecks = await diagnose(config, {
+    offline: false,
+    path: binDir,
+    orcaDefaultBin: missingBundle,
+    orcaExec,
+    slack: async () => 'ok',
+  });
+  assert.deepEqual(unregisteredChecks.find((c) => c.name === 'Orca connection and project'), {
+    name: 'Orca connection and project',
+    ok: true,
+    detail: 'Server reachable; project will register on first run',
+  });
+
+  installedAgents = [{ id: 'codex', name: 'Codex', default: true }];
+  const missingAgentChecks = await diagnose(config, {
+    offline: false,
+    path: binDir,
+    orcaDefaultBin: missingBundle,
+    orcaExec,
+    slack: async () => 'ok',
+  });
+  const missingAgent = missingAgentChecks.find((c) => c.name === 'Orca connection and project')!;
+  assert.equal(missingAgent.ok, false);
+  assert.match(missingAgent.detail, /Orca agent "claude" isn't installed in Orca/);
+
+  reachable = false;
+  const unreachableChecks = await diagnose(config, {
+    offline: false,
+    path: binDir,
+    orcaDefaultBin: missingBundle,
+    orcaExec,
+    slack: async () => 'ok',
+  });
+  const unreachable = unreachableChecks.find((c) => c.name === 'Orca connection and project')!;
+  assert.equal(unreachable.ok, false);
+  assert.match(unreachable.detail, /Orca isn't running/);
 });

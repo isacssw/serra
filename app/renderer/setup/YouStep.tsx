@@ -226,7 +226,7 @@ const ProfileForm = ({ adding }: { adding?: NewProfileChoice }) => {
         </div>
       )}
       {!adding && agents && agents.length === 0 && (
-        <p className="text-[13px] text-muted" data-no-agent>No coding agent found on this Mac. Install T3 Code, Claude Code or Codex, then come back.</p>
+        <p className="text-[13px] text-muted" data-no-agent>No coding agent found on this Mac. Install T3 Code, Orca, Claude Code or Codex, then come back.</p>
       )}
       <details ref={more} className="group text-[13px]">
         <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-[13px] font-medium text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden"><ChevronRight size={13} aria-hidden className="transition-transform group-open:rotate-90" />More options</summary>
@@ -238,7 +238,7 @@ const ProfileForm = ({ adding }: { adding?: NewProfileChoice }) => {
           <Input label="Git remote" inputClassName="font-mono" value={draft.remote} onChange={set('remote')} onBlur={() => void detect()} error={errors.remote} spellCheck={false} />
           <Input label="Bot ID" placeholder={suggestId(draft.botName)} inputClassName="font-mono" value={draft.botId} onChange={set('botId')}
             error={errors.botId} hint="Names the service and job branches" spellCheck={false} />
-          {/* Only for T3: an ACP agent has no T3 CLI to point at. */}
+          {/* Only for T3: Orca and ACP agents have no T3 CLI to point at. */}
           {(adding ? adding.agent === null && !adding.eve : draft.agent === 't3' || draft.agent === '') && (
             <Input label="T3 CLI" inputClassName="font-mono" placeholder="~/.t3/bin/t3" value={draft.t3Bin} onChange={set('t3Bin')} error={errors.t3Bin} spellCheck={false} />
           )}

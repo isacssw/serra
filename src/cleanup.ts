@@ -71,13 +71,20 @@ const parseThread = (raw: string): ThreadFacts => {
   };
 };
 
+const isT3Backend = (backend: string | undefined): boolean => backend === undefined || backend === 't3';
+
 /**
- * Each job's T3 thread and the time it last saw activity, then each task the app started (`tasks.json` next to
- * state.json, APP-25), whose activity T3's own date covers. state.json is only read, never written.
+ * Each T3 job's thread and the time it last saw activity, then each T3 task the app started (`tasks.json` next to
+ * state.json, APP-25), whose activity T3's own date covers. ACP and Orca runs manage their own workspaces and are
+ * skipped here so `t3 thread show` is never called on their session IDs. state.json is only read, never written.
  */
 const readJobs = (statePath: string): { threadId: string; lastActivity: string }[] => {
-  const jobs = Object.values(readState(statePath).jobs).map((job) => ({ threadId: job.threadId, lastActivity: job.lastActivityAt ?? job.createdAt }));
-  const tasks = readTasks(dirname(statePath)).map((task) => ({ threadId: task.threadId, lastActivity: task.createdAt }));
+  const jobs = Object.values(readState(statePath).jobs)
+    .filter((job) => isT3Backend(job.backend))
+    .map((job) => ({ threadId: job.threadId, lastActivity: job.lastActivityAt ?? job.createdAt }));
+  const tasks = readTasks(dirname(statePath))
+    .filter((task) => isT3Backend(task.backend))
+    .map((task) => ({ threadId: task.threadId, lastActivity: task.createdAt }));
   return [...jobs, ...tasks];
 };
 

@@ -1,9 +1,10 @@
-// New task (APP-25): the owner writes a request and the app starts a T3 thread for it, with the bot's brief and
-// knowledge, exactly as the daemon does for a Slack request. The job then shows in Jobs. The worker's replies are read
-// in T3: nobody posts them to Slack, since the task never came from there.
-import { useState } from 'react';
+// New task (APP-25): the owner writes a request and the app starts an agent thread for it, with the bot's brief and
+// knowledge, exactly as the daemon does for a Slack request. The job then shows in Jobs. Nobody posts the worker's
+// replies to Slack, since the task never came from there.
+import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { ArrowUp, Copy, Eye, GitBranch, Layers, ListChecks, LoaderCircle, RotateCw, User } from 'lucide-react';
+import { ArrowUp, Boxes, Copy, Eye, GitBranch, Layers, ListChecks, LoaderCircle, MessageSquareText, RotateCw, User } from 'lucide-react';
+import type { AgentBackendView } from '../../../src/agent/acp-agents.ts';
 import type { StartedTask } from '../../../src/tasks.ts';
 import { serra } from '../bridge.ts';
 import { composerClass, composerInputClass, composerKbdClass, sendButtonClass } from '../ui/composer.ts';
@@ -11,7 +12,7 @@ import { Button, cx, useToast } from '../ui/index.ts';
 import { ariaMod, mod } from '../shell/keys.ts';
 import { announceTaskStart } from '../shell/events.ts';
 import { useBotName } from '../setup/SetupState.tsx';
-import { canStart, requestProblem, startedText, taskLink } from './newTask.logic.ts';
+import { canStart, isT3Task, requestProblem, startedText, taskLink, taskRepliesLabel } from './newTask.logic.ts';
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -28,7 +29,21 @@ export const NewTask = () => {
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState<StartedTask | null>(null);
   const [preview, setPreview] = useState<Preview>({ state: 'closed' });
+  const [backend, setBackend] = useState<AgentBackendView['backend']>('t3');
   const problem = requestProblem(request);
+
+  useEffect(() => {
+    const bridge = serra();
+    if (!bridge) return undefined;
+    let live = true;
+    const load = (): void => {
+      bridge.meetings.agentBackend().then((view) => { if (live) setBackend(view.backend); }, () => {});
+    };
+    load();
+    const off = bridge.on.agentBackend(load);
+    window.addEventListener('focus', load);
+    return () => { live = false; off(); window.removeEventListener('focus', load); };
+  }, []);
 
   const openLink = (url: string): void => {
     serra()?.app.openExternal(url).catch((failure: unknown) => toast({ message: message(failure), tone: 'error' }));
@@ -45,7 +60,7 @@ export const NewTask = () => {
         setStarted(task);
         setRequest('');
         setPreview({ state: 'closed' });
-        const link = taskLink(task);
+        const link = isT3Task(task) ? taskLink(task) : undefined;
         toast({
           message: startedText(task),
           tone: 'success',
@@ -122,7 +137,14 @@ export const NewTask = () => {
           {problem ?? (
             <>
               <span className="flex items-center gap-1.5"><User size={13} strokeWidth={1.75} aria-hidden /> You’re the requester</span>
-              <span className="flex items-center gap-1.5"><Layers size={13} strokeWidth={1.75} aria-hidden /> Replies in T3</span>
+              <span className="flex items-center gap-1.5">
+                {backend === 'orca'
+                  ? <Boxes size={13} strokeWidth={1.75} aria-hidden />
+                  : backend === 'acp'
+                    ? <MessageSquareText size={13} strokeWidth={1.75} aria-hidden />
+                    : <Layers size={13} strokeWidth={1.75} aria-hidden />}
+                {' '}{taskRepliesLabel(backend)}
+              </span>
               <span className="flex items-center gap-1.5"><GitBranch size={13} strokeWidth={1.75} aria-hidden /> Own worktree</span>
             </>
           )}
@@ -137,9 +159,11 @@ export const NewTask = () => {
             <p className="text-xs text-muted">Track it in Jobs.</p>
           </div>
           <div className="flex gap-2">
-            <span title={startedLink ? 'Open the T3 thread' : "T3 didn't return a link for this thread yet"}>
-              <Button size="sm" icon={<Layers size={14} />} disabled={!startedLink} onClick={() => { if (startedLink) openLink(startedLink); }}>T3</Button>
-            </span>
+            {isT3Task(started) && (
+              <span title={startedLink ? 'Open the T3 thread' : "T3 didn't return a link for this thread yet"}>
+                <Button size="sm" icon={<Layers size={14} />} disabled={!startedLink} onClick={() => { if (startedLink) openLink(startedLink); }}>T3</Button>
+              </span>
+            )}
             <Button size="sm" icon={<ListChecks size={14} />} onClick={() => void navigate('/jobs/running')}>Show in Jobs</Button>
           </div>
         </section>

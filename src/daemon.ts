@@ -11,6 +11,7 @@ import { basename, dirname, join } from 'node:path';
 import { createBot, type BotDeps } from './bot.ts';
 import { createBackendPool, type AgentBackends } from './agent/pool.ts';
 import { createT3Backend } from './agent/t3.ts';
+import { findOrca, orcaSearchPath } from './orca.ts';
 import { startInterview, startTask } from './tasks.ts';
 import type { RunRequest } from './status-socket.ts';
 import { kindOf, SLACK, type ChatConnection, type ChatIdentity, type ConnectionState, type Inbound, type MeetingSeam } from './chat/connection.ts';
@@ -174,10 +175,11 @@ export const startDaemon = async (deps: DaemonDeps): Promise<Daemon> => {
     const chats = routeChats(adapters.map(({ connection }) => connection));
     const deliver = createDeliver(new Map(adapters.map(({ connection, writer }) => [connection.kind, writer])), briefKnowledge);
     const { chat, connectionOf } = chats;
-    // The agent backends jobs run on (src/agent/pool.ts): T3, and the ACP agent the owner picked. Tests that pass a fake
+    // The agent backends jobs run on (src/agent/pool.ts): T3, Orca, and the ACP agent the owner picked. Tests that pass a fake
     // T3 keep the bot's own single-T3 default.
+    const orcaBin = findOrca(orcaSearchPath()) ?? undefined;
     const agents = deps.bot?.agents ?? (deps.bot?.t3 ? undefined : createBackendPool({
-      profileDir: config.profileDir, t3: createT3Backend({ bin: config.t3Bin }), log: (message) => logger.info(message),
+      profileDir: config.profileDir, t3: createT3Backend({ bin: config.t3Bin }), ...(orcaBin ? { orcaBin } : {}), log: (message) => logger.info(message),
     }));
     const bot = createBot({
       ...deps.bot,

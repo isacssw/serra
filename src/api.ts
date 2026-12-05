@@ -25,12 +25,13 @@ import type { InterviewPreview, StartedTask } from './tasks.ts';
 import type { MeetingReviewed, MeetingView } from './meeting-store.ts';
 import type { MeetingSettings } from './meeting-settings.ts';
 import type { MeetingRunner } from './meeting-runs.ts';
-import type { AgentBackendView, CustomAcpAgentInput } from './agent/acp-agents.ts';
+import type { AgentBackendView, CustomAcpAgentInput, OrcaConfig } from './agent/acp-agents.ts';
 import type { EveCheckView, EveInput } from './agent/eve-connect.ts';
 import type { RunChat } from './agent/runs-view.ts';
 import type { MeetingProvider, ProviderStatus } from './meeting-sources.ts';
 import type { T3Providers } from './t3-providers.ts';
 import type { SearchHit, Suggestion } from './knowledge-suggest.ts';
+import type { OrcaModel } from './orca.ts';
 import type { PairOutcome, PairProbe, ServerView } from './gateway/pairing.ts';
 import type { ServerHealth } from './gateway/health.ts';
 import type { DetectedProject, OwnerConfirmed, ProfileDraft, ProfileSummary, SetupProgress, SlackManifest } from './setup.ts';
@@ -245,6 +246,19 @@ export type BriefDocument = 'brief' | 'policy';
 /** The result of saving one profile section, with when it takes effect. `changed` is false for a no-op save. */
 export interface SavedSection { profile: Profile; applies: AppliesWhen; changed: boolean }
 
+/** What `meetings.orcaStatus` answers: whether Orca is installed, running and reachable, its version, and its installed inner agents. */
+export interface OrcaRuntimeStatus {
+  installed: boolean;
+  running: boolean;
+  reachable: boolean;
+  version: string | null;
+  agents: { id: string; name: string; default: boolean }[];
+  error?: string;
+}
+
+/** One model Orca's catalog offers for an inner agent, as Settings › Worker's Model picker lists it. */
+export type { OrcaModel };
+
 /** The result of allowing a Slack member (APP-16). `changed` is false when they already had access. */
 interface PersonAdded { slackUserId: string; changed: boolean; applies: AppliesWhen }
 
@@ -382,13 +396,13 @@ export interface SerraApi {
     cleanupWorktrees(options: { apply: boolean; days?: number }): Verdict[];
     /**
      * A job's run as the chat view shows it (`JobSummary.chat`): an ACP run from its record, with the turn streaming
-     * and what it waits on; a T3 run's messages and state through its backend. Null when Serra has no record of it.
+     * and what it waits on; a T3 or Orca run's messages and state through its backend. Null when Serra has no record of it.
      */
-    chat(run: { threadId: string; backend: 'acp' | 't3'; title?: string }): RunChat | null;
+    chat(run: { threadId: string; backend: 'acp' | 't3' | 'orca'; title?: string }): RunChat | null;
     /** An image a run's messages name, as a data URL, from Serra's attachments or agent images only. Null otherwise. */
     image(path: string): string | null;
     /** Sends a follow-up to a run, through the bot. On ACP it queues behind a turn that's going. */
-    reply(run: { threadId: string; backend: 'acp' | 't3' }, message: string): void;
+    reply(run: { threadId: string; backend: 'acp' | 't3' | 'orca' }, message: string): void;
     /** Answers a question an ACP run waits on, through the bot. */
     answer(threadId: string, requestId: string, answers: Record<string, unknown>): void;
   };
@@ -640,8 +654,15 @@ export interface SerraApi {
     forget(id: string): { pages: string[]; backups: number; snapshots: number };
     /** Which agent backend new work uses (T3 by default), and the ACP agents found on this Mac. Reads files and PATH only. */
     agentBackend(): AgentBackendView;
-    /** Picks T3, or an installed ACP agent and its model, for new work. */
-    setAgentBackend(choice: { backend: 't3' | 'acp'; agent?: string | null; model?: string }): AgentBackendView;
+    /** Picks T3, Orca, or an installed ACP agent and its model, for new work. */
+    setAgentBackend(choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string; orca?: OrcaConfig }): AgentBackendView;
+    /** Live Orca runtime status and launchable inner agents when Orca is installed. */
+    orcaStatus(): OrcaRuntimeStatus;
+    /**
+     * The models Orca reports for an inner agent (`agent`, or the saved or Orca's default one) for the Model picker.
+     * Empty when Orca is closed, has no agent, or its answer can't be read: the screen then takes a typed model id.
+     */
+    orcaModels(agent?: string): OrcaModel[];
     /** Adds a custom ACP agent to `agent-backend.json` and returns the refreshed view. */
     addAcpAgent(input: CustomAcpAgentInput): AgentBackendView;
     /** Removes a custom ACP agent from `agent-backend.json` and returns the refreshed view. */
@@ -734,7 +755,7 @@ export const bridgeMethods = {
   diagnostics: methods<'diagnostics'>()(['run', 'logTail']),
   people: methods<'people'>()(['add']),
   tasks: methods<'tasks'>()(['preview', 'start', 'previewInterview', 'startInterview']),
-  meetings: methods<'meetings'>()(['settings', 'setEnabled', 'sources', 'testSource', 'list', 'history', 'approve', 'discard', 'discardMeeting', 'forget', 'agentBackend', 'setAgentBackend', 'addAcpAgent', 'removeAcpAgent', 'checkEve', 'connectEve', 'disconnectEve', 'openAgentBackendConfig']),
+  meetings: methods<'meetings'>()(['settings', 'setEnabled', 'sources', 'testSource', 'list', 'history', 'approve', 'discard', 'discardMeeting', 'forget', 'agentBackend', 'setAgentBackend', 'orcaStatus', 'orcaModels', 'addAcpAgent', 'removeAcpAgent', 'checkEve', 'connectEve', 'disconnectEve', 'openAgentBackendConfig']),
 } satisfies { [N in Namespace]: readonly (keyof SerraApi[N])[] };
 
 /**

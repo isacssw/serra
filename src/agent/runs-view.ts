@@ -1,19 +1,32 @@
 // What the app and `pnpm bot jobs` read about a run: an ACP run's state and PR from its record in the profile
-// (src/agent/acp.ts), files only, so it works whether or not the daemon runs; and the chat view of either backend's
-// run (the record for ACP, the backend's `read` for T3), with the images its messages name.
+// (src/agent/acp.ts), files only, so it works whether or not the daemon runs; and the chat view of any backend's
+// run (the record for ACP, the backend's `read` for T3 and Orca), with the images its messages name.
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, sep } from 'node:path';
+import { readOrcaAgent, showOrcaAgent, type OrcaCallOptions } from '../orca.ts';
 import { GITHUB_PR_URL } from '../t3.ts';
-import type { TaskState } from '../tasks.ts';
+import type { TaskState, TaskStateLookup } from '../tasks.ts';
 import { readRunRecord, type LiveTurn, type TranscriptEntry } from './acp.ts';
 import { acpAgents, readAgentBackend } from './acp-agents.ts';
 import type { AgentBackend, QuestionRequest } from './backend.ts';
 import { allowedRoots } from '../images.ts';
 import { AGENT_IMAGES_DIR } from './images.ts';
+import { orcaProgress } from './orca.ts';
 import { agentRunsDir } from './pool.ts';
 
 /** A GitHub PR link anywhere in a line of text. */
 const PR_IN_TEXT = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
+
+/** What T3 or Orca knows about a job's thread and the files don't: its title, link and pull request. */
+export interface ThreadInfo {
+  title?: string;
+  link?: string;
+  /** The PR the thread opened or was linked to, from T3's `pullRequests` / `linkedPullRequest` or Orca's transcript. */
+  pr?: string;
+}
+
+/** Looks a thread up. Resolves null when it can't, so one missing thread never fails the list. */
+export type ThreadLookup = (threadId: string) => Promise<ThreadInfo | null>;
 
 /** A run's state for its Jobs row, like `t3TaskState` gives a T3 thread's. Null when there's no record. */
 export const acpRunState = (profileDir: string, threadId: string): (TaskState & { title: string; failed?: string }) | null => {
@@ -32,10 +45,10 @@ export const acpRunState = (profileDir: string, threadId: string): (TaskState & 
   };
 };
 
-/** A run as the app's chat view shows it, on either backend. */
+/** A run as the app's chat view shows it, on any backend. */
 export interface RunChat {
   threadId: string;
-  backend: 'acp' | 't3';
+  backend: 'acp' | 't3' | 'orca';
   /** The agent's id (`claude`, `codex`, …, or `t3`), for its mark, and its name as copy shows it. */
   agentId: string;
   agent: string;
@@ -96,6 +109,83 @@ export const t3Chat = async (backend: Pick<AgentBackend, 'read'>, threadId: stri
     waiting: [],
     // T3's questions have their own card in T3; a reply would only queue behind them.
     ...(waiting ? { replyBlocked: 'Answer in T3' } : {}),
+  };
+};
+
+/** An Orca run's chat, read through its backend: its latest messages and state. Questions in Orca are answered there. */
+export const orcaChat = async (
+  backend: Pick<AgentBackend, 'read' | 'label'>,
+  threadId: string,
+  title = '',
+  agentId = 'orca',
+): Promise<RunChat> => {
+  const { thread, messages } = await backend.read(threadId, T3_CHAT_MESSAGES);
+  const waiting = (thread.pendingRequestCount ?? 0) > 0;
+  return {
+    threadId,
+    backend: 'orca',
+    agentId,
+    agent: backend.label,
+    title,
+    status: waiting ? 'waiting' : thread.activeRunId ? 'running' : thread.error ? 'failed' : 'idle',
+    ...(thread.error ? { error: thread.error } : {}),
+    lines: messages.flatMap((message): TranscriptEntry[] => ((message.role === 'user' || message.role === 'assistant') && message.text
+      ? [{ role: message.role, runId: message.runId ?? '', text: message.text, at: '' }] : [])),
+    live: null,
+    waiting: [],
+    ...(waiting ? { replyBlocked: 'Answer in Orca' } : {}),
+  };
+};
+
+/** An Orca session's live state, title and PR for its Jobs row. Null when Orca is closed or the session is missing. */
+export const orcaRunState = async (
+  bin: string,
+  threadId: string,
+  options?: OrcaCallOptions,
+): Promise<(TaskState & { title?: string; failed?: string }) | null> => {
+  try {
+    // One read for both the Jobs row and its chat: the newest 100 entries are enough for turn ids, title and PR.
+    const [shown, transcript] = await Promise.all([
+      showOrcaAgent(threadId, bin, options),
+      readOrcaAgent(threadId, 100, bin, options),
+    ]);
+    const progress = orcaProgress(shown, transcript);
+    const { waiting, running, latestRunId, error: failed } = progress;
+    const assistantTexts = [
+      ...transcript.entries.filter((entry) => entry.kind === 'message' && entry.role === 'assistant').map((entry) => entry.text),
+      ...(shown.place?.lastAssistantMessage ? [shown.place.lastAssistantMessage] : []),
+    ];
+    const pr = assistantTexts
+      .flatMap((text) => text.match(PR_IN_TEXT) ?? [])
+      .filter((url) => GITHUB_PR_URL.test(url))
+      .at(-1);
+    const title = shown.place?.title ?? undefined;
+    const updatedAt = shown.place?.updatedAt ?? undefined;
+    return {
+      running,
+      waiting,
+      ...(title ? { title } : {}),
+      ...(failed ? { failed } : {}),
+      ...(pr ? { pr } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+      ...(latestRunId ? { latestRunId } : {}),
+    };
+  } catch {
+    return null;
+  }
+};
+
+/** A `TaskStateLookup` through Orca's CLI (`orca agent show` + `orca agent read`). */
+export const orcaTaskState = (bin: string, options?: OrcaCallOptions): TaskStateLookup =>
+  (threadId) => orcaRunState(bin, threadId, options);
+
+/** A `ThreadLookup` through Orca's CLI: title and GitHub PR URL, or null when Orca can't be reached. */
+export const orcaThreadLookup = (bin: string, options?: OrcaCallOptions): ThreadLookup => async (threadId) => {
+  const state = await orcaRunState(bin, threadId, options);
+  if (!state) return null;
+  return {
+    ...(state.title ? { title: state.title } : {}),
+    ...(state.pr ? { pr: state.pr } : {}),
   };
 };
 

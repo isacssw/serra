@@ -11,16 +11,19 @@ const T3_BIN = process.env.T3_BIN ?? `${homedir()}/.t3/bin/t3`;
 interface RunOptions {
   input?: string;
   timeoutMs?: number;
+  /** The environment to spawn in. Absent: the daemon's own, as T3 expects. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
  * Runs a command, piping `input` to stdin. Rejects with a `CommandError` on a non-zero exit, carrying what the command
- * printed: stderr, else stdout (T3 prints its errors, like `ProjectAlreadyExistsError`, to stdout).
+ * printed: stderr, else stdout (T3 prints its errors, like `ProjectAlreadyExistsError`, to stdout). `stdout` stays on
+ * the error too, so a caller can read a JSON envelope even when the command also logged to stderr.
  */
-export const run = (cmd: string, args: string[], { input, timeoutMs = 60_000 }: RunOptions = {}): Promise<string> =>
+export const run = (cmd: string, args: string[], { input, timeoutMs = 60_000, env }: RunOptions = {}): Promise<string> =>
   new Promise((resolve, reject) => {
     const command = [basename(cmd), ...args.slice(0, 2)].join(' ');
-    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], ...(env ? { env } : {}) });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
@@ -42,7 +45,7 @@ export const run = (cmd: string, args: string[], { input, timeoutMs = 60_000 }: 
     child.on('close', (code) => {
       if (code === 0) return resolve(stdout);
       const detail = (stderr.trim() || stdout.trim()).slice(-2000);
-      reject(new CommandError(`${command} exited ${code}: ${detail || '(no output)'}`, command, detail, 'exit'));
+      reject(new CommandError(`${command} exited ${code}: ${detail || '(no output)'}`, command, detail, 'exit', stdout));
     });
     child.stdin.end(input);
   });

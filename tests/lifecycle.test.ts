@@ -23,6 +23,15 @@ test('[JOBS-003] the poll posts a run that started and ended between two polls, 
   assert.equal(looksRunning({ ...after, phase: settle() }), false);
 });
 
+test('[REPLY-004] a failed run with an intermediate assistant line posts the failure, not a partial answer', () => {
+  const messages = [user('run-1'), said('run-1', 'Checking the logs…')];
+  const failed = { activeRunId: null, latestRunId: 'run-1', pendingRequestCount: 0, status: 'failed' };
+  assert.deepEqual(
+    step(job(follow(settle())), { thread: failed, messages }),
+    { do: 'post', runId: 'run-1', text: 'The run ended without a reply (status: failed).', byWorker: false, missed: false },
+  );
+});
+
 test('[JOBS-003] SERRA-54: a reply posted for one run never leaves another seen run behind', () => {
   // Seen run-1 going; run-1 ended and run-2 started and ended before the next poll: run-2 is posted.
   const seen = seeRun({ id: 'run-1', at: '2026-11-18T10:00:00Z', waits: true, progress: { ts: '9.0', text: '⏳' } });

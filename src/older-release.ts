@@ -19,9 +19,16 @@ export const installedRelease = (directory: string): string | null => {
   return isString(release) ? release : null;
 };
 
-/** The code a release needs to run eve on Vercel. */
+/** The code a release needs to run eve on Vercel or Orca. */
 const EVE_PART = 'agent/eve-cloud.ts';
-const FEATURES = { telegram: ['telegram', 'Telegram'], discord: ['discord', 'Discord'], clickup: ['clickup', 'ClickUp'], eve: [EVE_PART, 'eve on Vercel'] } as const;
+const ORCA_PART = 'agent/orca.ts';
+const FEATURES = {
+  telegram: ['telegram', 'Telegram'],
+  discord: ['discord', 'Discord'],
+  clickup: ['clickup', 'ClickUp'],
+  eve: [EVE_PART, 'eve on Vercel'],
+  orca: [ORCA_PART, 'Orca'],
+} as const;
 
 /**
  * Refuses what the installed bot can't run: its active release has no code for it. A bot from before Telegram, Discord
@@ -45,8 +52,11 @@ export const rollbackPauses = (directory: string, release: string): string[] => 
     const names = (['telegram', 'discord', 'clickup'] as const).filter((chat) => connected[chat] && releaseLacks(release, chat)).map((chat) => CHATS[chat]);
     const listed = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}` : names[0];
     if (listed) lines.push(`${listed} ${names.length > 1 ? 'pause' : 'pauses'} until the bot is updated again.`);
+  } catch { /* a broken profile: rollback still runs, and says what happens */ }
+  try {
     const agent = readAgentBackend(directory);
     if (agent.backend === 'acp' && agent.agent === EVE_AGENT_ID && releaseLacks(release, EVE_PART)) lines.push('Jobs on eve won’t run until the bot is updated again.');
-  } catch { /* a broken profile: rollback still runs, and says what happens */ }
+    if (agent.backend === 'orca' && releaseLacks(release, ORCA_PART)) lines.push('Jobs on Orca won’t run until the bot is updated again.');
+  } catch { /* a broken agent-backend.json: rollback still runs */ }
   return lines;
 };

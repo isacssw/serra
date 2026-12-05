@@ -95,6 +95,7 @@ export const ICON_LABELS: Record<RowIcon, string> = {
 
 const REASON_TEXT: Record<NeedsYouReason, string> = {
   'waiting in T3': 'Waiting on you in T3',
+  'waiting in Orca': 'Waiting on you in Orca',
   question: 'A question is waiting for you',
   'owner pinged': 'Blocked, waiting on you in Slack',
   failed: 'Failed',
@@ -109,6 +110,7 @@ export const rowDetail = (job: JobRow): string | undefined => {
 
 const REASON_PILLS: Record<NeedsYouReason, string> = {
   'waiting in T3': 'Waiting in T3',
+  'waiting in Orca': 'Waiting in Orca',
   question: 'Asked in chat',
   'owner pinged': 'Blocked in Slack',
   failed: 'Failed',
@@ -131,15 +133,21 @@ export const rowNote = (job: JobRow): string | undefined => {
   return (job.ownerQuestion ?? job.error)?.split('\n').find((line) => line.trim())?.trim();
 };
 
+const untitledTooltip = (job: JobRow): string => {
+  if (job.chat?.backend === 'orca') return `Orca had no title for this job (${job.key})`;
+  if (job.chat?.backend === 'acp') return `No title for this job (${job.key})`;
+  return `T3 had no title for this job (${job.key})`;
+};
+
 /**
  * "requester · channel · title" parts. Slack names show once main has looked them up, raw IDs until then (APP-29).
- * A job T3 couldn't name says so; its key goes in the tooltip.
+ * A job the backend couldn't name says so; its key goes in the tooltip.
  */
 export const rowParts = (job: JobRow): { requester: string; channel: string; title: string; tooltip: string } => ({
   requester: job.requesterName || job.requester || 'Someone',
   channel: channelLabel(job.channel, job.channelName),
   title: job.title || 'Untitled',
-  tooltip: job.title ? `${job.title} (${job.key})` : `T3 had no title for this job (${job.key})`,
+  tooltip: job.title ? `${job.title} (${job.key})` : untitledTooltip(job),
 });
 
 export type LinkKind = 'slack' | 'chat' | 't3' | 'pr';
@@ -165,10 +173,10 @@ const LINK_HINTS: Record<LinkKind, { label: string; open: string; none: string }
 /** Only `https:` links become buttons: the main process opens them in the browser. */
 const safe = (url: string | undefined): string | undefined => (url && /^https:\/\//.test(url) ? url : undefined);
 
-/** The kinds of button a row shows, in order. The chat opens in the app; an ACP run has no web link, so no T3 button. */
+/** The kinds of button a row shows, in order. The chat opens in the app; ACP and Orca runs have no T3 web link, so no T3 button. */
 const linkKinds = (job: JobRow): readonly LinkKind[] => {
   if (!job.chat) return ['slack', 't3', 'pr'];
-  return job.chat.backend === 'acp' ? ['slack', 'chat', 'pr'] : ['slack', 'chat', 't3', 'pr'];
+  return job.chat.backend === 't3' ? ['slack', 'chat', 't3', 'pr'] : ['slack', 'chat', 'pr'];
 };
 
 export const linkButtons = (job: JobRow): LinkButton[] =>

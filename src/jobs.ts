@@ -8,7 +8,9 @@ import { slackPlainText } from './slack-names.ts';
 import { GITHUB_PR_URL, threadPullRequest } from './t3.ts';
 import { readState } from './state.ts';
 import { APP_TASK_CHANNEL, readTasks, type TaskState, type TaskStateLookup } from './tasks.ts';
-import { acpRunState } from './agent/runs-view.ts';
+import { acpRunState, type ThreadInfo, type ThreadLookup } from './agent/runs-view.ts';
+
+export type { ThreadInfo, ThreadLookup };
 
 /** One row of `listJobs`. */
 type JobRow = JobListing['jobs'][number];
@@ -18,16 +20,12 @@ type JobRow = JobListing['jobs'][number];
  * read, never written, so this is safe while the daemon runs and still works when it is stopped.
  */
 
-/** What T3 knows about a job's thread and the files don't: its title, link and pull request. */
-export interface ThreadInfo {
-  title?: string;
-  link?: string;
-  /** The PR the thread opened or was linked to, from T3's `pullRequests` / `linkedPullRequest`. */
-  pr?: string;
-}
+export const isAcpBackend = (backend?: string): boolean => Boolean(backend?.startsWith('acp:'));
 
-/** Looks a T3 thread up. Resolves null when it can't, so one missing thread never fails the list. */
-export type ThreadLookup = (threadId: string) => Promise<ThreadInfo | null>;
+export const isOrcaBackend = (backend?: string): boolean => backend === 'orca' || Boolean(backend?.startsWith('orca:'));
+
+export const chatBackendOf = (backend?: string): 'acp' | 'orca' | 't3' =>
+  isAcpBackend(backend) ? 'acp' : isOrcaBackend(backend) ? 'orca' : 't3';
 
 export interface ListJobsOptions {
   /** Only jobs in this Slack channel ID. */
@@ -37,6 +35,8 @@ export interface ListJobsOptions {
   now?: Date;
   /** Adds the T3 title and link. Without it both are left out, since `state.json` doesn't carry them. */
   threads?: ThreadLookup;
+  /** Adds the Orca session title and PR link for Orca Slack jobs. */
+  orcaThreads?: ThreadLookup;
   /**
    * The Slack workspace URL, like `https://acme.slack.com`, to build thread links. Without it the Slack link is
    * left out: a channel and a timestamp aren't enough to open a thread.
@@ -53,6 +53,8 @@ export interface ListJobsOptions {
    * or when T3 can't be read, the file decides.
    */
   runs?: TaskStateLookup;
+  /** Reads live Orca state for Orca app tasks and running Orca Slack jobs. */
+  orcaRuns?: TaskStateLookup;
 }
 
 const GROUP_ORDER: JobGroup[] = ['needs you', 'running', 'done'];
@@ -116,7 +118,9 @@ interface Classified {
 const classify = (job: Job, last: { event: string; error?: string } | undefined): Classified => {
   const card = job.phase.state === 'waiting' ? job.phase.card : undefined;
   const asked = text(card?.questions[card.index]?.question);
-  if (job.phase.state === 'waiting' && !card) return { group: 'needs you', reason: 'waiting in T3' };
+  if (job.phase.state === 'waiting' && !card) {
+    return { group: 'needs you', reason: isOrcaBackend(job.backend) ? 'waiting in Orca' : 'waiting in T3' };
+  }
   if (asked) return { group: 'needs you', reason: 'question', ownerQuestion: asked };
   if (job.ownerAskOpen === true) return { group: 'needs you', reason: 'owner pinged' };
   if (last?.event === 'failure') return { group: 'needs you', reason: 'failed', ...(last.error ? { error: last.error } : {}) };
@@ -141,11 +145,16 @@ const idleInT3 = (live: TaskState | null, job: Record<string, unknown>, lastActi
   return !requested || now.getTime() - Date.parse(lastActivityAt) > REQUEST_GRACE_MS;
 };
 
-/** A task's group, from what T3 says now. Nothing to read means nothing is known to run: it counts as done. */
-const taskGroup = (live: (TaskState & { failed?: string }) | null, acp = false): Pick<JobRow, 'group' | 'needsYouReason' | 'error'> => {
-  // An ACP task's question is answered in the app's transcript view.
-  if (live?.waiting) return { group: 'needs you', needsYouReason: acp ? 'question' : 'waiting in T3' };
-  // An ACP turn that failed (no sign-in, a usage limit, the agent gone) needs the owner, as a failed Slack job does.
+/** A task's group, from what its backend says now. Nothing to read means nothing is known to run: it counts as done. */
+const taskGroup = (live: (TaskState & { failed?: string }) | null, backend: 'acp' | 'orca' | 't3' = 't3'): Pick<JobRow, 'group' | 'needsYouReason' | 'error'> => {
+  // An ACP task's question is answered in the app's transcript view; Orca and T3 questions stay in their own UI.
+  if (live?.waiting) {
+    return {
+      group: 'needs you',
+      needsYouReason: backend === 'acp' ? 'question' : backend === 'orca' ? 'waiting in Orca' : 'waiting in T3',
+    };
+  }
+  // A turn that failed (no sign-in, a usage limit, the agent gone) needs the owner, as a failed Slack job does.
   if (live?.failed && !live.running) return { group: 'needs you', needsYouReason: 'failed', error: live.failed };
   return { group: live?.running ? 'running' : 'done' };
 };
@@ -160,29 +169,31 @@ const prLink = (job: Record<string, unknown>): string | undefined =>
  * default), newest activity first in each group, with the channels seen for the filter. Never writes a file.
  */
 export const listJobs = async (profileDir: string, {
-  channel, doneTodayOnly = true, now = new Date(), threads, slackUrl, tasks, runs,
+  channel, doneTodayOnly = true, now = new Date(), threads, orcaThreads, slackUrl, tasks, runs, orcaRuns,
 }: ListJobsOptions = {}): Promise<JobListing> => {
   const state = readState(join(profileDir, 'state.json')).jobs;
   const events = lastEvents(readOptional(join(profileDir, 'logs', 'events.jsonl')));
   const today = startOfDay(now);
 
-  /** An ACP run's state, from its record (src/agent/runs-view.ts): the lookups below only know T3. */
-  const onAcp = (backend: string | undefined): boolean => backend !== undefined && backend !== 't3';
-  const all = (await Promise.all(Object.entries(state).map(async ([key, value]): Promise<(JobRow & { t3ThreadId?: string })[]> => {
+  const all = (await Promise.all(Object.entries(state).map(async ([key, value]): Promise<(JobRow & { t3ThreadId?: string; orcaThreadId?: string })[]> => {
     const job = value;
     const jobChannel = text(job.channel);
     const createdAt = text(job.createdAt);
     if (!jobChannel || !createdAt) return [];
     const last = events.get(key);
     const saved = classify(value, last);
-    const acp = onAcp(job.backend) ? acpRunState(profileDir, job.threadId) : null;
-    const t3ThreadId = onAcp(job.backend) ? undefined : text(job.threadId);
-    const live = acp ?? (saved.group === 'running' && runs && t3ThreadId ? await runs(t3ThreadId).catch(() => null) : null);
+    const kind = chatBackendOf(job.backend);
+    const acp = kind === 'acp' ? acpRunState(profileDir, job.threadId) : null;
+    const t3ThreadId = kind === 't3' ? text(job.threadId) : undefined;
+    const orcaThreadId = kind === 'orca' ? text(job.threadId) : undefined;
+    const live = acp
+      ?? (saved.group === 'running' && kind === 't3' && runs && t3ThreadId ? await runs(t3ThreadId).catch(() => null) : null)
+      ?? (saved.group === 'running' && kind === 'orca' && orcaRuns && orcaThreadId ? await orcaRuns(orcaThreadId).catch(() => null) : null);
     const lastActivityAt = later(later(createdAt, text(job.lastActivityAt)), last?.at);
     const { group, reason, ownerQuestion, error } = idleInT3(live, { ...job }, lastActivityAt, now) ? { group: 'done' as const } : saved;
     const threadTs = text(job.threadTs);
     const slack = slackUrl && threadTs ? slackThreadLink(slackUrl, jobChannel, threadTs) : undefined;
-    const pr = prLink({ ...job }) ?? acp?.pr;
+    const pr = prLink({ ...job }) ?? acp?.pr ?? live?.pr;
     return [{
       key,
       group,
@@ -195,17 +206,27 @@ export const listJobs = async (profileDir: string, {
       ...(reason ? { needsYouReason: reason } : {}),
       ...(error ? { error } : {}),
       links: { ...(slack ? { slack } : {}), ...(pr ? { pr } : {}) },
-      ...(acp ? { chat: { threadId: job.threadId, backend: 'acp' as const } } : t3ThreadId ? { chat: { threadId: t3ThreadId, backend: 't3' as const } } : {}),
+      ...(acp
+        ? { chat: { threadId: job.threadId, backend: 'acp' as const } }
+        : orcaThreadId
+          ? { chat: { threadId: orcaThreadId, backend: 'orca' as const } }
+          : t3ThreadId
+            ? { chat: { threadId: t3ThreadId, backend: 't3' as const } }
+            : {}),
       ...(t3ThreadId ? { t3ThreadId } : {}),
+      ...(orcaThreadId ? { orcaThreadId } : {}),
     }];
   }))).flat();
 
   const taskRows = await Promise.all(readTasks(profileDir).map(async (task): Promise<JobRow> => {
-    const acp = onAcp(task.backend) ? acpRunState(profileDir, task.threadId) : null;
-    const live = acp ?? (tasks && !onAcp(task.backend) ? await tasks(task.threadId).catch(() => null) : null);
+    const kind = chatBackendOf(task.backend);
+    const acp = kind === 'acp' ? acpRunState(profileDir, task.threadId) : null;
+    const live = acp
+      ?? (kind === 't3' && tasks ? await tasks(task.threadId).catch(() => null) : null)
+      ?? (kind === 'orca' && orcaRuns ? await orcaRuns(task.threadId).catch(() => null) : null);
     return {
       key: `${APP_TASK_CHANNEL}:${task.threadId}`,
-      ...taskGroup(live, acp !== null),
+      ...taskGroup(live, kind),
       requester: task.requester,
       channel: APP_TASK_CHANNEL,
       title: task.title,
@@ -213,7 +234,9 @@ export const listJobs = async (profileDir: string, {
       lastActivityAt: later(task.createdAt, live?.updatedAt),
       links: { ...(live?.link ? { t3: live.link } : {}), ...(live?.pr ? { pr: live.pr } : {}) },
       // An ACP task Serra has no record of has nothing to show.
-      ...(onAcp(task.backend) ? (acp ? { chat: { threadId: task.threadId, backend: 'acp' as const } } : {}) : { chat: { threadId: task.threadId, backend: 't3' as const } }),
+      ...(kind === 'acp'
+        ? (acp ? { chat: { threadId: task.threadId, backend: 'acp' as const } } : {})
+        : { chat: { threadId: task.threadId, backend: kind } }),
     };
   }));
   all.push(...taskRows);
@@ -225,13 +248,14 @@ export const listJobs = async (profileDir: string, {
     .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group)
       || Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt));
 
-  const jobs = await Promise.all(shown.map(async ({ t3ThreadId, ...job }): Promise<JobRow> => {
-    if (!threads || !t3ThreadId) return job;
-    const info = await threads(t3ThreadId).catch(() => null);
+  const jobs = await Promise.all(shown.map(async ({ t3ThreadId, orcaThreadId, ...job }): Promise<JobRow> => {
+    const lookup = t3ThreadId && threads ? () => threads(t3ThreadId) : orcaThreadId && orcaThreads ? () => orcaThreads(orcaThreadId) : null;
+    if (!lookup) return job;
+    const info = await lookup().catch(() => null);
     return {
       ...job,
       title: info?.title ? shortTitle(info.title) : job.title,
-      // A PR the bot asked a review for wins; else the PR T3 recorded for the thread.
+      // A PR the bot asked a review for wins; else the PR T3 or Orca recorded for the thread.
       links: { ...job.links, ...(info?.link ? { t3: info.link } : {}), ...(!job.links.pr && info?.pr ? { pr: info.pr } : {}) },
     };
   }));
@@ -285,6 +309,7 @@ export const formatJobs = ({ jobs }: JobListing, { now = new Date(), doneTodayOn
 
 const NEEDS_YOU_TEXT: Record<NeedsYouReason, string> = {
   'waiting in T3': 'Waiting on you in T3',
+  'waiting in Orca': 'Waiting on you in Orca',
   question: 'A question is waiting for you',
   'owner pinged': 'Blocked, waiting on you in Slack',
   failed: 'Failed',

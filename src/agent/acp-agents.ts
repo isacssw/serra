@@ -12,6 +12,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from '../config.ts';
 import { isRecord, parseJson } from '../json-guards.ts';
+import { findOrca } from '../orca.ts';
 import { EVE_AGENT_ID, eveCloudAgent, eveSentence, parseEveCloud, type EveCheck, type EveCloud, type EveSecret } from './eve-cloud.ts';
 
 /** An adapter Serra ships: the npm package, the CLI it drives, and the variable that tells it where that CLI is. */
@@ -60,8 +61,21 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgent[] = [
   { id: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
 ];
 
+export interface OrcaConfig {
+  /** Inner Orca agent ID (e.g. 'cursor', 'claude', 'codex'); null/absent uses Orca's default agent. */
+  agent?: string | null;
+  /** Optional provider model ID passed as `--model`. */
+  model?: string | null;
+  /** Optional reasoning effort passed as `--effort` (only meaningful with `model`). */
+  effort?: string | null;
+  /** Optional custom path to the `orca` executable; auto-discovered when absent. */
+  bin?: string | null;
+  /** Optional saved Orca remote environment selector (`--environment`). */
+  environment?: string | null;
+}
+
 export interface AgentBackendSettings {
-  backend: 't3' | 'acp';
+  backend: 't3' | 'acp' | 'orca';
   /** The ACP agent's id, when `backend` is `acp`. */
   agent: string | null;
   /** Agents the owner added in the file, or built-in ones they changed (same id). */
@@ -70,14 +84,20 @@ export interface AgentBackendSettings {
   models: Record<string, string>;
   /** The profile's agent on Vercel, when it has one (src/agent/eve-cloud.ts). Absent otherwise. */
   eve?: EveCloud;
+  /** Optional Orca configuration (`orca` in `agent-backend.json`). Absent when empty or unconfigured. */
+  orca?: OrcaConfig;
 }
 
 const DEFAULTS: AgentBackendSettings = { backend: 't3', agent: null, custom: [], models: {} };
 
 const AGENT_ID = /^[\w-]{1,40}$/;
+const ORCA_EFFORT = /^[\w-]{1,20}$/;
 
 /** A model name as an agent takes it: letters, digits and `-._:/[]`, never a flag. */
 const isModel = (value: unknown): value is string => typeof value === 'string' && /^[\w.:/[\]-]{1,80}$/.test(value) && !value.startsWith('-');
+const isOrcaAgent = (value: string): boolean => AGENT_ID.test(value) && !value.startsWith('-');
+const isOrcaEffort = (value: string): boolean => ORCA_EFFORT.test(value) && !value.startsWith('-');
+const isOrcaEnvironment = (value: string): boolean => value.length > 0 && value.length <= 80 && !/[\r\n\0]/.test(value) && !value.startsWith('-');
 
 const slugifyId = (name: string): string =>
   name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -101,6 +121,23 @@ const agentFrom = (value: unknown): AcpAgent | null => {
   return { id: value.id, name: typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, 40) : value.id, command, args, ...(env ? { env } : {}), ...(cwd ? { cwd } : {}) };
 };
 
+const parseOrcaConfig = (value: unknown): OrcaConfig | undefined => {
+  if (!isRecord(value)) return undefined;
+  const agent = typeof value.agent === 'string' && isOrcaAgent(value.agent.trim()) ? value.agent.trim() : null;
+  const model = typeof value.model === 'string' && isModel(value.model.trim()) ? value.model.trim() : null;
+  const effort = typeof value.effort === 'string' && isOrcaEffort(value.effort.trim()) ? value.effort.trim() : null;
+  const bin = typeof value.bin === 'string' && value.bin.trim() && commandProblem(value.bin.trim()) === null ? value.bin.trim() : null;
+  const environment = typeof value.environment === 'string' && isOrcaEnvironment(value.environment.trim()) ? value.environment.trim() : null;
+  const orca: OrcaConfig = {
+    ...(agent ? { agent } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(bin ? { bin } : {}),
+    ...(environment ? { environment } : {}),
+  };
+  return Object.keys(orca).length > 0 ? orca : undefined;
+};
+
 export const readAgentBackend = (profileDir: string): AgentBackendSettings => {
   let text: string;
   try { text = readFileSync(agentBackendPath(profileDir), 'utf8'); } catch { return DEFAULTS; }
@@ -111,10 +148,31 @@ export const readAgentBackend = (profileDir: string): AgentBackendSettings => {
   const agent = typeof value.agent === 'string' ? value.agent : null;
   const models = isRecord(value.models) ? Object.fromEntries(Object.entries(value.models).filter((entry): entry is [string, string] => isModel(entry[1]))) : {};
   const eve = parseEveCloud(value.eve);
-  return { backend: value.backend === 'acp' && agent ? 'acp' : 't3', agent, custom, models, ...(eve ? { eve } : {}) };
+  const orca = parseOrcaConfig(value.orca);
+  const backend = value.backend === 'orca' ? 'orca' : value.backend === 'acp' && agent ? 'acp' : 't3';
+  return { backend, agent, custom, models, ...(eve ? { eve } : {}), ...(orca ? { orca } : {}) };
 };
 
 const isNotFound = (error: unknown): boolean => isRecord(error) && error.code === 'ENOENT';
+
+const orcaConfigProblem = (value: Record<string, unknown>): string | null => {
+  if (value.agent !== undefined && value.agent !== null && (typeof value.agent !== 'string' || (value.agent.trim() !== '' && !isOrcaAgent(value.agent.trim())))) {
+    return `The "orca.agent" field in ${AGENT_BACKEND_FILE} must be a valid agent ID.`;
+  }
+  if (value.model !== undefined && value.model !== null && (typeof value.model !== 'string' || (value.model.trim() !== '' && !isModel(value.model.trim())))) {
+    return `The "orca.model" field in ${AGENT_BACKEND_FILE} is not a valid model name.`;
+  }
+  if (value.effort !== undefined && value.effort !== null && (typeof value.effort !== 'string' || (value.effort.trim() !== '' && !isOrcaEffort(value.effort.trim())))) {
+    return `The "orca.effort" field in ${AGENT_BACKEND_FILE} is not a valid reasoning effort.`;
+  }
+  if (value.bin !== undefined && value.bin !== null && (typeof value.bin !== 'string' || (value.bin.trim() !== '' && commandProblem(value.bin.trim()) !== null))) {
+    return `The "orca.bin" field in ${AGENT_BACKEND_FILE} is not a valid command.`;
+  }
+  if (value.environment !== undefined && value.environment !== null && (typeof value.environment !== 'string' || (value.environment.trim() !== '' && !isOrcaEnvironment(value.environment.trim())))) {
+    return `The "orca.environment" field in ${AGENT_BACKEND_FILE} must be a single-line selector up to 80 characters.`;
+  }
+  return null;
+};
 
 /** Reports a syntax or shape problem in an existing `agent-backend.json`, or null when missing or valid. */
 export const agentBackendConfigError = (profileDir: string): string | null => {
@@ -128,6 +186,11 @@ export const agentBackendConfigError = (profileDir: string): string | null => {
   if (value.agents !== undefined) {
     if (!Array.isArray(value.agents)) return `The "agents" field in ${AGENT_BACKEND_FILE} must be a list.`;
     if (value.agents.some((entry) => agentFrom(entry) === null)) return `One or more entries in ${AGENT_BACKEND_FILE} are missing a valid id or command, or have a \`cwd\` that isn't an absolute path.`;
+  }
+  if (value.orca !== undefined) {
+    if (!isRecord(value.orca)) return `The "orca" field in ${AGENT_BACKEND_FILE} must be an object.`;
+    const problem = orcaConfigProblem(value.orca);
+    if (problem) return problem;
   }
   return null;
 };
@@ -144,8 +207,43 @@ const readRawConfig = (profileDir: string): Record<string, unknown> => {
   return parsed;
 };
 
+const normalizeOrcaField = (
+  raw: unknown,
+  fallback: string | null | undefined,
+  check: (trimmed: string) => boolean,
+  error: string,
+): string | undefined => {
+  if (raw === undefined) return fallback ?? undefined;
+  if (raw === null) return undefined;
+  if (typeof raw !== 'string') throw new Error(error);
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (!check(trimmed)) throw new Error(error);
+  return trimmed;
+};
+
+export const normalizeOrcaChoice = (current: OrcaConfig | undefined, input: unknown): OrcaConfig | undefined => {
+  if (!isRecord(input)) throw new Error('Invalid Orca configuration.');
+  const agent = normalizeOrcaField(input.agent, current?.agent, isOrcaAgent, 'Pick a valid Orca agent ID.');
+  const model = normalizeOrcaField(input.model, current?.model, isModel, 'That isn’t a model name.');
+  const effort = normalizeOrcaField(input.effort, current?.effort, isOrcaEffort, 'Pick a valid reasoning effort.');
+  const bin = normalizeOrcaField(input.bin, current?.bin, (trimmed) => commandProblem(trimmed) === null, 'Invalid Orca command.');
+  const environment = normalizeOrcaField(input.environment, current?.environment, isOrcaEnvironment, 'Invalid Orca environment.');
+  const orca: OrcaConfig = {
+    ...(agent ? { agent } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(bin ? { bin } : {}),
+    ...(environment ? { environment } : {}),
+  };
+  return Object.keys(orca).length > 0 ? orca : undefined;
+};
+
 /** Saves the owner's choice, keeping the agents they added. */
-export const writeAgentBackend = (profileDir: string, choice: { backend: 't3' | 'acp'; agent?: string | null; model?: string | null }): AgentBackendSettings => {
+export const writeAgentBackend = (
+  profileDir: string,
+  choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string | null; orca?: OrcaConfig },
+): AgentBackendSettings => {
   const current = readAgentBackend(profileDir);
   if (choice.backend === 'acp' && !choice.agent) throw new Error('Pick an ACP agent.');
   const model = choice.model?.trim();
@@ -156,7 +254,11 @@ export const writeAgentBackend = (profileDir: string, choice: { backend: 't3' | 
   if (choice.backend === 'acp' && choice.agent && choice.model !== undefined) {
     if (model) models[choice.agent] = model; else delete models[choice.agent];
   }
-  const next = { ...raw, backend: choice.backend, agent: choice.backend === 'acp' ? choice.agent : current.agent, models };
+  const next: Record<string, unknown> = { ...raw, backend: choice.backend, agent: choice.backend === 'acp' ? choice.agent : current.agent, models };
+  if (choice.backend === 'orca' && choice.orca !== undefined) {
+    const orca = normalizeOrcaChoice(current.orca, choice.orca);
+    if (orca) next.orca = orca; else delete next.orca;
+  }
   writeFileAtomic(agentBackendPath(profileDir), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   return readAgentBackend(profileDir);
 };
@@ -346,7 +448,7 @@ export const agentChoices = (settings: AgentBackendSettings, path: string): AcpA
 
 /** Settings › Worker's agent backend card: the choice, every agent with whether it's installed, and the config file path. */
 export interface AgentBackendView {
-  backend: 't3' | 'acp';
+  backend: 't3' | 'acp' | 'orca';
   agent: string | null;
   agents: AcpAgentChoice[];
   models: Record<string, string>;
@@ -354,6 +456,16 @@ export interface AgentBackendView {
   configError: string | null;
   /** The profile's agent on Vercel, as Settings › Worker shows it: never a secret, only where it is kept. */
   eve: EveView | null;
+  orca: OrcaView;
+}
+
+export interface OrcaView {
+  installed: boolean;
+  bin: string | null;
+  agent: string | null;
+  model: string | null;
+  effort: string | null;
+  environment: string | null;
 }
 
 export interface EveView {
@@ -371,3 +483,43 @@ export const eveView = (eve: EveCloud | undefined): EveView | null => eve ? ({
   url: eve.url, host: eve.host, team: eve.team, secret: eve.bypass?.kind ?? null,
   check: eve.check ? { ...eve.check, sentence: eveSentence(eve.check.result, eve.host, eve.check.version) } : null,
 }) : null;
+
+const isExecutableFile = (file: string): boolean => {
+  try {
+    if (!statSync(file).isFile()) return false;
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const resolveOrcaBin = (command: string, path: string): string | null => {
+  if (isAbsolute(command)) return isExecutableFile(command) ? command : null;
+  if (command.includes('/')) return null;
+  for (const folder of path.split(delimiter)) {
+    // A relative entry would resolve against Serra's folder here and against the project's when spawned.
+    if (folder && isAbsolute(folder) && isExecutableFile(join(folder, command))) return join(folder, command);
+  }
+  return null;
+};
+
+/** Orca's state and saved choices for Settings and the CLI: whether `orca` is found, and what is configured. */
+export const orcaView = (
+  settings: AgentBackendSettings,
+  path: string,
+  options?: { env?: NodeJS.ProcessEnv; defaultBin?: string },
+): OrcaView => {
+  const configured = settings.orca?.bin?.trim();
+  const bin = configured
+    ? resolveOrcaBin(configured, path)
+    : findOrca(path, options?.env, options?.defaultBin);
+  return {
+    installed: bin !== null,
+    bin,
+    agent: settings.orca?.agent ?? null,
+    model: settings.orca?.model ?? null,
+    effort: settings.orca?.effort ?? null,
+    environment: settings.orca?.environment ?? null,
+  };
+};

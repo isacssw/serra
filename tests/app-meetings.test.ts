@@ -14,7 +14,7 @@ import type { MeetingRunOptions } from '../src/meeting-runs.ts';
 import { saveSourceTest, sourceStatuses, SOURCE_TEST_TTL_MS } from '../src/meeting-source-tests.ts';
 import { testedLine, testLabel } from '../app/renderer/screens/settings/meetings.logic.ts';
 import {
-  agentChoice, agentDraftChanged, agentMark, agentOptions, customAgents, parseCommandLine, savedAgentDraft, slugifyAgentId,
+  agentChoice, agentDraftChanged, agentMark, agentOptions, customAgents, emptyAgentDraft, parseCommandLine, savedAgentDraft, slugifyAgentId,
   validateCustomAgentForm,
 } from '../app/renderer/screens/settings/agent-backend.logic.ts';
 import { t3Providers } from '../src/t3-providers.ts';
@@ -219,7 +219,7 @@ test('adding an ACP agent shows its exact command in a native confirm first; can
   assert.equal(readAgentBackend(f.profileDir).custom.some((entry) => entry.id === 'other'), false);
 });
 
-test('agent picker: T3 first, built-in agents, then custom ones; marks by id; a draft saves only what changed', () => {
+test('agent picker: T3 first, Orca second, built-in agents, then custom ones; marks by id; a draft saves only what changed', () => {
   const agents = [
     { id: 'mine', name: 'Mine', command: 'mine acp', installed: true, custom: true },
     { id: 'claude', name: 'Claude Code', command: 'claude', installed: true, custom: false },
@@ -227,17 +227,144 @@ test('agent picker: T3 first, built-in agents, then custom ones; marks by id; a 
   ];
   assert.deepEqual(agentOptions(agents).map((option) => [option.value, option.detail, option.mark, option.disabled]), [
     ['t3', 'Default · any provider', 't3', false],
+    ['orca', 'Not installed', 'orca', true],
     ['acp:claude', 'ACP', 'claude', false],
     ['acp:gemini', 'Not installed', 'gemini', true],
     ['acp:mine', 'Custom · ACP', 'custom', false],
   ]);
   assert.equal(agentMark('claudeAgent'), 'claude');
+  assert.equal(agentMark('orca'), 'orca');
   assert.equal(agentMark('somethingElse'), 'custom');
   const saved = savedAgentDraft({ backend: 'acp', agent: 'claude', models: { claude: 'opus' } });
-  assert.deepEqual(saved, { choice: 'acp:claude', model: 'opus' });
-  assert.equal(agentDraftChanged(saved, { choice: 'acp:claude', model: ' opus ' }), false);
-  assert.equal(agentDraftChanged(saved, { choice: 'acp:claude', model: '' }), true);
-  assert.equal(agentDraftChanged(saved, { choice: 't3', model: '' }), true);
-  assert.deepEqual(agentChoice({ choice: 'acp:claude', model: ' sonnet ' }), { backend: 'acp', agent: 'claude', model: 'sonnet' });
-  assert.deepEqual(agentChoice({ choice: 't3', model: 'x' }), { backend: 't3' });
+  assert.deepEqual(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: 'opus' });
+  assert.equal(agentDraftChanged(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: ' opus ' }), false);
+  assert.equal(agentDraftChanged(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: '' }), true);
+  assert.equal(agentDraftChanged(saved, emptyAgentDraft()), true);
+  assert.deepEqual(agentChoice({ ...emptyAgentDraft(), choice: 'acp:claude', model: ' sonnet ' }), { backend: 'acp', agent: 'claude', model: 'sonnet' });
+  assert.deepEqual(agentChoice({ ...emptyAgentDraft(), choice: 't3', model: 'x' }), { backend: 't3' });
+});
+
+test('setAgentBackend with orca validates binary, older-release guard, and config; orcaStatus probes runtime and handles errors', async (t) => {
+  const f = setup(t);
+  const binDir = join(f.root, 'orca-bin');
+  mkdirSync(binDir);
+  const missingDefault = join(f.root, 'missing-orca-bundle');
+  let pushes = 0;
+  const ctxWithPush: AppContext = { ...f.context, push: (channel) => { if (channel === 'profiles') pushes += 1; } };
+
+  // When Orca is not installed, setAgentBackend refuses and orcaStatus reports installed: false.
+  const missingHandlers = meetingsHandlers(engineContext(ctxWithPush), {
+    searchPath: async () => binDir,
+    orcaDefaultBin: missingDefault,
+  });
+  await assert.rejects(
+    async () => missingHandlers.setAgentBackend({ backend: 'orca' }),
+    /Orca isn’t installed on this Mac\./,
+  );
+  assert.deepEqual(await missingHandlers.orcaStatus(), {
+    installed: false,
+    running: false,
+    reachable: false,
+    version: null,
+    agents: [],
+  });
+  assert.deepEqual(await missingHandlers.orcaModels(), []);
+
+  // Install executable `orca` on searchPath.
+  const orcaBin = join(binDir, 'orca');
+  writeFileSync(orcaBin, '#!/bin/sh\n', { mode: 0o755 });
+
+  // Older bot release without src/agent/orca.ts blocks switching to Orca.
+  const oldRelease = join(f.profileDir, 'releases/alpha-12');
+  mkdirSync(join(oldRelease, 'src/agent'), { recursive: true });
+  writeFileSync(join(f.profileDir, 'active.json'), JSON.stringify({ version: 1, release: oldRelease }));
+  await assert.rejects(
+    async () => missingHandlers.setAgentBackend({ backend: 'orca' }),
+    /Update the bot first: it runs an older Serra without Orca/,
+  );
+  writeFileSync(join(oldRelease, 'src/agent/orca.ts'), '');
+
+  // Invalid Orca config is rejected before saving.
+  await assert.rejects(
+    async () => missingHandlers.setAgentBackend({ backend: 'orca', orca: { agent: '--bad' } }),
+    /Pick a valid Orca agent ID/,
+  );
+
+  let failRuntime = false;
+  let badModels = false;
+  const liveHandlers = meetingsHandlers(engineContext(ctxWithPush), {
+    searchPath: async () => binDir,
+    orcaDefaultBin: missingDefault,
+    orcaExec: async (_cmd, args) => {
+      if (failRuntime) throw new Error('connect ECONNREFUSED');
+      if (args[0] === 'status') {
+        return JSON.stringify({ id: '1', ok: true, result: { app: { running: true }, runtime: { reachable: true, state: 'ready', appVersion: '1.4.278' } } });
+      }
+      if (args[0] === 'agent' && args[1] === 'installed') {
+        return JSON.stringify({
+          id: '1',
+          ok: true,
+          result: { agents: [{ id: 'claude', name: 'Claude', default: true }, { id: 'codex', name: 'Codex', default: false }] },
+        });
+      }
+      if (args[0] === 'agent' && args[1] === 'models') {
+        if (badModels) return JSON.stringify({ id: '1', ok: true, result: { models: 'nope' } });
+        const agent = args[args.indexOf('--agent') + 1];
+        return JSON.stringify({
+          id: '1',
+          ok: true,
+          result: { models: agent === 'codex' ? [{ id: 'gpt-5' }] : [{ id: 'claude-sonnet-4-5' }, { id: 'claude-opus-4-1' }] },
+        });
+      }
+      throw new Error(`unexpected Orca call: ${args.join(' ')}`);
+    },
+  });
+
+  const saved = await liveHandlers.setAgentBackend({
+    backend: 'orca',
+    orca: { agent: 'claude', model: 'claude-sonnet-4-5', effort: 'high' },
+  });
+  assert.equal(saved.backend, 'orca');
+  assert.equal(saved.orca.installed, true);
+  assert.equal(saved.orca.agent, 'claude');
+  assert.equal(saved.orca.model, 'claude-sonnet-4-5');
+  assert.equal(saved.orca.effort, 'high');
+  assert.equal(pushes, 1);
+
+  // The binary is file-only: a renderer or paired gateway client can't point Serra at an arbitrary executable.
+  const attacker = join(f.root, 'evil-orca');
+  writeFileSync(attacker, '#!/bin/sh\n', { mode: 0o755 });
+  const guarded = await liveHandlers.setAgentBackend({ backend: 'orca', orca: { bin: attacker } });
+  assert.notEqual(guarded.orca.bin, attacker);
+  assert.equal(guarded.orca.bin, orcaBin);
+  assert.notEqual(readAgentBackend(f.profileDir).orca?.bin, attacker);
+
+  assert.deepEqual(await liveHandlers.orcaStatus(), {
+    installed: true,
+    running: true,
+    reachable: true,
+    version: '1.4.278',
+    agents: [
+      { id: 'claude', name: 'Claude', default: true },
+      { id: 'codex', name: 'Codex', default: false },
+    ],
+  });
+
+  // The Model picker's catalog: the saved agent by default, or the agent the window names; bad shapes answer [].
+  assert.deepEqual(await liveHandlers.orcaModels(), [{ id: 'claude-sonnet-4-5' }, { id: 'claude-opus-4-1' }]);
+  assert.deepEqual(await liveHandlers.orcaModels('codex'), [{ id: 'gpt-5' }]);
+  badModels = true;
+  assert.deepEqual(await liveHandlers.orcaModels(), []);
+  badModels = false;
+
+  failRuntime = true;
+  const offlineStatus = await liveHandlers.orcaStatus();
+  assert.equal(offlineStatus.installed, true);
+  assert.equal(offlineStatus.running, false);
+  assert.equal(offlineStatus.reachable, false);
+  assert.equal(offlineStatus.version, null);
+  assert.deepEqual(offlineStatus.agents, []);
+  assert.match(offlineStatus.error ?? '', /Orca isn't running/);
+  // A closed Orca leaves the screen's typed model fallback in place.
+  assert.deepEqual(await liveHandlers.orcaModels(), []);
 });

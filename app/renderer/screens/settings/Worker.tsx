@@ -1,11 +1,12 @@
-// Worker (APP-14): the agent new work runs on (T3 or an ACP agent), its provider and model, how task branches are
+// Worker (APP-14): the agent new work runs on (T3, Orca or an ACP agent), its provider and model, how task branches are
 // named (with a live example), and, under Advanced, the t3 command and the developer checkout Updates builds from.
 import { useEffect, useRef, useState } from 'react';
 import type { Profile } from '../../../../src/contracts.ts';
+import type { OrcaRuntimeStatus } from '../../../../src/api.ts';
 import type { T3Providers } from '../../../../src/t3-providers.ts';
 import { serra } from '../../bridge.ts';
 import { Input, Select } from '../../ui/index.ts';
-import { agentMark } from './agent-backend.logic.ts';
+import { agentMark, orcaEffortOptions, orcaModelDescription, orcaModelOptions } from './agent-backend.logic.ts';
 import { AddAgentCard, AgentGlyph, AgentPicker, ConfigFileButton, useAgentBackend, type AgentBackend } from './AgentBackend.tsx';
 import { ConnectEveCard, EveStatus } from './EveAgent.tsx';
 import { EVE_CLOUD_ID } from '../../setup/eve.logic.ts';
@@ -44,21 +45,105 @@ const providerOptions = (list: T3Providers, current: string) => {
   return options;
 };
 
-/** Provider and model in one row: T3's when T3 runs jobs, else the ACP agent's model. */
+/** Orca's inner agent picker: Orca's default, then each installed inner agent. Preserves an already-saved agent ID. */
+const orcaAgentOptions = (agents: OrcaRuntimeStatus['agents'], current: string) => {
+  const defaultAgent = agents.find((agent) => agent.default);
+  const options: { value: string; label: string; icon: ReturnType<typeof AgentGlyph>; detail?: string }[] = [
+    {
+      value: '',
+      label: defaultAgent ? `Orca default (${defaultAgent.name})` : 'Orca default',
+      icon: <AgentGlyph mark="orca" size={14} />,
+    },
+    ...agents.map((agent) => ({
+      value: agent.id,
+      label: agent.name,
+      icon: <AgentGlyph mark={agentMark(agent.id)} size={14} />,
+    })),
+  ];
+  if (current && !agents.some((agent) => agent.id === current)) {
+    options.push({ value: current, label: current, icon: <AgentGlyph mark={agentMark(current)} size={14} />, detail: 'Saved' });
+  }
+  return options;
+};
+
+/** Provider and model: T3's when T3 runs jobs, Orca's inner agent/model/effort when Orca runs jobs, else the ACP agent's model. */
 const ModelSection = ({ backend, profile, state }: { backend: AgentBackend; profile: Profile; state: SettingsState }) => {
   const editor = useSectionForm(workerForm, profile, state);
   const providers = useT3Providers();
-  const acp = backend.draft.choice !== 't3';
-  const agentName = acp ? backend.view?.agents.find((agent) => `acp:${agent.id}` === backend.draft.choice)?.name : undefined;
+  const isOrca = backend.draft.choice === 'orca';
+  const isAcp = backend.draft.choice.startsWith('acp:');
+  const isT3 = backend.draft.choice === 't3';
+  const agentName = isAcp ? backend.view?.agents.find((agent) => `acp:${agent.id}` === backend.draft.choice)?.name : undefined;
   // eve on Vercel has no model choice over ACP: its deployment picks the model.
   if (backend.draft.choice === `acp:${EVE_CLOUD_ID}`) return null;
+  const orcaAgents = backend.orcaStatus?.agents ?? [];
+  const hasOrcaModel = backend.draft.orcaModel.trim().length > 0;
   return (
     <SettingsSection
       title="Model"
       // The profile needs a model once a provider is picked (src/config.ts), so only "both empty" means T3's default.
-      description={acp ? 'Empty uses the agent’s default.' : editor.values.provider ? 'A provider needs a model.' : workerForm.description}
+      description={isOrca
+        ? orcaModelDescription(backend.orcaStatus, backend.orcaLoading)
+        : isAcp
+          ? 'Empty uses the agent’s default.'
+          : isT3 && editor.values.provider
+            ? 'A provider needs a model.'
+            : workerForm.description}
     >
-      {acp ? (
+      {isOrca ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {orcaAgents.length > 0
+            ? (
+              <Select
+                id="worker-orca-agent"
+                label="Agent"
+                value={backend.draft.orcaAgent}
+                options={orcaAgentOptions(orcaAgents, backend.draft.orcaAgent)}
+                onChange={(agent) => backend.setOrcaAgent(agent)}
+              />
+            )
+            : (
+              <Input
+                label="Agent"
+                placeholder="Default (e.g. cursor)"
+                spellCheck={false}
+                inputClassName="font-mono placeholder:font-sans"
+                value={backend.draft.orcaAgent}
+                onChange={(event) => backend.setOrcaAgent(event.target.value)}
+              />
+            )}
+          {backend.orcaModels.length > 0
+            ? (
+              <Select
+                id="worker-orca-model"
+                label="Model"
+                value={backend.draft.orcaModel}
+                options={orcaModelOptions(backend.orcaModels, backend.draft.orcaModel)}
+                hint={backend.orcaModelsLoading ? 'Refreshing Orca’s models…' : undefined}
+                onChange={(model) => backend.setOrcaModel(model)}
+              />
+            )
+            : (
+              <Input
+                label="Model"
+                placeholder="Default"
+                spellCheck={false}
+                hint={backend.orcaModelsLoading ? 'Asking Orca for its models…' : undefined}
+                value={backend.draft.orcaModel}
+                onChange={(event) => backend.setOrcaModel(event.target.value)}
+              />
+            )}
+          <Select
+            id="worker-orca-effort"
+            label="Effort"
+            disabled={!hasOrcaModel}
+            value={hasOrcaModel ? backend.draft.orcaEffort : ''}
+            options={orcaEffortOptions(backend.draft.orcaEffort)}
+            hint={hasOrcaModel ? undefined : 'Set a model to pick effort.'}
+            onChange={(effort) => backend.setOrcaEffort(effort)}
+          />
+        </div>
+      ) : isAcp ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <Input
             label={`${agentName ?? 'Agent'} model`}
@@ -133,12 +218,15 @@ const BranchSection = ({ profile, state }: { profile: Profile; state: SettingsSt
 /** The page's sections. The agent draft lives here, inside the page, so it reaches the page's save bar. */
 const WorkerSections = ({ profile, state }: { profile: Profile; state: SettingsState }) => {
   const backend = useAgentBackend();
+  const isAcp = backend.draft.choice.startsWith('acp:');
+  const isOrca = backend.draft.choice === 'orca';
   return (
     <>
       <SettingsSection title="Agent" description="Runs every new job.">
         <AgentPicker backend={backend}><AddAgentCard backend={backend} /><ConnectEveCard backend={backend} /></AgentPicker>
         <EveStatus backend={backend} />
-        {backend.draft.choice !== 't3' && <p className="text-xs text-faint">ACP agents can't be steered mid-turn.</p>}
+        {isAcp && <p className="text-xs text-faint">ACP agents can't be steered mid-turn.</p>}
+        {isOrca && <p className="text-xs text-faint">Orca runs queue follow-ups until the turn finishes.</p>}
       </SettingsSection>
       <ModelSection backend={backend} profile={profile} state={state} />
       <BranchSection profile={profile} state={state} />

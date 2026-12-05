@@ -12,9 +12,12 @@ import { acpChat } from '../src/agent/runs-view.ts';
 import { listJobs } from '../src/jobs.ts';
 import {
   addCustomAcpAgent, agentBackendConfigError, agentChoices, ensureAgentBackendFile, KNOWN_ACP_AGENTS, launchFor,
-  readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AcpAgent,
+  orcaView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AcpAgent, type OrcaConfig, type OrcaView,
 } from '../src/agent/acp-agents.ts';
+import { createOrcaBackend } from '../src/agent/orca.ts';
 import { agentEnv, agentRunsDir, createBackendPool } from '../src/agent/pool.ts';
+import { chosenAcpAgent, chosenBackend } from '../src/agent/select.ts';
+import { needsNewerBot, rollbackPauses } from '../src/older-release.ts';
 import { followAgentBackend } from '../app/main/agent-backend-watch.ts';
 import { createMeetingRuns } from '../src/meeting-runs.ts';
 import { pollUntilSettled, worktreeRun, type AgentBackend, type RunDetail, type WaitOptions } from '../src/agent/backend.ts';
@@ -1012,4 +1015,262 @@ test('an ACP agent never gets the daemon\'s whole environment: without a login s
   // With the owner's login shell, the agent gets that shell's environment, as T3 gives its providers.
   const login = await agentEnv(async () => ({ env: { HOME: '/Users/you', EDITOR: 'vi' }, path: '/usr/bin' }), source);
   assert.deepEqual(login, { HOME: '/Users/you', EDITOR: 'vi', PATH: '/usr/bin' });
+});
+
+test('Orca backend config: readAgentBackend, writeAgentBackend, configError, and rollback-safe persistence', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'serra-orca-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // Default T3 shape omits `orca` when absent or empty.
+  assert.deepEqual(readAgentBackend(dir), { backend: 't3', agent: null, custom: [], models: {} });
+  assert.deepEqual(writeAgentBackend(dir, { backend: 'orca' }), { backend: 'orca', agent: null, custom: [], models: {} });
+  assert.equal('orca' in readAgentBackend(dir), false, 'empty orca config is omitted');
+
+  // Seed custom ACP agent and model, then switch to Orca with all fields configured.
+  addCustomAcpAgent(dir, { name: 'Harness', command: 'harness', args: ['acp'] });
+  writeAgentBackend(dir, { backend: 'acp', agent: 'harness', model: 'sonnet-4' });
+
+  const fullOrca: OrcaConfig = {
+    agent: ' cursor ',
+    model: ' gpt-5 ',
+    effort: ' high ',
+    bin: ' /Users/you/bin/orca ',
+    environment: ' remote-mac ',
+  };
+  const saved = writeAgentBackend(dir, { backend: 'orca', orca: fullOrca });
+  assert.equal(saved.backend, 'orca');
+  assert.equal(saved.agent, 'harness', 'previous ACP agent id is preserved');
+  assert.equal(saved.models.harness, 'sonnet-4', 'ACP models are preserved');
+  assert.equal(saved.custom.length, 1, 'custom ACP agents are preserved');
+  assert.deepEqual(saved.orca, {
+    agent: 'cursor',
+    model: 'gpt-5',
+    effort: 'high',
+    bin: '/Users/you/bin/orca',
+    environment: 'remote-mac',
+  });
+
+  // Partial update merges onto existing Orca fields; null or empty string clears individual fields.
+  const updated = writeAgentBackend(dir, { backend: 'orca', orca: { model: 'claude-sonnet-4-5', effort: null, environment: '' } });
+  assert.deepEqual(updated.orca, {
+    agent: 'cursor',
+    model: 'claude-sonnet-4-5',
+    bin: '/Users/you/bin/orca',
+  });
+
+  // Switching to T3 or ACP preserves `orca`, and switching back without `choice.orca` keeps it.
+  assert.equal(writeAgentBackend(dir, { backend: 't3' }).backend, 't3');
+  assert.deepEqual(readAgentBackend(dir).orca, updated.orca);
+  assert.equal(writeAgentBackend(dir, { backend: 'acp', agent: 'harness' }).backend, 'acp');
+  assert.deepEqual(readAgentBackend(dir).orca, updated.orca);
+  const restored = writeAgentBackend(dir, { backend: 'orca' });
+  assert.equal(restored.backend, 'orca');
+  assert.deepEqual(restored.orca, updated.orca);
+
+  // Clearing every Orca field omits `orca` from AgentBackendSettings again.
+  const cleared = writeAgentBackend(dir, {
+    backend: 'orca',
+    orca: { agent: null, model: null, effort: null, bin: null, environment: null },
+  });
+  assert.equal(cleared.backend, 'orca');
+  assert.equal('orca' in cleared, false);
+
+  // Validation rejects invalid Orca fields with plain sentences.
+  assert.throws(() => writeAgentBackend(dir, { backend: 'orca', orca: { agent: 'bad id!' } }), /Pick a valid Orca agent ID/);
+  assert.throws(() => writeAgentBackend(dir, { backend: 'orca', orca: { agent: '--flag' } }), /Pick a valid Orca agent ID/);
+  assert.throws(() => writeAgentBackend(dir, { backend: 'orca', orca: { model: '--bad' } }), /That isn’t a model name/);
+  assert.throws(() => writeAgentBackend(dir, { backend: 'orca', orca: { effort: 'very high!' } }), /reasoning effort/);
+  assert.throws(() => writeAgentBackend(dir, { backend: 'orca', orca: { bin: 'relative/orca' } }), /Invalid Orca command/);
+  assert.throws(() => writeAgentBackend(dir, { backend: 'orca', orca: { bin: '--flag' } }), /Invalid Orca command/);
+  assert.throws(() => writeAgentBackend(dir, { backend: 'orca', orca: { environment: 'two\nlines' } }), /Invalid Orca environment/);
+  assert.throws(() => writeAgentBackend(dir, { backend: 'orca', orca: { environment: 'x'.repeat(81) } }), /Invalid Orca environment/);
+
+  // Hand-edited invalid `orca` in agent-backend.json reports configError without crashing readAgentBackend.
+  const file = join(dir, 'agent-backend.json');
+  writeFileSync(file, JSON.stringify({ backend: 'orca', orca: 'cursor' }));
+  assert.match(agentBackendConfigError(dir) ?? '', /"orca" field.*must be an object/);
+  assert.equal(readAgentBackend(dir).backend, 'orca');
+  assert.equal(readAgentBackend(dir).orca, undefined);
+
+  writeFileSync(file, JSON.stringify({ backend: 'orca', orca: [] }));
+  assert.match(agentBackendConfigError(dir) ?? '', /"orca" field.*must be an object/);
+
+  writeFileSync(file, JSON.stringify({ backend: 'orca', orca: { agent: 'cursor', bin: 'relative/orca' } }));
+  assert.match(agentBackendConfigError(dir) ?? '', /orca\.bin/);
+  assert.deepEqual(readAgentBackend(dir).orca, { agent: 'cursor' });
+});
+
+test('orcaView resolves Orca binary from custom bin, ORCA_BIN, PATH, or default bundle path and surfaces configured fields', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'serra-orca-view-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const binDir = join(dir, 'bin');
+  const emptyDir = join(dir, 'empty');
+  mkdirSync(binDir);
+  mkdirSync(emptyDir);
+  const pathOrca = join(binDir, 'orca');
+  const customOrca = join(dir, 'custom-orca');
+  const bundleOrca = join(dir, 'bundle-orca');
+  const missingDefault = join(dir, 'missing-bundle');
+  writeFileSync(pathOrca, '#!/bin/sh\n', { mode: 0o755 });
+  writeFileSync(customOrca, '#!/bin/sh\n', { mode: 0o755 });
+  writeFileSync(bundleOrca, '#!/bin/sh\n', { mode: 0o755 });
+
+  const unconfigured = readAgentBackend(dir);
+  const notInstalled: OrcaView = orcaView(unconfigured, emptyDir, { env: {}, defaultBin: missingDefault });
+  assert.deepEqual(notInstalled, {
+    installed: false,
+    bin: null,
+    agent: null,
+    model: null,
+    effort: null,
+    environment: null,
+  });
+
+  // Found on PATH, or via default bundle path when not on PATH.
+  assert.equal(orcaView(unconfigured, binDir, { env: {}, defaultBin: missingDefault }).bin, pathOrca);
+  assert.equal(orcaView(unconfigured, emptyDir, { env: {}, defaultBin: bundleOrca }).bin, bundleOrca);
+
+  // Configured fields and custom `bin` take precedence; a missing custom `bin` reports installed: false.
+  const withCustom = writeAgentBackend(dir, {
+    backend: 'orca',
+    orca: { agent: 'cursor', model: 'gpt-5', effort: 'medium', bin: customOrca, environment: 'studio' },
+  });
+  assert.deepEqual(orcaView(withCustom, binDir, { env: {}, defaultBin: bundleOrca }), {
+    installed: true,
+    bin: customOrca,
+    agent: 'cursor',
+    model: 'gpt-5',
+    effort: 'medium',
+    environment: 'studio',
+  });
+
+  const withMissingCustom = writeAgentBackend(dir, {
+    backend: 'orca',
+    orca: { bin: join(dir, 'does-not-exist') },
+  });
+  const missingCustomView = orcaView(withMissingCustom, binDir, { env: {}, defaultBin: bundleOrca });
+  assert.equal(missingCustomView.installed, false);
+  assert.equal(missingCustomView.bin, null);
+});
+
+test('backend pool routes Orca keys, hot-reloads Orca config edits, and keeps existing T3/ACP/Orca jobs on their backend', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'serra-pool-orca-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const t3Fake = createFakeT3();
+  const t3 = createT3Backend({ bin: '/Users/you/.t3/bin/t3', cli: t3Fake.t3, session: fakeSession([]) });
+
+  let acpCalls = 0;
+  const acpStub = (options: Parameters<typeof createAcpBackend>[0]): AgentBackend => {
+    acpCalls += 1;
+    return {
+      id: 'acp', key: `acp:${options.agent.id}`, label: options.agent.name,
+      capabilities: { steer: false, worktrees: false, persistentRuns: true, transcriptLink: false, readOnly: true, toolResults: true },
+      start: async () => 'acp-thread-1', send: async () => {}, interrupt: async () => {},
+      read: async () => ({ thread: { threadId: 'acp-thread-1', link: '', status: 'idle', latestRunId: 'r1', activeRunId: null }, messages: [] }),
+      wait: async () => { throw new Error('unused'); }, list: async () => [], settle: async () => {}, close: async () => {},
+    };
+  };
+
+  const orcaMade: { options: Parameters<typeof createOrcaBackend>[0]; closed: boolean }[] = [];
+  const orcaStub = (options: Parameters<typeof createOrcaBackend>[0] = {}): AgentBackend => {
+    const entry = { options, closed: false };
+    orcaMade.push(entry);
+    const base = createOrcaBackend(options);
+    return { ...base, close: async () => { entry.closed = true; await base.close(); } };
+  };
+
+  const pool = createBackendPool({
+    profileDir: dir,
+    t3,
+    orcaBin: '/Users/you/default/orca',
+    makeAcp: acpStub,
+    makeOrca: orcaStub,
+  });
+  t.after(() => pool.close());
+
+  // Starts on T3; ACP agent routes to ACP.
+  assert.equal(pool.current().key, 't3');
+  addCustomAcpAgent(dir, { name: 'Harness', command: 'harness', args: ['acp'] });
+  writeAgentBackend(dir, { backend: 'acp', agent: 'harness' });
+  assert.equal(pool.current().key, 'acp:harness');
+  assert.equal(acpCalls, 1);
+
+  // Switch to Orca without a specific agent -> `orca` key.
+  writeAgentBackend(dir, { backend: 'orca' });
+  const defaultOrca = pool.current();
+  assert.equal(defaultOrca.id, 'orca');
+  assert.equal(defaultOrca.key, 'orca');
+  assert.equal(orcaMade.length, 1);
+  assert.deepEqual(orcaMade[0]!.options, { bin: '/Users/you/default/orca' });
+  assert.equal(pool.current(), defaultOrca, 'unchanged setup reuses cached Orca backend');
+  assert.equal(acpCalls, 1, 'Orca never routes through makeAcp');
+
+  // Direct `get('orca:cursor')` routes to Orca with agent 'cursor', never ACP.
+  const cursorOrca = pool.get('orca:cursor');
+  assert.equal(cursorOrca.id, 'orca');
+  assert.equal(cursorOrca.key, 'orca:cursor');
+  assert.equal(cursorOrca.label, 'Orca (Cursor)');
+  assert.equal(orcaMade.length, 2);
+  assert.deepEqual(orcaMade[1]!.options, { bin: '/Users/you/default/orca', agent: 'cursor' });
+
+  // Editing agent-backend.json updates the next current() instance without restarting Serra, and closes the replaced one.
+  writeAgentBackend(dir, {
+    backend: 'orca',
+    orca: { agent: 'cursor', model: 'gpt-5', effort: 'high', bin: '/Users/you/custom/orca', environment: 'remote-1' },
+  });
+  const updatedCursor = pool.current();
+  assert.notEqual(updatedCursor, cursorOrca, 'setup edit produces a new Orca backend instance');
+  assert.equal(orcaMade[1]!.closed, true, 'previous Orca instance for orca:cursor was closed');
+  assert.equal(updatedCursor.key, 'orca:cursor');
+  assert.deepEqual(orcaMade[2]!.options, {
+    bin: '/Users/you/custom/orca',
+    agent: 'cursor',
+    model: 'gpt-5',
+    effort: 'high',
+    environment: 'remote-1',
+  });
+
+  // Existing T3 and ACP jobs still route to their original backends while Orca is active; existing Orca jobs stay on Orca after switching back to T3.
+  assert.equal(pool.get('t3'), t3);
+  assert.equal(pool.get('acp:harness').key, 'acp:harness');
+  assert.equal(acpCalls, 1);
+  writeAgentBackend(dir, { backend: 't3' });
+  assert.equal(pool.current().key, 't3');
+  assert.equal(pool.get('orca:cursor').key, 'orca:cursor');
+
+  // Unrecognized backend keys throw a plain sentence.
+  assert.throws(() => pool.get('mystery'), /^Error: This thread runs on mystery, which this Serra doesn't recognize\.$/);
+  assert.throws(() => pool.get('orca:'), /^Error: This thread runs on orca:, which this Serra doesn't recognize\.$/);
+
+  await pool.close();
+  assert.equal(orcaMade.every((entry) => entry.closed), true, 'pool.close() closes cached Orca backends');
+});
+
+test('chosenBackend falls back to T3 when backend is orca, and older-release guards detect missing agent/orca.ts', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'serra-orca-select-release-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  writeAgentBackend(dir, { backend: 'orca', orca: { agent: 'claude', model: 'sonnet' } });
+  assert.equal(chosenAcpAgent(dir), null);
+  const shortRun = chosenBackend(dir, { t3Bin: '/Users/you/.t3/bin/t3' });
+  assert.equal(shortRun.id, 't3');
+  assert.equal(shortRun.key, 't3');
+
+  // No installed release yet -> needsNewerBot allows Orca.
+  assert.doesNotThrow(() => needsNewerBot(dir, 'orca'));
+
+  // Release without src/agent/orca.ts -> needsNewerBot refuses and rollbackPauses warns.
+  const oldRelease = join(dir, 'releases/alpha-12');
+  mkdirSync(join(oldRelease, 'src/agent'), { recursive: true });
+  writeFileSync(join(dir, 'active.json'), JSON.stringify({ version: 1, release: oldRelease, label: 'dev.serra.friday', appVersion: '0.1.0-alpha.12' }));
+  assert.throws(
+    () => needsNewerBot(dir, 'orca'),
+    /^Error: Update the bot first: it runs an older Serra without Orca\. It updates once no job is running, or press Update now in Settings › Updates\.$/,
+  );
+  assert.deepEqual(rollbackPauses(dir, oldRelease), ['Jobs on Orca won’t run until the bot is updated again.']);
+
+  // Once src/agent/orca.ts is present in the release, both pass cleanly.
+  writeFileSync(join(oldRelease, 'src/agent/orca.ts'), '');
+  assert.doesNotThrow(() => needsNewerBot(dir, 'orca'));
+  assert.deepEqual(rollbackPauses(dir, oldRelease), []);
 });

@@ -12,6 +12,7 @@ import { stoppedStatusSource } from '../src/status-source.ts';
 import { linkButtons, rowIcon } from '../app/renderer/screens/jobs.logic.ts';
 import { canStart, MAX_REQUEST, requestProblem, startedText } from '../app/renderer/screens/newTask.logic.ts';
 import { slackChat } from './fakes/chat.ts';
+import { writeAgentBackend } from '../src/agent/acp-agents.ts';
 import { createBot } from '../src/bot.ts';
 import { cleanupWorktrees } from '../src/cleanup.ts';
 import { loadConfig } from '../src/config.ts';
@@ -317,4 +318,67 @@ test('after a rollback moved a T3 task to another thread, the task follows that 
     { ...base, threadId: 'session-1', backend: 'acp:claude' },
   ]));
   assert.deepEqual(readTasks(profileDir).map((task) => task.threadId), ['new', 'session-1']);
+});
+
+test('tasksHandlers starts tasks and interviews out-of-process via Orca when backend is orca, recording orca:<agent> or orca', async (t) => {
+  const { profileDir } = fixture(t);
+  const binDir = mkdtempSync(join(tmpdir(), 'serra-orca-tasks-bin-'));
+  t.after(() => rmSync(binDir, { recursive: true, force: true }));
+  const orcaBin = join(binDir, 'orca');
+  writeFileSync(orcaBin, '#!/bin/sh\n', { mode: 0o755 });
+
+  writeAgentBackend(profileDir, {
+    backend: 'orca',
+    orca: { bin: orcaBin, agent: 'claude', model: 'claude-sonnet-4-5', effort: 'high' },
+  });
+
+  const orcaCalls: string[][] = [];
+  let seq = 0;
+  const handlers = tasksHandlers(
+    engineContext(context(profileDir)),
+    {
+      fetchBase: noFetch,
+      now: () => NOW,
+      searchPath: async () => binDir,
+      orcaExec: async (_cmd, args) => {
+        orcaCalls.push(args);
+        const [sub, action] = args;
+        if (sub === 'repo' && action === 'list') return JSON.stringify({ id: '1', ok: true, result: { repos: [{ id: 'repo-1', path: '/Users/you/project', displayName: 'project', kind: 'git' }] } });
+        if (sub === 'worktree' && action === 'create') {
+          seq += 1;
+          return JSON.stringify({ id: '1', ok: true, result: { worktree: { id: `wt-${seq}` }, launch: { outcome: { kind: 'chat', sessionId: `orca-sess-${seq}` } } } });
+        }
+        if (sub === 'chat' && action === 'rename') return JSON.stringify({ id: '1', ok: true, result: {} });
+        if (sub === 'agent' && action === 'show') {
+          return JSON.stringify({ id: '1', ok: true, result: { orcaSessionId: `orca_session_id:${args[2]}`, kind: 'chat', place: { agent: 'claude', state: 'working', worktreeId: 'wt-1', workspace: '/Users/you/orca/workspaces/wt-1', repo: 'repo-1', title: 'Friday: task', lastAssistantMessage: null, updatedAt: NOW.toISOString() } } });
+        }
+        if (sub === 'agent' && action === 'read') {
+          return JSON.stringify({ id: '1', ok: true, result: { orcaSessionId: `orca_session_id:${args[2]}`, kind: 'chat', agent: 'claude', entries: [], limited: false, state: 'working' } });
+        }
+        if (sub === 'agent' && action === 'installed') {
+          return JSON.stringify({ id: '1', ok: true, result: { agents: [{ id: 'codex', name: 'Codex', default: true }] } });
+        }
+        throw new Error(`unexpected Orca call: ${args.join(' ')}`);
+      },
+    },
+    { run: async () => assert.fail('Orca tasks must not route through daemon.run') },
+  );
+
+  const started = await handlers.start('Implement Orca tasks');
+  assert.equal(started.threadId, 'orca-sess-1');
+  assert.equal(started.backend, 'orca:claude');
+  const createCall = orcaCalls.find((args) => args[0] === 'worktree' && args[1] === 'create');
+  assert.ok(createCall?.includes('--agent') && createCall.includes('claude'));
+  assert.ok(createCall?.includes('--model') && createCall.includes('claude-sonnet-4-5'));
+  assert.ok(createCall?.includes('--effort') && createCall.includes('high'));
+
+  // Without an inner agent configured, records `backend: 'orca'`.
+  writeAgentBackend(profileDir, { backend: 'orca', orca: { bin: orcaBin, agent: null } });
+  const interview = await handlers.startInterview();
+  assert.equal(interview.threadId, 'orca-sess-2');
+  assert.equal(interview.backend, 'orca');
+  assert.deepEqual(readTasks(profileDir).map((task) => [task.threadId, task.backend]), [
+    ['orca-sess-1', 'orca:claude'],
+    ['orca-sess-2', 'orca'],
+  ]);
 });

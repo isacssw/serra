@@ -42,7 +42,7 @@ Settings › Meetings › Sources shows which T3 provider and model meeting runs
 
 ## How it's read
 
-By default meeting runs go through T3, and Serra never starts Claude Code, Codex or any other provider itself. Reading a link and picking out decisions are each **one T3 thread**, on the provider and model you picked, so it works with any provider T3 has (Claude, Codex, Cursor, Antigravity and the others).
+By default meeting runs go through T3, and Serra never starts Claude Code, Codex or any other provider itself. Reading a link and picking out decisions are each **one T3 thread**, on the provider and model you picked, so it works with any provider T3 has (Claude, Codex, Cursor, Antigravity and the others). Profiles set to **Orca** also run meetings and the weekly review on T3, since Orca's CLI doesn't expose read-only mode or raw tool results yet.
 
 **Or an ACP agent.** Settings › Worker › **Agent** can run meeting runs (and everything else, see [agent-backends.md](agent-backends.md)) on an agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) instead: Claude Code, Codex, OpenCode (`opencode acp`) or Gemini CLI (`gemini --acp`). Serra ships the ACP adapters for Claude Code and Codex and runs them itself, on your own `claude` or `codex` command and its login (as T3 does), so you only need that CLI installed and signed in. OpenCode and Gemini CLI can be picked when their command is on your PATH. Serra installs nothing. The agent uses its own login, and the model you pick for it (else its own default). With an ACP agent:
 

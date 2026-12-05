@@ -1,7 +1,9 @@
 // New task (APP-25) and the knowledge interview (APP-26), on src/tasks.ts. Handlers only check what the window sent and call the service, which starts the
 // T3 thread exactly as the daemon does for a Slack request. The profile's tokens are never read here: a task needs no
 // Slack, and nothing from the config but the thread's details goes back to the window.
-import { readAgentBackend } from '../agent/acp-agents.ts';
+import { orcaView, readAgentBackend } from '../agent/acp-agents.ts';
+import { createOrcaBackend } from '../agent/orca.ts';
+import { toolSearchPath } from '../shell-path.ts';
 import { requestRun } from '../status-socket.ts';
 import { previewInterview, previewTask, startInterview, startTask, taskRequest, type StartedTask, type TaskDeps } from '../tasks.ts';
 import type { Handlers } from '../api.ts';
@@ -22,7 +24,25 @@ const startedFrom = (value: unknown): StartedTask => {
 
 export const tasksHandlers = (context: CoreContext, deps: TaskDeps = {}, daemon: TasksDaemon = { run: requestRun }): Handlers<'tasks'> => {
   /** On an ACP agent the bot starts it: the agent lives in the bot's process, which follows it to the end. */
-  const onAcp = (): boolean => readAgentBackend(context.profileDir()).backend === 'acp';
+  const onAcp = (profileDir: string): boolean => readAgentBackend(profileDir).backend === 'acp';
+  const depsFor = async (profileDir: string): Promise<TaskDeps> => {
+    const settings = readAgentBackend(profileDir);
+    if (settings.backend !== 'orca' || deps.agent) return deps;
+    const path = await (deps.searchPath ?? toolSearchPath)();
+    const bin = orcaView(settings, path).bin;
+    if (!bin) throw new Error("Serra can't find Orca's `orca` command. Install Orca and try again.");
+    return {
+      ...deps,
+      agent: createOrcaBackend({
+        bin,
+        ...(settings.orca?.agent ? { agent: settings.orca.agent } : {}),
+        ...(settings.orca?.model ? { model: settings.orca.model } : {}),
+        ...(settings.orca?.effort ? { effort: settings.orca.effort } : {}),
+        ...(settings.orca?.environment ? { environment: settings.orca.environment } : {}),
+        ...(deps.orcaExec ? { exec: deps.orcaExec } : {}),
+      }),
+    };
+  };
   // One start at a time, task or interview: a double click must not start two threads.
   let starting = false;
   const once = async <T>(start: () => Promise<T>): Promise<T> => {
@@ -38,9 +58,17 @@ export const tasksHandlers = (context: CoreContext, deps: TaskDeps = {}, daemon:
     preview: (request) => previewTask(context.profileDir(), request),
     start: async (request) => {
       const text = taskRequest(request);
-      return once(async () => (onAcp() ? startedFrom(await daemon.run(context.profileDir(), { op: 'task', request: text })) : startTask(context.profileDir(), text, deps)));
+      return once(async () => {
+        const profileDir = context.profileDir();
+        if (onAcp(profileDir)) return startedFrom(await daemon.run(profileDir, { op: 'task', request: text }));
+        return startTask(profileDir, text, await depsFor(profileDir));
+      });
     },
     previewInterview: () => previewInterview(context.profileDir(), deps.now?.()),
-    startInterview: () => once(async () => (onAcp() ? startedFrom(await daemon.run(context.profileDir(), { op: 'interview' })) : startInterview(context.profileDir(), deps))),
+    startInterview: () => once(async () => {
+      const profileDir = context.profileDir();
+      if (onAcp(profileDir)) return startedFrom(await daemon.run(profileDir, { op: 'interview' }));
+      return startInterview(profileDir, await depsFor(profileDir));
+    }),
   };
 };
