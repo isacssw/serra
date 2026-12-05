@@ -22,7 +22,12 @@ const host = (t: TestContext, answers: Record<string, Partial<ExecResult>> = {},
     const answer = Object.entries(answers).find(([prefix]) => key.startsWith(prefix))?.[1] ?? {};
     return { code: 0, stdout: '', stderr: '', missing: false, timedOut: false, ...answer };
   };
-  const base = { run, home, path: bin, nodeVersion: '24.22.3', uid: 1000, user: 'you', freeBytes: () => 50 * 1024 ** 3, t3Bin: join(home, '.t3/bin/t3') };
+  const base = {
+    run, home, path: bin, nodeVersion: '24.22.3', uid: 1000, user: 'you', freeBytes: () => 50 * 1024 ** 3,
+    t3Bin: join(home, '.t3/bin/t3'),
+    // Never the host's real /Applications/Orca.app: these tests describe a machine with only what they put on its path.
+    orcaDefaultBin: join(home, 'missing-orca'),
+  };
   return { base, calls };
 };
 

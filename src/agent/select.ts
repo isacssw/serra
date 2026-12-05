@@ -9,8 +9,10 @@ import { agentEnv } from './pool.ts';
 import { createT3Backend } from './t3.ts';
 
 /**
- * The ACP agent the owner picked, or null when they run on T3. Throws when the pick is no longer in Serra's list. An
- * agent at a URL (eve on Vercel) gives null too: meeting runs read transcripts, and those stay on this Mac, on T3.
+ * The ACP agent the owner picked, or null when they run on T3 or Orca. Throws when the pick is no longer in Serra's
+ * list. An agent at a URL (eve on Vercel) gives null too: meeting runs read transcripts, and those stay on this Mac, on
+ * T3. Orca also falls back to T3 for meetings and the weekly knowledge review (Decision D3), because Orca's CLI doesn't
+ * support read-only runs (`readOnly`) or raw tool results (`toolResults`) yet.
  */
 export const chosenAcpAgent = (profileDir: string): AcpAgent | null => {
   const settings = readAgentBackend(profileDir);

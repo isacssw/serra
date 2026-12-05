@@ -1,6 +1,7 @@
 // Pure rules for Settings › Worker › Agent backend: parsing an ACP command line, deriving a stable agent ID, and
 // validating the "Add ACP agent" dialog before saving. Free of React, Electron and Node so `node --test` tests it directly.
 import type { AcpAgentChoice } from '../../../../src/agent/acp-agents.ts';
+import type { OrcaRuntimeStatus } from '../../../../src/api.ts';
 
 export interface ParsedCommand {
   command: string;
@@ -95,17 +96,17 @@ export const customAgents = (agents: readonly AcpAgentChoice[]): AcpAgentChoice[
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Which mark an agent or a T3 provider shows: a brand where Serra has one, else a generic glyph. */
-export type AgentMark = 't3' | 'claude' | 'codex' | 'opencode' | 'gemini' | 'cursor' | 'antigravity' | 'eve' | 'custom';
+export type AgentMark = 't3' | 'orca' | 'claude' | 'codex' | 'opencode' | 'gemini' | 'cursor' | 'antigravity' | 'eve' | 'custom';
 
 const MARKS: Record<string, AgentMark> = {
-  claude: 'claude', claudeagent: 'claude', codex: 'codex', opencode: 'opencode', gemini: 'gemini', cursor: 'cursor',
+  orca: 'orca', claude: 'claude', claudeagent: 'claude', codex: 'codex', opencode: 'opencode', gemini: 'gemini', cursor: 'cursor',
   antigravity: 'antigravity',
 };
 
-/** The mark for an ACP agent id or a T3 driver kind (`claudeAgent`, `codex`, …). Unknown ones are `custom`. */
+/** The mark for an ACP agent id, Orca inner agent, or a T3 driver kind (`claudeAgent`, `codex`, …). Unknown ones are `custom`. */
 export const agentMark = (id: string): AgentMark => MARKS[id.toLowerCase()] ?? 'custom';
 
-/** One choice in the Agent picker: T3, or an ACP agent. `value` is `t3` or `acp:<id>`. */
+/** One choice in the Agent picker: T3, Orca, or an ACP agent. `value` is `t3`, `orca`, or `acp:<id>`. */
 export interface AgentOption {
   value: string;
   name: string;
@@ -117,9 +118,20 @@ export interface AgentOption {
   custom: boolean;
 }
 
-/** T3 first (the default), then the built-in ACP agents and eve on Vercel (named by its host), then the owner's own. */
-export const agentOptions = (agents: readonly AcpAgentChoice[]): AgentOption[] => [
+/** T3 first (the default), then Orca, then the built-in ACP agents and eve on Vercel (named by its host), then the owner's own. */
+export const agentOptions = (
+  agents: readonly AcpAgentChoice[],
+  orca?: { installed: boolean },
+): AgentOption[] => [
   { value: 't3', name: 'T3 Code', detail: 'Default · any provider', mark: 't3', disabled: false, custom: false },
+  {
+    value: 'orca',
+    name: 'Orca',
+    detail: orca?.installed ? 'Workspaces · any provider' : 'Not installed',
+    mark: 'orca',
+    disabled: !(orca?.installed ?? false),
+    custom: false,
+  },
   ...[...agents.filter((agent) => !agent.custom), ...agents.filter((agent) => agent.custom)].map((agent): AgentOption => ({
     value: `acp:${agent.id}`,
     name: agent.name,
@@ -130,17 +142,98 @@ export const agentOptions = (agents: readonly AcpAgentChoice[]): AgentOption[] =
   })),
 ];
 
-/** The picker's draft: the chosen option and, for an ACP agent, its model (empty for the agent's default). */
-export interface AgentDraft { choice: string; model: string }
+/** Reasoning effort levels supported by Orca's `--effort` flag (meaningful only when `--model` is set). */
+export const ORCA_EFFORT_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: '', label: 'Default' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'Extra high' },
+];
+
+/** Effort options for the Select control, preserving any custom effort saved in `agent-backend.json`. */
+export const orcaEffortOptions = (current: string): { value: string; label: string }[] =>
+  current && !ORCA_EFFORT_OPTIONS.some((option) => option.value === current)
+    ? [...ORCA_EFFORT_OPTIONS, { value: current, label: current }]
+    : [...ORCA_EFFORT_OPTIONS];
+
+/** One-line description for the Model section when Orca is picked. */
+export const orcaModelDescription = (status: OrcaRuntimeStatus | null, loading = false): string => {
+  if (status?.reachable) {
+    const label = status.version ? `Orca v${status.version}` : 'Orca';
+    return `${label} · Connected. Empty uses Orca’s defaults.`;
+  }
+  if (loading) return 'Checking Orca… Empty uses Orca’s defaults.';
+  if (status?.error) return `Orca didn’t answer: ${status.error}`;
+  return 'Open Orca to pick from installed agents. Empty uses Orca’s defaults.';
+};
+
+/** The picker's draft: the chosen option, an ACP agent's model, and Orca's inner agent, model and effort. */
+export interface AgentDraft {
+  choice: string;
+  model: string;
+  orcaAgent: string;
+  orcaModel: string;
+  orcaEffort: string;
+}
+
+/** An empty T3 draft before the saved backend view loads. */
+export const emptyAgentDraft = (): AgentDraft => ({
+  choice: 't3',
+  model: '',
+  orcaAgent: '',
+  orcaModel: '',
+  orcaEffort: '',
+});
 
 /** What is saved now, as a draft. */
-export const savedAgentDraft = (view: { backend: 't3' | 'acp'; agent: string | null; models: Record<string, string> }): AgentDraft =>
-  view.backend === 'acp' && view.agent ? { choice: `acp:${view.agent}`, model: view.models[view.agent] ?? '' } : { choice: 't3', model: '' };
+export const savedAgentDraft = (view: {
+  backend: 't3' | 'acp' | 'orca';
+  agent: string | null;
+  models: Record<string, string>;
+  orca?: { agent?: string | null; model?: string | null; effort?: string | null };
+}): AgentDraft => {
+  const orca = {
+    orcaAgent: view.orca?.agent ?? '',
+    orcaModel: view.orca?.model ?? '',
+    orcaEffort: view.orca?.effort ?? '',
+  };
+  if (view.backend === 'orca') return { choice: 'orca', model: '', ...orca };
+  if (view.backend === 'acp' && view.agent) {
+    return { choice: `acp:${view.agent}`, model: view.models[view.agent] ?? '', ...orca };
+  }
+  return { choice: 't3', model: '', ...orca };
+};
 
 /** Whether Save has something to send. */
-export const agentDraftChanged = (saved: AgentDraft, draft: AgentDraft): boolean =>
-  saved.choice !== draft.choice || (draft.choice !== 't3' && saved.model !== draft.model.trim());
+export const agentDraftChanged = (saved: AgentDraft, draft: AgentDraft): boolean => {
+  if (saved.choice !== draft.choice) return true;
+  if (draft.choice === 't3') return false;
+  if (draft.choice === 'orca') {
+    const savedModel = saved.orcaModel.trim();
+    const draftModel = draft.orcaModel.trim();
+    const savedEffort = savedModel ? saved.orcaEffort.trim() : '';
+    const draftEffort = draftModel ? draft.orcaEffort.trim() : '';
+    return saved.orcaAgent.trim() !== draft.orcaAgent.trim()
+      || savedModel !== draftModel
+      || savedEffort !== draftEffort;
+  }
+  return saved.model.trim() !== draft.model.trim();
+};
+
+export type AgentBackendChoice =
+  | { backend: 't3' }
+  | { backend: 'orca'; orca: { agent: string | null; model: string | null; effort: string | null } }
+  | { backend: 'acp'; agent: string; model: string };
 
 /** The `setAgentBackend` call for a draft. */
-export const agentChoice = (draft: AgentDraft): { backend: 't3' } | { backend: 'acp'; agent: string; model: string } =>
-  draft.choice === 't3' ? { backend: 't3' } : { backend: 'acp', agent: draft.choice.slice(4), model: draft.model.trim() };
+export const agentChoice = (draft: AgentDraft): AgentBackendChoice => {
+  if (draft.choice === 't3') return { backend: 't3' };
+  if (draft.choice === 'orca') {
+    const agent = draft.orcaAgent.trim() || null;
+    const model = draft.orcaModel.trim() || null;
+    const effort = model && draft.orcaEffort.trim() ? draft.orcaEffort.trim() : null;
+    return { backend: 'orca', orca: { agent, model, effort } };
+  }
+  return { backend: 'acp', agent: draft.choice.slice(4), model: draft.model.trim() };
+};

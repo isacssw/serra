@@ -140,8 +140,12 @@ const rowLine = (row: ChannelRow): string => {
   return `${CHAT_NAMES[row.chat].padEnd(9)} ${state}${who}${live}${row.paused ? ' (update the bot to serve it)' : ''}`;
 };
 
-const agentSummary = (view: AgentBackendView): { backend: 't3' | 'acp'; agent: string | null; name: string; model: string | null } => {
+const agentSummary = (view: AgentBackendView): { backend: 't3' | 'acp' | 'orca'; agent: string | null; name: string; model: string | null } => {
   if (view.backend === 't3') return { backend: 't3', agent: null, name: 'T3 Code', model: null };
+  if (view.backend === 'orca') {
+    const agent = view.orca.agent;
+    return { backend: 'orca', agent, name: agent ? `Orca (${agent})` : 'Orca', model: view.orca.model };
+  }
   const choice = view.agents.find((each) => each.id === view.agent);
   return { backend: 'acp', agent: view.agent, name: choice?.name ?? view.agent ?? 'ACP agent', model: (view.agent && view.models[view.agent]) || null };
 };
@@ -469,6 +473,7 @@ const agentList: CommandSpec = {
     const current = agentSummary(view);
     const choices = [
       { id: 't3', name: 'T3 Code', installed: true, current: view.backend === 't3' },
+      { id: 'orca', name: 'Orca', installed: view.orca.installed, current: view.backend === 'orca' },
       ...view.agents.filter((each) => !each.host).map((each) => ({ id: each.id, name: each.name, installed: each.installed, current: view.backend === 'acp' && view.agent === each.id })),
     ];
     return {
@@ -483,20 +488,45 @@ const agentSet: CommandSpec = {
   args: '<backend>',
   min: 1,
   max: 1,
-  summary: 'Pick the coding agent new work uses: `t3`, or an installed agent’s ID from `agent list`. Work already running keeps its agent.',
-  flags: { model: { value: true, help: 'The model the agent uses, when it offers a choice.' } },
+  summary: 'Pick the coding agent new work uses: `t3`, `orca`, or an installed agent’s ID from `agent list`. Work already running keeps its agent.',
+  flags: {
+    model: { value: true, help: 'The model the agent uses, when it offers a choice.' },
+    agent: { value: true, help: 'Orca only: the inner coding agent ID (like claude, codex or cursor).' },
+    effort: { value: true, help: 'Orca only: the reasoning effort passed with --model.' },
+  },
   profile: true,
-  examples: ['serra agent set t3', 'serra agent set claude --model sonnet'],
+  examples: ['serra agent set t3', 'serra agent set claude --model sonnet', 'serra agent set orca --agent claude --model claude-sonnet-4-5'],
   async run({ handlers, positionals, flag }) {
     const wanted = positionals[0]!.toLowerCase();
     const model = flag('model');
+    const innerAgent = flag('agent');
+    const effort = flag('effort');
+    if ((innerAgent !== undefined || effort !== undefined) && wanted !== 'orca') {
+      throw new CliError('usage', '--agent and --effort apply only to Orca.', 'Use `serra agent set orca --agent <id> [--model <model>] [--effort <level>]`.');
+    }
     const view = await handlers.meetings.agentBackend();
+    if (wanted === 'orca' && typeof effort === 'string') {
+      // Orca's CLI refuses --effort without --model; refuse it here rather than saving an effort that can never apply.
+      const hasModel = typeof model === 'string' ? model.trim().length > 0 : Boolean(view.orca.model);
+      if (!hasModel) throw new CliError('usage', '--effort needs a model.', 'Pass --model <id> with --effort.');
+    }
     let next: AgentBackendView;
     try {
       if (wanted === 't3') next = await handlers.meetings.setAgentBackend({ backend: 't3' });
-      else {
+      else if (wanted === 'orca') {
+        if (!view.orca.installed) throw new CliError('needs_user', 'Orca isn’t installed on this computer.', 'Install Orca, then run this again.');
+        const hasOrcaFlags = typeof innerAgent === 'string' || typeof model === 'string' || typeof effort === 'string';
+        const orca = hasOrcaFlags ? {
+          ...(typeof innerAgent === 'string' ? { agent: innerAgent } : {}),
+          ...(typeof model === 'string' ? { model } : {}),
+          ...(typeof effort === 'string' ? { effort } : {}),
+          // Clearing the model also clears the effort that was saved for it.
+          ...(typeof model === 'string' && !model.trim() && typeof effort !== 'string' ? { effort: '' } : {}),
+        } : undefined;
+        next = await handlers.meetings.setAgentBackend({ backend: 'orca', ...(orca ? { orca } : {}) });
+      } else {
         const choice = view.agents.find((each) => each.id === wanted && !each.host);
-        if (!choice) throw new CliError('usage', 'No agent has that ID.', `Use t3 or one of: ${view.agents.filter((each) => !each.host).map((each) => each.id).join(', ')}.`);
+        if (!choice) throw new CliError('usage', 'No agent has that ID.', `Use t3 or one of: ${['orca', ...view.agents.filter((each) => !each.host).map((each) => each.id)].join(', ')}.`);
         if (!choice.installed) throw new CliError('needs_user', `${choice.name} isn’t installed on this computer.`, `Install it (${choice.command}), then run this again.`);
         next = await handlers.meetings.setAgentBackend({ backend: 'acp', agent: choice.id, ...(typeof model === 'string' ? { model } : {}) });
       }

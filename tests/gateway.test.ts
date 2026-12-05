@@ -422,7 +422,8 @@ if (forward) {
     .listen(Number(local), '127.0.0.1');
   process.on('SIGTERM', () => process.exit(0));
 } else {
-  const child = spawn('/bin/sh', ['-c', rest.slice(1).join(' ')], { env: { ...process.env, HOME: ${JSON.stringify(home)} }, stdio: ['ignore', 'pipe', 'inherit'] });
+  // A hermetic PATH: the stand-in server has serra only when this fake home puts it there, never the host's.
+  const child = spawn('/bin/sh', ['-c', rest.slice(1).join(' ')], { env: { ...process.env, HOME: ${JSON.stringify(home)}, PATH: ${JSON.stringify(`${join(home, '.local/bin')}:/usr/bin:/bin`)} }, stdio: ['ignore', 'pipe', 'inherit'] });
   child.stdout.pipe(process.stdout);
   child.on('close', (code) => process.exit(code ?? 1));
 }

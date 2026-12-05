@@ -16,6 +16,7 @@ import { createEngine } from '../src/handlers/index.ts';
 import { botHandlers } from '../src/handlers/bot.ts';
 import { channelsHandlers } from '../src/handlers/channels.ts';
 import { jobsHandlers } from '../src/handlers/jobs.ts';
+import { meetingsHandlers } from '../src/handlers/meetings.ts';
 import { secretsHandlers } from '../src/handlers/secrets.ts';
 import type { CoreContext } from '../src/handlers/context.ts';
 import { createKnowledge } from '../src/knowledge.ts';
@@ -45,7 +46,7 @@ const draft = (id: string, name: string, slackUserId = 'U0123456789') => ({
 });
 
 /** A profiles folder with the bots named, each a real profile, and a `serra` that runs over fakes. */
-const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 'Friday']]): World => {
+const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 'Friday']], options: { binDir?: string; orcaDefaultBin?: string } = {}): World => {
   // Short: the status socket's path must fit a Unix socket.
   const root = mkdtempSync(join(tmpdir(), 'sc-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -56,6 +57,14 @@ const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 
   const tools = { ...keychain.tools, op: join(root, 'no-op') };
   const build = (context: CoreContext) => ({
     ...createEngine(context),
+    ...(options.binDir !== undefined || options.orcaDefaultBin !== undefined
+      ? {
+          meetings: meetingsHandlers(context, {
+            ...(options.binDir !== undefined ? { searchPath: async () => options.binDir! } : {}),
+            ...(options.orcaDefaultBin !== undefined ? { orcaDefaultBin: options.orcaDefaultBin } : {}),
+          }),
+        }
+      : {}),
     bot: botHandlers(context, { start: async () => {}, stop: async () => {}, restart: async (dir) => { restarts.push(dir); } }),
     channels: channelsHandlers(context, {
       tools, testTimeoutMs: 2_000,
@@ -296,12 +305,42 @@ test('the bot sends the test notice to the owner’s own conversation in that ch
   await assert.rejects(requestRun(config.profileDir, { op: 'test', chat: 'discord' }, { timeoutMs: 5_000 }), /isn’t serving Discord. Restart it/);
 });
 
-test('agent list and set: T3 or an installed agent; an unknown one is a usage error', async (t) => {
-  const w = world(t);
-  const list = await w.run(['agent', 'list', '--json']);
-  assert.equal(list.code, EXIT.ok);
-  assert.equal((list.json!.current as { backend: string }).backend, 't3');
-  assert.equal((list.json!.agents as { id: string }[])[0]!.id, 't3');
+test('agent list and set: T3, Orca, or an installed agent; an unknown one is a usage error', async (t) => {
+  const binDir = mkdtempSync(join(tmpdir(), 'sc-bin-'));
+  t.after(() => rmSync(binDir, { recursive: true, force: true }));
+  const missingOrca = join(binDir, 'no-orca');
+
+  // Without Orca installed: `orca` is listed right after `t3` with installed: false, and `agent set orca` exits needs_user.
+  const noOrca = world(t, [['friday', 'Friday']], { binDir, orcaDefaultBin: missingOrca });
+  const listBefore = await noOrca.run(['agent', 'list', '--json']);
+  assert.equal(listBefore.code, EXIT.ok);
+  assert.equal((listBefore.json!.current as { backend: string }).backend, 't3');
+  const agentsBefore = listBefore.json!.agents as { id: string; name: string; installed: boolean; current: boolean }[];
+  assert.equal(agentsBefore[0]!.id, 't3');
+  assert.deepEqual(agentsBefore[1], { id: 'orca', name: 'Orca', installed: false, current: false });
+  const missingSet = await noOrca.run(['agent', 'set', 'orca', '--json']);
+  assert.equal(missingSet.code, EXIT.needsUser);
+
+  // Install `orca` on binDir and configure Orca with --agent, --model, --effort.
+  const orcaBin = join(binDir, 'orca');
+  writeFileSync(orcaBin, '#!/bin/sh\n', { mode: 0o755 });
+  const w = world(t, [['friday', 'Friday']], { binDir, orcaDefaultBin: missingOrca });
+  const setOrca = await w.run(['agent', 'set', 'orca', '--agent', 'claude', '--model', 'claude-sonnet-4-5', '--effort', 'high', '--json']);
+  assert.equal(setOrca.code, EXIT.ok, setOrca.err);
+  assert.deepEqual(setOrca.json!.current, {
+    backend: 'orca',
+    agent: 'claude',
+    name: 'Orca (claude)',
+    model: 'claude-sonnet-4-5',
+  });
+  const listAfter = await w.run(['agent', 'list', '--json']);
+  const agentsAfter = listAfter.json!.agents as { id: string; installed: boolean; current: boolean }[];
+  assert.deepEqual(agentsAfter[1], { id: 'orca', name: 'Orca', installed: true, current: true });
+
+  // --agent and --effort are rejected for non-orca backends.
+  assert.equal((await w.run(['agent', 'set', 't3', '--agent', 'claude', '--json'])).code, EXIT.usage);
+  assert.equal((await w.run(['agent', 'set', 't3', '--effort', 'high', '--json'])).code, EXIT.usage);
+
   const set = await w.run(['agent', 'set', 't3', '--json']);
   assert.equal(set.code, EXIT.ok);
   assert.equal((set.json!.current as { name: string }).name, 'T3 Code');

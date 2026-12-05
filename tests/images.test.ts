@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { shareImages } from '../src/images.ts';
+import { allowedRoots, shareImages } from '../src/images.ts';
 import { slackUpload } from './fakes/chat.ts';
 import { createFakeSlack } from './fakes/slack.ts';
 
@@ -118,4 +118,29 @@ test('each upload is checked right before it goes out: once the check fails, not
   assert.equal(f.uploads[0]?.file, a);
   assert.ok(checks >= 2);
   assert.doesNotMatch(shared, /report _\(attached above\)_/);
+});
+
+test('allows images and deliverables inside ~/orca/workspaces', async (t) => {
+  const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), 'serra-orca-home-')));
+  t.after(() => rmSync(fakeHome, { recursive: true, force: true }));
+  const prevHome = process.env.HOME;
+  process.env.HOME = fakeHome;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+  });
+
+  const workspace = join(fakeHome, 'orca', 'workspaces', 'wt-1');
+  mkdirSync(workspace, { recursive: true });
+  assert.ok(allowedRoots().includes(join(fakeHome, 'orca', 'workspaces')));
+
+  const png = join(workspace, 'diagram.png');
+  const html = join(workspace, 'report.html');
+  writeFileSync(png, 'png-bytes');
+  writeFileSync(html, '<html>ok</html>');
+
+  const slack = createFakeSlack();
+  const shared = await shareImages(`![Diagram](${png})\n[Report](${html})`, slackUpload(slack.client, thread));
+  assert.equal(shared, '_(image attached above: Diagram)_\nReport _(attached above)_');
+  assert.deepEqual(slack.callsTo('filesUploadV2').map((u) => u.file), [png, html]);
 });

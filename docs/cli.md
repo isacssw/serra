@@ -28,8 +28,8 @@ app runs, in its own process, and the app shows each change as it happens.
 | `serra channel list` | Slack, Telegram, Discord and ClickUp: not set up, waiting to pair, or ready. |
 | `serra channel add <slack\|telegram\|discord\|clickup>` | Checks a chat's token, keeps it and restarts the bot. Says what a person must do. |
 | `serra channel test <slack\|telegram\|discord\|clickup>` | The running bot sends the owner a test message in that chat. |
-| `serra agent list` | The coding agent new work uses, and the others this computer has. |
-| `serra agent set <backend>` | Pick the agent new work uses: `t3`, or an agent ID from `agent list`. |
+| `serra agent list` | The coding agent new work uses, and the others this computer has (`t3`, `orca`, and ACP agents). |
+| `serra agent set <backend>` | Pick the agent new work uses: `t3`, `orca`, or an agent ID from `agent list`. |
 | `serra knowledge list` | The bot's knowledge pages. `--waiting` lists suggestions waiting for approval. |
 | `serra knowledge search <query>` | Pages that hold every word of the query, with the lines that match. |
 | `serra knowledge suggest` | Suggest a page. It waits in the app's approval queue until the owner approves it. |
@@ -46,6 +46,17 @@ running. `serra server` is the Linux server's own command, so the Mac's `serra` 
 
 On Linux, `serra` used to be `pnpm bot`. Its other commands (`proposals`, `people`, `settings`, `cleanup`, `task`,
 `interview`, the old `jobs`) are still `pnpm bot <command>` in Serra's folder.
+
+## Switching agents
+
+```sh
+serra agent list --json
+serra agent set t3
+serra agent set claude --model sonnet
+serra agent set orca [--agent <id>] [--model <model>] [--effort <level>]
+```
+
+`--agent` and `--effort` apply only to `orca`, and `--effort` requires `--model`.
 
 ## Example: connect Telegram and send a test message
 

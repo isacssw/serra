@@ -40,6 +40,7 @@ export const NewProfileStep = () => {
       if (!live) return;
       setAgents([
         { id: null, name: 'T3', detail: 'Ready' },
+        ...(backend.orca.installed ? [{ id: 'orca', name: 'Orca', detail: 'Ready' }] : []),
         ...backend.agents.filter((entry) => entry.installed && !entry.custom && !entry.host).map((entry) => ({ id: entry.id, name: entry.name, detail: 'Ready' })),
         EVE_CARD,
       ]);

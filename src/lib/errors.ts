@@ -11,13 +11,16 @@ export class CommandError extends Error {
   readonly command: string;
   /** What it printed: stderr, else stdout. Empty when it printed nothing or never ran. */
   readonly detail: string;
+  /** The command's stdout, kept apart from `detail`: a CLI can write a JSON envelope there while also logging to stderr. */
+  readonly stdout: string;
   readonly reason: 'exit' | 'missing' | 'timeout' | 'spawn';
 
-  constructor(message: string, command: string, detail: string, reason: CommandError['reason']) {
+  constructor(message: string, command: string, detail: string, reason: CommandError['reason'], stdout = '') {
     super(message);
     this.name = 'CommandError';
     this.command = command;
     this.detail = detail;
+    this.stdout = stdout;
     this.reason = reason;
   }
 }

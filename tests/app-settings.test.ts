@@ -8,6 +8,11 @@ import { registerHandlers, type IpcRegistrar } from '../app/main/router.ts';
 import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
+  agentChoice, agentDraftChanged, agentMark, agentOptions, emptyAgentDraft, ORCA_EFFORT_OPTIONS, orcaEffortOptions,
+  orcaModelDescription, savedAgentDraft,
+} from '../app/renderer/screens/settings/agent-backend.logic.ts';
+import { isT3Task, taskRepliesLabel } from '../app/renderer/screens/newTask.logic.ts';
+import {
   addPersonFieldMessage, addPersonProblem, appliesLabel, botForm, branchPatternForm, branchPreview, channelIdProblem, emptyTriggerRow,
   triggerSummary,
   formChanged, memberIdProblem, ownerForm, parseRepositories, parseTriggers, peopleRows, peopleToName, pendingRestart, projectForm,
@@ -314,4 +319,100 @@ test('trigger summary: who a trigger answers and its first instruction line, for
   assert.deepEqual(triggerSummary({ channel: 'C0123456789', source: 'bot', sourceId: 'B0123456789', instructions: '\nFind the cause.\nThen post.' }), { source: 'Bot', id: 'B0123456789', instructions: 'Find the cause.' });
   assert.equal(triggerSummary({ channel: 'C1', source: 'user', sourceId: '', instructions: '' }).id, '(no ID)');
   assert.deepEqual(triggerSummary({ channel: 'C1', source: 'any', sourceId: '', instructions: ' ' }), { source: 'Any message', id: '', instructions: 'No instructions' });
+});
+
+test('Orca in Settings › Worker: card placement, draft hydration, dirty check, and effort gated on model', () => {
+  const agents = [
+    { id: 'claude', name: 'Claude Code', command: 'claude', installed: true, custom: false },
+  ];
+  assert.equal(agentMark('orca'), 'orca');
+
+  const whenMissing = agentOptions(agents, { installed: false });
+  assert.deepEqual(whenMissing.slice(0, 3), [
+    { value: 't3', name: 'T3 Code', detail: 'Default · any provider', mark: 't3', disabled: false, custom: false },
+    { value: 'orca', name: 'Orca', detail: 'Not installed', mark: 'orca', disabled: true, custom: false },
+    { value: 'acp:claude', name: 'Claude Code', detail: 'ACP', mark: 'claude', disabled: false, custom: false },
+  ]);
+
+  const whenInstalled = agentOptions(agents, { installed: true });
+  assert.deepEqual(whenInstalled[1], {
+    value: 'orca',
+    name: 'Orca',
+    detail: 'Workspaces · any provider',
+    mark: 'orca',
+    disabled: false,
+    custom: false,
+  });
+
+  const savedOrca = savedAgentDraft({
+    backend: 'orca',
+    agent: null,
+    models: {},
+    orca: { agent: 'cursor', model: 'gpt-5', effort: 'high' },
+  });
+  assert.deepEqual(savedOrca, {
+    choice: 'orca',
+    model: '',
+    orcaAgent: 'cursor',
+    orcaModel: 'gpt-5',
+    orcaEffort: 'high',
+  });
+  assert.equal(agentDraftChanged(savedOrca, { ...savedOrca, orcaAgent: ' cursor ', orcaModel: ' gpt-5 ', orcaEffort: ' high ' }), false);
+  assert.equal(agentDraftChanged(savedOrca, { ...savedOrca, orcaAgent: 'claude' }), true);
+  assert.equal(agentDraftChanged(savedOrca, { ...savedOrca, orcaEffort: 'medium' }), true);
+  assert.equal(agentDraftChanged(savedOrca, { ...savedOrca, orcaModel: '' }), true);
+
+  // When model is blank, effort is ignored in both dirty checks and the saved payload (--effort requires --model).
+  const savedBlankModel = savedAgentDraft({
+    backend: 'orca',
+    agent: null,
+    models: {},
+    orca: { agent: 'claude', model: null, effort: null },
+  });
+  assert.equal(
+    agentDraftChanged(savedBlankModel, { ...savedBlankModel, orcaModel: '   ', orcaEffort: 'high' }),
+    false,
+    'leftover effort without a model is not a real change',
+  );
+  assert.deepEqual(
+    agentChoice({ ...emptyAgentDraft(), choice: 'orca', orcaAgent: ' claude ', orcaModel: '   ', orcaEffort: 'high' }),
+    { backend: 'orca', orca: { agent: 'claude', model: null, effort: null } },
+  );
+  assert.deepEqual(
+    agentChoice({ ...emptyAgentDraft(), choice: 'orca', orcaAgent: ' ', orcaModel: ' claude-sonnet-4-5 ', orcaEffort: ' xhigh ' }),
+    { backend: 'orca', orca: { agent: null, model: 'claude-sonnet-4-5', effort: 'xhigh' } },
+  );
+
+  // Saved Orca values stay available when another backend is active, so picking Orca restores them.
+  const savedT3WithOrca = savedAgentDraft({
+    backend: 't3',
+    agent: null,
+    models: {},
+    orca: { agent: 'codex', model: 'o3', effort: 'medium' },
+  });
+  assert.equal(savedT3WithOrca.choice, 't3');
+  assert.equal(savedT3WithOrca.orcaAgent, 'codex');
+
+  assert.deepEqual(ORCA_EFFORT_OPTIONS.map((option) => option.value), ['', 'low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(orcaEffortOptions('high').map((option) => option.value), ['', 'low', 'medium', 'high', 'xhigh']);
+  assert.equal(orcaEffortOptions('max').at(-1)?.value, 'max', 'preserves a custom effort from agent-backend.json');
+
+  assert.equal(
+    orcaModelDescription({ installed: true, running: true, reachable: true, version: '1.4.278', agents: [] }),
+    'Orca v1.4.278 · Connected. Empty uses Orca’s defaults.',
+  );
+  assert.equal(
+    orcaModelDescription({ installed: true, running: false, reachable: false, version: null, agents: [] }),
+    'Open Orca to pick from installed agents. Empty uses Orca’s defaults.',
+  );
+  assert.equal(orcaModelDescription(null, true), 'Checking Orca… Empty uses Orca’s defaults.');
+
+  assert.equal(isT3Task({}), true);
+  assert.equal(isT3Task({ backend: 't3' }), true);
+  assert.equal(isT3Task({ backend: 'orca' }), false);
+  assert.equal(isT3Task({ backend: 'orca:claude' }), false);
+  assert.equal(isT3Task({ backend: 'acp:claude' }), false);
+  assert.equal(taskRepliesLabel('t3'), 'Replies in T3');
+  assert.equal(taskRepliesLabel('orca'), 'Replies in Orca');
+  assert.equal(taskRepliesLabel('acp'), 'Replies in Jobs');
 });

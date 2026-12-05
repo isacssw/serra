@@ -9,6 +9,7 @@ import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { nodeProblem } from './doctor.ts';
 import { exec, findExecutable, toolEnv, type Exec } from './exec.ts';
+import { DEFAULT_ORCA_BIN, findOrca } from './orca.ts';
 import { mergePaths } from './shell-path.ts';
 
 /** `warn`: works, with a limit worth knowing. Only `fail` makes the command exit non-zero. */
@@ -27,6 +28,8 @@ export interface HostOptions {
   freeBytes?: (folder: string) => number;
   /** The T3 CLI. Default: `T3_BIN`, then `~/.t3/bin/t3`, then `t3` on the path. */
   t3Bin?: string;
+  /** The macOS app-bundle Orca CLI, or `''` to skip it. Default: `DEFAULT_ORCA_BIN`. */
+  orcaDefaultBin?: string;
 }
 
 const GB = 1024 ** 3;
@@ -75,6 +78,8 @@ export const diagnoseHost = async (options: HostOptions = {}): Promise<HostCheck
   }
 
   const agents = [['claude', 'Claude Code'], ['codex', 'Codex']].filter(([bin]) => findExecutable(bin!, path)).map(([, name]) => name!);
+  // `findOrca` also checks `ORCA_BIN` and the macOS app bundle, where `orca` may not be on PATH at all.
+  if (findOrca(path, process.env, options.orcaDefaultBin ?? DEFAULT_ORCA_BIN)) agents.push('Orca');
   add('Coding agents', agents.length ? 'ok' : 'warn', agents.length ? `${agents.join(', ')}. Sign in to each on this computer` : 'Neither Claude Code nor Codex is installed');
 
   try {

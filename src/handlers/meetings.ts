@@ -14,16 +14,17 @@ import { createMeetingRuns, meetingRunner, runnerIdentity } from '../meeting-run
 import { saveSourceTest, sourceStatuses } from '../meeting-source-tests.ts';
 import { PROVIDER_IDS, type MeetingProvider } from '../meeting-sources.ts';
 import { needsNewerBot } from '../older-release.ts';
+import { installedOrcaAgents, orcaStatus as probeOrcaStatus, type OrcaCallOptions, type OrcaRunner } from '../orca.ts';
 import { readT3Providers } from '../t3-providers.ts';
 import {
   addCustomAcpAgent, agentBackendConfigError, agentBackendPath, agentChoices, ensureAgentBackendFile,
-  eveView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AgentBackendView,
+  eveView, normalizeOrcaChoice, orcaView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AgentBackendView,
 } from '../agent/acp-agents.ts';
 import { checkEve, connectEve, disconnectEve, eveInput, type EveDeps } from '../agent/eve-connect.ts';
 import { EVE_AGENT_ID } from '../agent/eve-cloud.ts';
 import { acpRunner, chosenAcpAgent, chosenBackend } from '../agent/select.ts';
 import { toolSearchPath } from '../shell-path.ts';
-import type { Handlers } from '../api.ts';
+import type { Handlers, OrcaRuntimeStatus } from '../api.ts';
 import type { CoreContext } from './context.ts';
 
 const id = (value: unknown, what: string): string => {
@@ -51,6 +52,9 @@ export interface MeetingsHandlerOptions {
   searchPath?: () => Promise<string>;
   /** The Keychain, secret reader and ACP backend eve's Check runs on (tests: fakes). */
   eve?: EveDeps;
+  /** Injectable Orca CLI runner and default app bundle path for deterministic tests. */
+  orcaExec?: OrcaRunner;
+  orcaDefaultBin?: string;
 }
 
 /** A command and its arguments as one line, each part quoted when it has anything but plain characters. */
@@ -67,13 +71,16 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
   const settings = () => ({ ...readMeetingSettings(context.profileDir()), notice: MEETING_NOTICE });
   /** The profile's agent changed: the switcher, Settings › Profiles and the menubar show it (eve's cloud mark). */
   const agentChanged = (): void => context.push?.('profiles', null);
+  const viewOptions = options.orcaDefaultBin !== undefined ? { env: {}, defaultBin: options.orcaDefaultBin } : undefined;
   const backendView = async (profileDir: string, path?: string): Promise<AgentBackendView> => {
     const current = readAgentBackend(profileDir);
+    const resolvedPath = path ?? await searchPath();
     return {
       backend: current.backend, agent: current.agent,
-      agents: agentChoices(current, path ?? await searchPath()), models: current.models,
+      agents: agentChoices(current, resolvedPath), models: current.models,
       configPath: agentBackendPath(profileDir), configError: agentBackendConfigError(profileDir),
       eve: eveView(current.eve),
+      orca: orcaView(current, resolvedPath, viewOptions),
     };
   };
   return {
@@ -116,9 +123,41 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
     },
     agentBackend: async (): Promise<AgentBackendView> => backendView(context.profileDir()),
     setAgentBackend: async (choice): Promise<AgentBackendView> => {
-      if (!isRecord(choice) || (choice.backend !== 't3' && choice.backend !== 'acp')) throw new Error('Pick T3 or an ACP agent.');
-      const agent = choice.backend === 'acp' ? id(choice.agent, 'ACP agent') : null;
+      if (!isRecord(choice) || (choice.backend !== 't3' && choice.backend !== 'acp' && choice.backend !== 'orca')) {
+        throw new Error('Pick T3, Orca or an ACP agent.');
+      }
       const profileDir = context.profileDir();
+      if (choice.backend === 'orca') {
+        needsNewerBot(profileDir, 'orca');
+        const path = await searchPath();
+        const current = readAgentBackend(profileDir);
+        // The binary is file-only, like a custom ACP agent's environment: neither the window nor a paired gateway
+        // client may point Serra at an arbitrary executable. Omitting it keeps the one already saved.
+        const requestedOrca = choice.orca !== undefined && isRecord(choice.orca)
+          ? { ...choice.orca, bin: undefined }
+          : choice.orca;
+        const mergedOrca = choice.orca !== undefined ? normalizeOrcaChoice(current.orca, requestedOrca) : current.orca;
+        const { orca: _prev, ...rest } = current;
+        const prospective = mergedOrca ? { ...rest, orca: mergedOrca } : rest;
+        if (!orcaView(prospective, path, viewOptions).installed) throw new Error('Orca isn’t installed on this Mac.');
+        writeAgentBackend(profileDir, {
+          backend: 'orca',
+          ...(choice.orca !== undefined
+            ? {
+                orca: {
+                  agent: mergedOrca?.agent ?? null,
+                  model: mergedOrca?.model ?? null,
+                  effort: mergedOrca?.effort ?? null,
+                  bin: mergedOrca?.bin ?? null,
+                  environment: mergedOrca?.environment ?? null,
+                },
+              }
+            : {}),
+        });
+        agentChanged();
+        return backendView(profileDir, path);
+      }
+      const agent = choice.backend === 'acp' ? id(choice.agent, 'ACP agent') : null;
       if (agent === EVE_AGENT_ID) needsNewerBot(profileDir, 'eve');
       const path = await searchPath();
       const current = readAgentBackend(profileDir);
@@ -127,6 +166,37 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
       writeAgentBackend(profileDir, { backend: choice.backend, agent, ...(typeof choice.model === 'string' ? { model: choice.model } : {}) });
       agentChanged();
       return backendView(profileDir, path);
+    },
+    orcaStatus: async (): Promise<OrcaRuntimeStatus> => {
+      const profileDir = context.profileDir();
+      const view = orcaView(readAgentBackend(profileDir), await searchPath(), viewOptions);
+      if (!view.installed || !view.bin) {
+        return { installed: false, running: false, reachable: false, version: null, agents: [] };
+      }
+      const callOptions: OrcaCallOptions = {
+        ...(view.environment ? { environment: view.environment } : {}),
+        ...(options.orcaExec ? { exec: options.orcaExec } : {}),
+      };
+      try {
+        const status = await probeOrcaStatus(view.bin, callOptions);
+        const agents = status.reachable ? await installedOrcaAgents(view.bin, callOptions) : [];
+        return {
+          installed: true,
+          running: status.running,
+          reachable: status.reachable,
+          version: status.appVersion,
+          agents,
+        };
+      } catch (error) {
+        return {
+          installed: true,
+          running: false,
+          reachable: false,
+          version: null,
+          agents: [],
+          error: shortError(error),
+        };
+      }
     },
     addAcpAgent: async (input): Promise<AgentBackendView> => {
       if (!isRecord(input) || typeof input.name !== 'string' || typeof input.command !== 'string') {
