@@ -20,7 +20,7 @@ import { lettersFor, newProfileLook, profileLooks, profileRows, rowLabel, showsS
 import { statusHeader, statusView } from '../app/renderer/status.logic.ts';
 import { ADD_PROFILE_PATH, profileShortcut } from '../app/renderer/shell/shortcuts.logic.ts';
 import type { BotStatus, StatusMessage } from '../src/contracts.ts';
-import type { ServiceDriver } from '../src/service.ts';
+import { serviceHost, type ServiceDriver } from '../src/service.ts';
 import { MANIFEST_FILE } from '../src/profile-backup.ts';
 import { createProfile } from '../src/setup.ts';
 import { createHandlers, engineContext, type AppContext } from './fakes/app-context.ts';
@@ -32,7 +32,7 @@ const OWNER = 'U0123456789';
 const up = (counts: { needsYou: number; running: number }, slackConnected = true): BotStatus =>
   ({ state: 'up', pid: 4242, startedAt: '2026-11-28T08:00:00.000Z', slackConnected, counts });
 
-/** A profiles folder in a temp dir, with launchd plists and a Trash beside it. */
+/** A profiles folder in a temp dir, with service files (launchd plists on macOS) and a Trash beside it. */
 const fixture = (t: TestContext) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'serra-profiles-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -52,7 +52,8 @@ const fixture = (t: TestContext) => {
       const check = { verifiedAt: '2026-11-27T10:00:00.000Z' };
       writeFileSync(join(dir, 'secrets.json'), JSON.stringify({ version: 1, sources: {}, checks: { SLACK_BOT_TOKEN: check, SLACK_APP_TOKEN: check } }));
       writeFileSync(join(dir, 'setup.json'), JSON.stringify({ version: 1, owner: { slackUserId: OWNER, slackName: 'Alex', checkedAt: '2026-11-27T10:00:00.000Z' }, serviceAnsweredAt: '2026-11-27T10:05:00.000Z' }));
-      writeFileSync(join(agents, `dev.serra.${id}.plist`), '<plist/>');
+      // The service file this platform's service manager reads: launchd's plist on macOS, a systemd unit on Linux.
+      writeFileSync(join(agents, serviceHost().fileName(`dev.serra.${id}`)), '<plist/>');
     }
     return dir;
   };
@@ -394,7 +395,11 @@ test('Add… › Profile: the new one goes last (no one else’s ⌘ number move
   await assert.rejects(async () => f.handlers({ ...ctx, profilePinned: true }).create({ draft, color: null, agent: null }), /command line/);
 });
 
-test('Remove stops the bot, keeps a checked backup without tokens, then moves the folder to the Trash; the order closes up', async (t) => {
+// Remove finds the bot's service by its launchd plist (src/handlers/profiles.ts); a Linux bot's systemd unit isn't
+// stopped or removed with it yet, so this runs on macOS only.
+const launchdOnly = { skip: process.platform !== 'darwin' && 'removing a profile stops its bot through launchd only' };
+
+test('Remove stops the bot, keeps a checked backup without tokens, then moves the folder to the Trash; the order closes up', launchdOnly, async (t) => {
   const f = fixture(t);
   const saitama = f.profile('saitama');
   const scout = f.profile('scout');

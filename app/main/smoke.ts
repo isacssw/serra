@@ -1490,6 +1490,12 @@ export const runSmokeChecks = async (window: BrowserWindow, resendStatus: () => 
   // APP-17: the packaged app has to carry the files the code reads next to the bundle.
   const missing = missingRuntimeFiles(codeRoot);
   console.log(`[serra] smoke: codeRoot ${codeRoot}, runtime files ${missing.length ? `missing: ${missing.join(', ')}` : 'all present'}`);
+  // On Linux, how the AppImage ran: from its FUSE mount (APPDIR under /tmp/.mount_*) or extracted, and whether its
+  // AppRun turned Chromium's sandbox off (it adds --no-sandbox where unprivileged user namespaces are blocked).
+  if (process.platform === 'linux') {
+    const sandbox = process.argv.includes('--no-sandbox') ? 'off (--no-sandbox)' : 'on';
+    console.log(`[serra] smoke linux: APPIMAGE ${process.env.APPIMAGE ?? '(none)'}, APPDIR ${process.env.APPDIR ?? '(none)'}, sandbox ${sandbox}`);
+  }
   const stopped = (value: unknown): boolean => (value as { state?: string } | null)?.state === 'stopped';
   // `SERRA_SMOKE_ONLY=first-run` runs only the first-run walk, for a quick look at setup's screens.
   if (process.env.SERRA_SMOKE_ONLY === 'first-run') {

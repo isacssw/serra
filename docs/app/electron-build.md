@@ -72,3 +72,18 @@ On macOS with Electron 45.4.1:
 - **Arguments start at `argv[1]` in the packaged app**, not `argv[2]` as with `electron .`, so `--profile` is read from the right place in each.
 - **Opened from Finder there is no `--profile` or `BOT_PROFILE`**: the app remembers the profile it started with and otherwise uses the only one under `~/.local/share/serra/` (`app/main/profile-location.ts`).
 - **Finder gives a short `PATH`**; the packaged app adds the Homebrew folders and `~/.local/bin` (`app/main/tool-path.ts`).
+
+## Linux AppImage
+
+- **`pnpm app:package:linux`** on a Linux machine makes `release/Serra-<version>-x86_64.AppImage` (or `-arm64`), for
+  the machine's architecture; add `--x64` or `--arm64` to pick one. It can't be built from a Mac: the AppImage tools
+  are Linux programs. `pnpm app:package` still builds the macOS `.dmg` only.
+- **Same app folder as on macOS**, at `resources/app/` inside the AppImage, with `release-source/` beside it, so
+  `codeRoot` and `releaseSourceRoot` find the same files.
+- **Static AppImage runtime** (`toolsets.appimage: "1.0.3"`): it needs `fusermount3` (the `fuse3` package), not the
+  `libfuse.so.2` that Ubuntu 24.04 and later no longer install.
+- **Chromium's sandbox is off where unprivileged user namespaces are blocked** (Ubuntu 24.04 and later): the
+  AppImage's `AppRun` adds `--no-sandbox` there. The window loads only the app's own files.
+- **CI** (`app-linux` in `.github/workflows/ci.yml`) builds both architectures on Ubuntu 24.04 runners, removes
+  libfuse2, runs `--smoke` on a virtual display (`xvfb-run -a ./Serra-*.AppImage --smoke`) and keeps each AppImage
+  for a week.

@@ -50,8 +50,8 @@ jobs:
       - run: pnpm knowledge
       - run: ./scripts/install.sh --help
 
-  # The bot on Linux, without the app: types and lint, the tests of everything but the app (macOS only), and the
-  # systemd driver against this runner's real user manager.
+  # The bot on Linux: types and lint, every test (the app's too), and the systemd driver against this runner's real
+  # user manager.
   linux:
     runs-on: ubuntu-latest
     steps:
@@ -76,7 +76,7 @@ jobs:
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           for _ in $(seq 1 40); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 0.25; done
           systemctl --user show-environment > /dev/null
-          node --test --test-timeout=60000 $(ls tests/*.test.ts | grep -v '^tests/app-')
+          node --test --test-timeout=60000 tests/*.test.ts
 
   # install.sh on a clean Debian with no Node, as a normal user: it fetches the pinned Node, installs the bot, and the
   # bot starts and reaches Slack (which refuses the placeholder token). Nothing here needs a secret.
@@ -157,6 +157,69 @@ jobs:
         with:
           name: serra-app-${{ github.sha }}
           path: release/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  # The app on Linux: the AppImage for each architecture, built and smoke-tested the way the macOS `app` job does, on a
+  # virtual display. It runs through the AppImage's own runtime (FUSE mount), with no libfuse2 (removed if the
+  # runner has it), as on current Ubuntu desktops. The AppImage is kept for a week. No secrets: this runs fork PR code.
+  app-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+            file: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            file: arm64
+    name: app-linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          mkdir -p "$RUNNER_TEMP/pnpm-bin"
+          corepack enable --install-directory "$RUNNER_TEMP/pnpm-bin" pnpm
+          echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      # The virtual display, FUSE 3 for the AppImage runtime, and the libraries Electron loads.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth fuse3 libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libnotify4
+      - run: pnpm app:package:linux --${{ matrix.arch }}
+      - name: Show the machine the AppImage runs on
+        run: |
+          ls -l release/*.AppImage
+          echo "fusermount3: $(command -v fusermount3 || echo missing)"
+          echo "kernel.apparmor_restrict_unprivileged_userns = $(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo unset)"
+          if unshare -Ur true 2>/dev/null; then echo "unprivileged user namespaces: allowed"; else echo "unprivileged user namespaces: blocked"; fi
+          echo "libfuse.so.2 before: $(ldconfig -p | grep -c 'libfuse.so.2') entries"
+          packages=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'libfuse2*' 2>/dev/null | awk '/^ii/ {print $2}' || true)
+          echo "libfuse2 packages installed: ${packages:-none}"
+          if [ -n "$packages" ]; then sudo apt-get remove -y $packages; fi
+          sudo ldconfig
+          if ldconfig -p | grep -q 'libfuse.so.2'; then echo "libfuse.so.2 is still here"; exit 1; fi
+          echo "libfuse.so.2 now: absent"
+      - name: Smoke-test the packaged app
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          image=$(ls release/Serra-*-${{ matrix.file }}.AppImage)
+          chmod +x "$image"
+          start=$(date +%s)
+          xvfb-run -a "$image" --smoke | tee smoke.log
+          echo "smoke took $(( $(date +%s) - start ))s"
+          # It ran from the runtime's FUSE mount, not an extracted copy.
+          grep -q '^\[serra\] smoke linux: .*APPDIR /tmp/\.mount_' smoke.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serra-app-linux-${{ matrix.arch }}-${{ github.sha }}
+          path: release/*.AppImage
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

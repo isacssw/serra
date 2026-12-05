@@ -49,3 +49,19 @@ mac:
 dmg:
   sign: false
   writeUpdateInfo: false
+
+# Linux: one AppImage per architecture, built on Linux runners (`pnpm app:package:linux`, docs/app/electron-build.md).
+# `${arch}` names the files Serra-<version>-x86_64.AppImage and Serra-<version>-arm64.AppImage.
+linux:
+  target:
+    - AppImage
+  icon: assets/brand/serra-icon.png
+  category: Development
+  executableName: serra
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  # The .desktop file is named after package.json's desktopName, so a desktop shell links the window to its entry.
+  syncDesktopName: true
+# The static AppImage runtime needs only fusermount3. The default (legacy) runtime needs libfuse.so.2, which current
+# Ubuntu desktops (24.04 and later) no longer install. Only the AppImage reads this; the Mac build ignores it.
+toolsets:
+  appimage: "1.0.3"

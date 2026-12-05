@@ -251,7 +251,7 @@ const JobTabs = ({ sections, group, onPick }: { sections: JobSection[]; group: J
     if (next) onPick(next.group, true);
   };
   return (
-    <div role="tablist" aria-label="Jobs by state" onKeyDown={onKeyDown} className="flex items-center gap-0.5 rounded-lg border border-line bg-hover p-0.5">
+    <div role="tablist" aria-label="Jobs by state" onKeyDown={onKeyDown} className="flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-hover p-0.5">
       {sections.map((section) => {
         const selected = section.group === group;
         const urgent = section.group === 'needs you' && section.rows.length > 0;
