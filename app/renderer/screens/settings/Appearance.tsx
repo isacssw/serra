@@ -7,6 +7,7 @@ import { switchThemeAction, themeLabels, themes } from '../../theme.logic.ts';
 import { themeStore, useTheme } from '../../theme.ts';
 import { cx, Page, useToast } from '../../ui/index.ts';
 import { words } from '../../platform.ts';
+import { AppMenuRow } from './AppMenu.tsx';
 
 const unregister = registerActions([switchThemeAction(themeStore, words)]);
 import.meta.hot?.dispose(unregister);
@@ -65,5 +66,6 @@ export const Appearance = () => (
       <h2 id="theme-label" className="text-[13px] font-medium">Theme</h2>
       <ThemeControl />
     </section>
+    <AppMenuRow />
   </Page>
 );

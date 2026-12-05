@@ -115,3 +115,10 @@ The server's page shows its Serra version in Diagnostics. When it is older than 
 local changes is left alone), installs, restarts the gateway, and goes back to the commit it was on if the new
 version doesn't answer. Bots keep running their own release meanwhile. It needs the gateway as a systemd service
 (`serra server gateway --install`); otherwise run the same command on the server yourself.
+
+## The app's applications menu entry
+
+Run from its AppImage, the app offers once to add Serra to your desktop's applications menu. **Settings ›
+Appearance › Applications menu** adds or removes it any time: `dev.serra.app.desktop` in
+`~/.local/share/applications` (or `$XDG_DATA_HOME/applications`), with its icon. It opens the AppImage where it is
+now, so an update keeps it working; after moving the AppImage, use **Add again**.

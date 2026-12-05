@@ -1,7 +1,7 @@
 // `--smoke` checks, run against the real window: no Node in the page, the bridge is there, and with no daemon the
 // window gets `stopped` and a failing call rejects with its message instead of crashing anything.
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,7 @@ import { writeGraphFixture } from './graph-fixture.ts';
 import { windowOptions } from './window-options.ts';
 import { missingRuntimeFiles } from './runtime-files.ts';
 import { cliBundle } from './cli-install.ts';
+import { appMenuPaths, DESKTOP_ID, desktopEntry } from './app-menu.logic.ts';
 
 interface PageReport {
   require: string;
@@ -1483,6 +1484,63 @@ const runCliChecks = async (appDir: string, home: string): Promise<string[]> => 
   return failures;
 };
 
+/** The PNG's width and height, from its IHDR chunk; null when it isn't a PNG. */
+const pngSize = (bytes: Buffer): { width: number; height: number } | null =>
+  bytes.length >= 24 && bytes.toString('latin1', 1, 4) === 'PNG' ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) } : null;
+
+/**
+ * Settings › Appearance's Applications menu. From a Linux AppImage: the row is there, its Add writes the entry
+ * (`dataHome` is the smoke's own folder, app/main/index.ts) and the icon, and Remove deletes both. With
+ * `SERRA_SMOKE_DESKTOP_COPY` set, the entry is also copied there for `desktop-file-validate`. Anywhere else (the
+ * Mac): no row at all, and main says it is unavailable.
+ */
+const runAppMenuChecks = async (window: BrowserWindow, dataHome: string): Promise<string[]> => {
+  const run = async <T>(script: string): Promise<T> => await window.webContents.executeJavaScript(script) as T;
+  const appImage = process.platform === 'linux' ? process.env.APPIMAGE ?? null : null;
+  const failures: string[] = [];
+  const open = `(async () => {
+    const wait = async (check) => { for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); return check(); };
+    location.hash = '#/settings/appearance';
+    await wait(() => document.querySelector('[data-serra-main] h1')?.textContent === 'Appearance');
+    // The row waits for main's answer: give it time to come (a second where none should), so "no row" means none.
+    for (let i = 0; i < ${appImage ? 100 : 20} && !document.querySelector('[data-app-menu]'); i++) await new Promise((r) => setTimeout(r, 50));
+    return { heading: document.querySelector('[data-serra-main] h1')?.textContent ?? null, row: document.querySelector('[data-app-menu]')?.getAttribute('data-app-menu') ?? null, state: await window.serra.app.appMenu() };
+  })()`;
+  const opened = await run<{ heading: string | null; row: string | null; state: { available: boolean } }>(open);
+  if (opened.heading !== 'Appearance') return [`Settings › Appearance did not open (${opened.heading})`];
+  if (!appImage) {
+    if (opened.row !== null) failures.push('Settings › Appearance shows an Applications menu row off a Linux AppImage');
+    if (opened.state.available) failures.push('main offers the applications menu off a Linux AppImage');
+    console.log(`[serra] smoke app menu: ${process.platform}, no AppImage: row ${opened.row ?? 'absent'}, available ${opened.state.available}`);
+    return failures;
+  }
+  if (opened.row !== 'absent') return [`the Applications menu row is ${opened.row ?? 'missing'}, not offering Add`];
+  const click = (button: string, want: string): string => `(async () => {
+    document.querySelector('[data-app-menu-${button}]')?.click();
+    for (let i = 0; i < 200 && document.querySelector('[data-app-menu]')?.getAttribute('data-app-menu') !== '${want}'; i++) await new Promise((r) => setTimeout(r, 50));
+    return document.querySelector('[data-app-menu]')?.getAttribute('data-app-menu') ?? null;
+  })()`;
+  const paths = appMenuPaths(dataHome);
+  const added = await run<string | null>(click('add', 'installed'));
+  if (added !== 'installed') return [`Add did not install the applications menu entry (row: ${added})`];
+  const entry = existsSync(paths.desktopFile) ? readFileSync(paths.desktopFile, 'utf8') : null;
+  if (entry !== desktopEntry({ appImage, icon: paths.icon })) failures.push(`the entry at ${paths.desktopFile} is not the one for ${appImage}: ${JSON.stringify(entry)}`);
+  const icon = existsSync(paths.icon) ? pngSize(readFileSync(paths.icon)) : null;
+  if (icon?.width !== 512 || icon.height !== 512) failures.push(`the icon at ${paths.icon} is not a 512×512 PNG (${JSON.stringify(icon)})`);
+  // The AppImage's own entry (electron-builder's) names the window class this entry must match.
+  const own = process.env.APPDIR ? join(process.env.APPDIR, `${DESKTOP_ID}.desktop`) : null;
+  const ownClass = own && existsSync(own) ? /^StartupWMClass=(.*)$/m.exec(readFileSync(own, 'utf8'))?.[1] ?? null : null;
+  if (ownClass !== DESKTOP_ID) failures.push(`the AppImage's own ${own ?? 'entry'} has StartupWMClass ${ownClass}, not ${DESKTOP_ID}`);
+  const copy = process.env.SERRA_SMOKE_DESKTOP_COPY;
+  if (copy && entry !== null) copyFileSync(paths.desktopFile, copy);
+  const removed = await run<string | null>(click('remove', 'absent'));
+  if (removed !== 'absent') failures.push(`Remove did not remove the applications menu entry (row: ${removed})`);
+  if (existsSync(paths.desktopFile) || existsSync(paths.icon)) failures.push('Remove left the entry or its icon behind');
+  console.log(`[serra] smoke app menu: added ${paths.desktopFile} (icon ${JSON.stringify(icon)}, AppImage's own StartupWMClass ${ownClass}), removed ${removed === 'absent' ? 'both' : 'nothing'}`);
+  console.log(`[serra] smoke app menu entry:\n${entry ?? '(none)'}`);
+  return failures;
+};
+
 export const runSmokeChecks = async (window: BrowserWindow, resendStatus: () => void, cli: { appDir: string; home: string }): Promise<boolean> => {
   const timer = setTimeout(resendStatus, 300);
   let report: PageReport;
@@ -1539,6 +1597,7 @@ export const runSmokeChecks = async (window: BrowserWindow, resendStatus: () => 
     ...await runChatChecks(window),
     ...await runCustomAcpAgentChecks(window),
     ...await runChannelsChecks(window),
+    ...await runAppMenuChecks(window, join(cli.home, 'data')),
     ...await runFirstRunChecks(window),
   ].filter((failure): failure is string => typeof failure === 'string');
   for (const failure of failures) console.error(`[serra] smoke failed: ${failure}`);

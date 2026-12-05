@@ -12,8 +12,9 @@ directories:
 asar: false
 # Only the bundle and the files the bundle reads at run time. `codeRoot` is the folder holding package.json, so
 # templates/ and examples/ sit at the same relative paths as in the checkout, and the menubar loads its icons from
-# assets/brand next to app/ (app/main/index.ts). Production dependencies (@slack/bolt, electron-store) are added
-# from node_modules by electron-builder; dev dependencies (React, Vite, ...) are bundled or build-only.
+# assets/brand next to app/ (app/main/index.ts), as does the Linux applications menu entry (app/main/app-menu.ts).
+# Production dependencies (@slack/bolt, electron-store) are added from node_modules by electron-builder; dev
+# dependencies (React, Vite, ...) are bundled or build-only.
 files:
   - package.json
   - app/out/**
@@ -22,6 +23,7 @@ files:
   - templates/**
   - examples/**
   - assets/brand/serra-status-*.png
+  - assets/brand/serra-icon.png
 # Updates › Prepare (src/deploy.ts) copies a release from a pristine copy of the daemon's code: the app folder
 # above only has the bundle, and its package.json loses devDependencies, so `pnpm install --frozen-lockfile` would
 # refuse it. `pnpm app:build` stages that copy in app/out/release-source (app/build.ts); it goes, as it is, to

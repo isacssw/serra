@@ -24,6 +24,7 @@ import { Proposals } from './screens/Proposals.tsx';
 import { Secrets } from './screens/Secrets.tsx';
 import { Alerts } from './screens/settings/Alerts.tsx';
 import { Appearance } from './screens/settings/Appearance.tsx';
+import { AppMenuOffer } from './screens/settings/AppMenu.tsx';
 import { CommandLine } from './screens/settings/CommandLine.tsx';
 import { BotSlack } from './screens/settings/BotSlack.tsx';
 import { Channels } from './screens/settings/Channels.tsx';
@@ -136,6 +137,7 @@ const Shell = () => {
       <ScrollToTop />
       <StarPrompt status={status} jobs={currentJobs} />
       <UpdatePrompt />
+      <AppMenuOffer />
     </div>
   );
 };

@@ -4,6 +4,7 @@
 import type { CoreContext, HostPort } from '../../src/handlers/context.ts';
 import type { AppInfo, Handlers } from './bridge.ts';
 import type { AppUpdater } from './app-updater.ts';
+import type { AppMenu } from './app-menu.ts';
 import { installCli, type CliInstallOptions } from './cli-install.ts';
 import { mergePrefs, type PrefsStore } from './prefs.ts';
 import { isExternalUrl } from './window-options.ts';
@@ -22,7 +23,11 @@ export interface HostContext extends HostPort {
   appUpdater?: AppUpdater;
   /** Where Install command line tool writes `serra` and what it runs (cli-install.ts). Absent: it says it can't. */
   cli?: CliInstallOptions;
+  /** Settings › Appearance's Applications menu (app-menu.ts). Absent: unavailable, as on macOS. */
+  appMenu?: AppMenu;
 }
+
+const NO_APP_MENU = { available: false, installed: false, stale: false, offer: false } as const;
 
 export const appHandlers = (context: HostContext): Handlers<'app'> => ({
   info: () => ({ ...context.runtime, profileDir: context.profileDirOrNull() }),
@@ -42,6 +47,16 @@ export const appHandlers = (context: HostContext): Handlers<'app'> => ({
     if (!context.cli) throw new Error('This copy of Serra can’t install the command line tool.');
     return installCli(context.cli);
   },
+  appMenu: () => context.appMenu?.state() ?? { ...NO_APP_MENU },
+  addToAppMenu: () => {
+    if (!context.appMenu) throw new Error('Only Serra’s AppImage on Linux can add itself to the applications menu.');
+    return context.appMenu.add();
+  },
+  removeFromAppMenu: () => {
+    if (!context.appMenu) throw new Error('Only Serra’s AppImage on Linux can add itself to the applications menu.');
+    return context.appMenu.remove();
+  },
+  appMenuOffered: () => { context.appMenu?.offered(); },
 });
 
 /** The profile in use, as the engine selects it: kept in the app's prefs, so the next launch opens the same one. */

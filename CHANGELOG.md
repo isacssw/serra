@@ -4,7 +4,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
-- **Serra on Linux:** each release now has the app for Linux desktops as an AppImage, for x64 and arm64, next to the Mac's `.dmg`, with one `SHA256SUMS` for all of them. Download the one for your architecture, check it, `chmod +x` it and run it. It updates itself like the Mac app: it checks the download against `SHA256SUMS`, swaps the file you started, and puts the old one back if the new one doesn't start. See `docs/app/install.md` and `docs/linux.md`. Nothing changes for the Mac app.
+- **Serra on Linux:** each release now has the app for Linux desktops as an AppImage, for x64 and arm64, next to the Mac's `.dmg`, with one `SHA256SUMS` for all of them. Download the one for your architecture, check it, `chmod +x` it and run it. It updates itself like the Mac app: it checks the download against `SHA256SUMS`, swaps the file you started, and puts the old one back if the new one doesn't start. **Settings › Appearance › Applications menu** adds it to your desktop's app launcher. See `docs/app/install.md` and `docs/linux.md`. Nothing changes for the Mac app.
 
 ## 0.1.0-alpha.12 (2026-12-03)
 

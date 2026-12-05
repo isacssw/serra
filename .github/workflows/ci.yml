@@ -187,10 +187,11 @@ jobs:
           corepack enable --install-directory "$RUNNER_TEMP/pnpm-bin" pnpm
           echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
-      # The virtual display, FUSE 3 for the AppImage runtime, and the libraries Electron loads.
+      # The virtual display, FUSE 3 for the AppImage runtime, the libraries Electron loads, and desktop-file-utils to
+      # check the applications menu entry the smoke test adds (and refresh its folder, as on a desktop).
       - run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth fuse3 libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libnotify4
+          sudo apt-get install -y --no-install-recommends xvfb xauth fuse3 libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libnotify4 desktop-file-utils
       - run: pnpm app:package:linux --${{ matrix.arch }}
       - name: Show the machine the AppImage runs on
         run: |
@@ -212,10 +213,18 @@ jobs:
           image=$(ls release/Serra-*-${{ matrix.file }}.AppImage)
           chmod +x "$image"
           start=$(date +%s)
-          xvfb-run -a "$image" --smoke | tee smoke.log
+          SERRA_SMOKE_DESKTOP_COPY="$RUNNER_TEMP/dev.serra.app.desktop" xvfb-run -a "$image" --smoke | tee smoke.log
           echo "smoke took $(( $(date +%s) - start ))s"
           # It ran from the runtime's FUSE mount, not an extracted copy.
           grep -q '^\[serra\] smoke linux: .*APPDIR /tmp/\.mount_' smoke.log
+          # Settings › Appearance › Applications menu: Add wrote the entry and the icon, Remove deleted both.
+          grep -q '^\[serra\] smoke app menu: added .*removed both$' smoke.log
+      - name: Validate the applications menu entry the app wrote
+        run: |
+          cat "$RUNNER_TEMP/dev.serra.app.desktop"
+          grep -qx "Exec=\"$(realpath release/Serra-*-${{ matrix.file }}.AppImage)\"" "$RUNNER_TEMP/dev.serra.app.desktop"
+          desktop-file-validate "$RUNNER_TEMP/dev.serra.app.desktop"
+          echo "desktop-file-validate: no errors"
       # In-app updates, for real: the next version (N+1) of this build, and two copies of it that don't start (one exits
       # at once, one never opens its window), each built from this same code with its main file changed here.
       - name: Build the next version, and two that don't start

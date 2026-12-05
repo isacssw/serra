@@ -14,6 +14,8 @@ export const runtimeFiles: readonly string[] = [
   'assets/brand/serra-status-up.png',
   'assets/brand/serra-status-needs-you.png',
   'assets/brand/serra-status-down.png',
+  // The icon the Linux AppImage's applications menu entry copies (app-menu.ts).
+  'assets/brand/serra-icon.png',
   // Read through `codeRoot` by src/setup.ts and the profile checks.
   'templates/brief.md',
   'templates/manifest.json',

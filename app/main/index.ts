@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, powerMonitor, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, shell } from 'electron';
 import { defaultProfileRoot, profileArgument } from '../../src/config.ts';
 import { pushChannel } from './bridge.ts';
 import { createEngine } from '../../src/handlers/index.ts';
@@ -45,6 +45,8 @@ import { followActiveProfile, type ActiveProfileFollower } from './active-profil
 import { toolPath } from './tool-path.ts';
 import { refreshCli, type CliCopy } from './cli-install.ts';
 import { appImageEnvFixes } from './appimage-env.logic.ts';
+import { appMenu } from './app-menu.ts';
+import { appImageOf, dataHome } from './app-menu.logic.ts';
 import { stopAll as stopToolChecks } from '../../src/exec.ts';
 import { releasesUrl, type AppUpdateView } from '../../src/app-updates.ts';
 import { createAppUpdater, type AppUpdater } from './app-updater.ts';
@@ -210,6 +212,21 @@ const start = async (): Promise<void> => {
   const cliCopy: CliCopy | null = process.platform === 'linux' && app.isPackaged && process.env.APPIMAGE
     ? { root: profileRoot, version: app.getVersion(), findNode: () => findNode(profileDirOrNull() ?? profileRoot) }
     : null;
+  /** The AppImage this runs from (Linux only): what the applications menu entry opens. Null on macOS. */
+  const appImage = app.isPackaged ? appImageOf(process.platform, process.env) : null;
+  // Settings › Appearance's Applications menu: only a Linux AppImage has it (app-menu.ts). The smoke test's entry goes
+  // in its own throwaway folder, never this computer's menu, and its window shows no first-launch notice.
+  const menu = appImage ? appMenu({
+    appImage,
+    dataHome: smokeUserData ? join(smokeUserData, 'data') : dataHome(process.env, homedir()),
+    iconPng: () => {
+      const icon = nativeImage.createFromPath(join(appDir, '../assets/brand/serra-icon.png'));
+      if (icon.isEmpty()) throw new Error('This copy of Serra has no icon (assets/brand/serra-icon.png). Reinstall Serra.');
+      return icon.resize({ width: 512, height: 512, quality: 'best' }).toPNG();
+    },
+    offeredFile: join(app.getPath('userData'), 'app-menu-offered'),
+  }) : null;
+  if (menu && smoke) menu.offered();
   // What only this Mac can do: its dialogs, the Finder, the Trash and the browser, and the app's own prefs.
   const host: HostContext = {
     prefs,
@@ -220,6 +237,7 @@ const start = async (): Promise<void> => {
     // Settings › Command line: `serra` runs this executable as Node on the bundle in this app folder; from an AppImage,
     // the computer's Node on a copy of it (cli-install.ts).
     cli: { home: homedir(), executable: app.getPath('exe'), appDir, ...(cliCopy ? { copy: cliCopy } : {}) },
+    ...(menu ? { appMenu: menu } : {}),
     trashItem: (path) => shell.trashItem(path),
     chooseFolder: async ({ title, buttonLabel, defaultPath }) => {
       const options = { title, buttonLabel, properties: ['openDirectory' as const, 'createDirectory' as const], ...(defaultPath && existsSync(defaultPath) ? { defaultPath } : {}) };

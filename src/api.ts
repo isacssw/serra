@@ -231,6 +231,18 @@ export interface AppInfo {
   profileDir: string | null;
 }
 
+/** Settings › Appearance's Applications menu row (app/main/app-menu.ts): only a Linux AppImage has it. */
+export interface AppMenuState {
+  /** Running from an AppImage on Linux: the row shows. False on macOS and every other launch. */
+  available: boolean;
+  /** The entry is in `~/.local/share/applications`. */
+  installed: boolean;
+  /** The entry opens another file (the AppImage was moved): Add again points it here. */
+  stale: boolean;
+  /** Show the first launch's notice: an AppImage with no entry, never offered before. */
+  offer: boolean;
+}
+
 /** Where Install command line tool put `serra`, and whether a new shell finds it without a PATH change. */
 export interface CliInstall { path: string; onPath: boolean }
 
@@ -271,6 +283,14 @@ export interface SerraApi {
     rendered(): void;
     /** Settings › Command line: puts the `serra` command in `~/.local/bin` (docs/cli.md). Replaces only a `serra` it wrote. */
     installCli(): CliInstall;
+    /** Settings › Appearance: whether Serra is in the Linux applications menu. Unavailable off an AppImage. */
+    appMenu(): AppMenuState;
+    /** Adds (or points again at this AppImage) the applications menu entry and its icon. */
+    addToAppMenu(): AppMenuState;
+    /** Deletes the entry and its icon. */
+    removeFromAppMenu(): AppMenuState;
+    /** The first launch's notice was shown, so it never shows again. */
+    appMenuOffered(): void;
   };
   /**
    * Servers this Mac is paired with (SB-32), answered by the Mac app itself, like `app`: the pairing and the Keychain
@@ -711,7 +731,7 @@ const methods = <N extends Namespace>() => <const L extends readonly string[]>(l
 
 /** Every method by namespace. The type check keeps it equal to `SerraApi`; the app's preload and router loop over it. */
 export const bridgeMethods = {
-  app: methods<'app'>()(['info', 'getPrefs', 'setPrefs', 'openExternal', 'openProfileFolder', 'rendered', 'installCli']),
+  app: methods<'app'>()(['info', 'getPrefs', 'setPrefs', 'openExternal', 'openProfileFolder', 'rendered', 'installCli', 'appMenu', 'addToAppMenu', 'removeFromAppMenu', 'appMenuOffered']),
   servers: methods<'servers'>()(['probe', 'pair', 'cancel', 'pairOverSsh', 'list', 'status', 'retry', 'devices', 'revoke', 'forget', 'update', 'updateState']),
   moves: methods<'moves'>()(['preflight', 'start', 'restorePreflight', 'restore', 'stop', 'resume', 'list', 'dismiss', 'backups']),
   setup: methods<'setup'>()([
