@@ -18,7 +18,10 @@ or leave it empty for the agent's own default. The choice applies to the next jo
 [Orca](https://github.com/stablyai/orca) manages workspaces, worktrees (`~/orca/workspaces/`), and your enabled coding agents (`cursor`, `claude`, `codex`, `opencode`, etc.) out-of-process.
 
 - **Binary discovery:** Serra checks `ORCA_BIN`, `orca` on `PATH`, then `/Applications/Orca.app/Contents/Resources/bin/orca`.
-- **Setup:** pick **Orca** in **Settings › Worker › Agent**, with an inner **Agent** (live installed agents populate when Orca is running), optional **Model**, and optional **Effort** (`--effort` requires a model). In `agent-backend.json`, set `"backend": "orca"` and `"orca": { "agent", "model", "effort", "bin", "environment" }` (all `orca` fields are optional).
+- **Setup:** pick **Orca** in **Settings › Worker › Agent**, with an inner **Agent** (live installed agents populate when Orca is running), optional **Model**, and optional **Effort** (`--effort` requires a model). When Orca is running, **Model** lists the models Orca reports for the chosen inner agent; **Default** leaves it to Orca, and the field takes a typed model ID while Orca is closed. In `agent-backend.json`, set `"backend": "orca"` and `"orca": { "agent", "model", "effort", "bin", "environment" }` (all `orca` fields are optional).
+- **Cursor:** Orca's structured chat needs Cursor CLI 2026.10.21 or later. Update it with `cursor-agent update`, or `brew upgrade --cask cursor-cli` for the Homebrew cask.
+- **Branches:** Orca adds its own prefix to branch names (for example `bot/<slug>-<suffix>`), so the branch in Orca can differ from the one Serra asked for.
+- **Platform:** macOS today. Serra's Orca backend is verified on macOS only and doesn't claim Linux or Windows.
 - **Persistence:** runs live out-of-process in Orca and persist across Serra restarts.
 - **Worktrees and files:** worktrees live in `~/orca/workspaces/`. **Jobs › Clean up** only removes T3's; Orca manages its own. Images and files saved in `~/orca/workspaces/` can be shared back to Slack and **Jobs › Chat**.
 - **Transcripts and follow-ups:** Orca runs have no web link; **Jobs › Chat** shows the transcript. Follow-ups queue via `orca orchestration send` while a turn runs, and waiting or blocked prompts notify in chat so you can answer in Orca.

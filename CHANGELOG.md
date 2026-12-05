@@ -5,6 +5,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 ## Unreleased
 
 - **Orca agent backend:** run jobs on [Orca](https://github.com/stablyai/orca) out-of-process. Pick **Orca** in **Settings › Worker › Agent** (or `serra agent set orca [--agent <id>] [--model <model>] [--effort <level>]`, stored under `orca` in `agent-backend.json`) with an inner provider, optional model, and optional reasoning effort. Runs persist across Serra restarts, show their transcript and follow-ups in **Jobs › Chat**, share images and files from `~/orca/workspaces/`, and notify in chat when waiting or blocked in Orca. Meetings and the weekly knowledge review stay on T3, and older bot builds ignore `"orca"` and fall back safely. See `docs/agent-backends.md`.
+- **Orca, steadier:** **Settings › Worker** lists the models Orca reports for the chosen inner agent (a typed model ID still works while Orca is closed), a Serra restart between Orca's worktree launch and Serra's save now finds that chat again even before Orca renames it, and a stuck `agent show`/`agent read` or follow-up fails in 15–30 seconds instead of holding the job.
 
 ## 0.1.0-alpha.12 (2026-12-03)
 

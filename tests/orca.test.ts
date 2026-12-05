@@ -10,6 +10,7 @@ import {
   findOrca,
   installedOrcaAgents,
   listOrcaAgents,
+  listOrcaModels,
   listOrcaRepos,
   orcaWorktreesDir,
   OrcaError,
@@ -114,6 +115,40 @@ test('installedOrcaAgents parses agents list and rejects malformed entries', asy
 
   const bad = makeRunner(() => okJson({ agents: [{ id: 'claude', name: 'Claude' }] }));
   await assert.rejects(installedOrcaAgents('/Users/you/bin/orca', { exec: bad.exec }), /Unexpected entry/);
+});
+
+test('listOrcaModels lists model ids for an agent, forwards --environment, and rejects malformed answers', async () => {
+  const { exec, calls } = makeRunner(() => okJson({
+    models: [
+      { id: 'claude-sonnet-4-5', name: 'Sonnet 4.5' },
+      { id: 'claude-opus-4-1' },
+    ],
+  }));
+  assert.deepEqual(
+    await listOrcaModels('claude', '/Users/you/bin/orca', { environment: 'mac-mini', exec }),
+    [{ id: 'claude-sonnet-4-5' }, { id: 'claude-opus-4-1' }],
+  );
+  assert.deepEqual(calls[0]?.args, ['agent', 'models', '--agent', 'claude', '--environment=mac-mini', '--json']);
+
+  const notList = makeRunner(() => okJson({ models: 'nope' }));
+  await assert.rejects(
+    listOrcaModels('claude', '/Users/you/bin/orca', { exec: notList.exec }),
+    (error: unknown) => error instanceof OrcaError && error.code === 'invalid_response',
+  );
+
+  const badEntry = makeRunner(() => okJson({ models: [{ name: 'No id' }] }));
+  await assert.rejects(
+    listOrcaModels('claude', '/Users/you/bin/orca', { exec: badEntry.exec }),
+    /Unexpected entry in Orca agent models output/,
+  );
+
+  // An agent id that would parse as a flag is refused before any spawn.
+  const guarded = makeRunner(() => okJson({ models: [] }));
+  await assert.rejects(
+    listOrcaModels('--environment=evil', '/Users/you/bin/orca', { exec: guarded.exec }),
+    (error: unknown) => error instanceof OrcaError && error.code === 'invalid_argument',
+  );
+  assert.equal(guarded.calls.length, 0);
 });
 
 test('listOrcaRepos and ensureOrcaRepo match by path/realpath and add missing git or folder repos', async (t) => {

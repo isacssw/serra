@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Boxes, Cloud, Code2, FileCode2, Layers, MousePointer2, Plus, Rocket, Sparkle, SquareTerminal, Terminal, X } from 'lucide-react';
 import type { AgentBackendView } from '../../../../src/agent/acp-agents.ts';
-import type { OrcaRuntimeStatus } from '../../../../src/api.ts';
+import type { OrcaModel, OrcaRuntimeStatus } from '../../../../src/api.ts';
 import { serra } from '../../bridge.ts';
 import { BrandMark, Button, cx, Dialog, Input, useToast } from '../../ui/index.ts';
 import {
@@ -45,6 +45,8 @@ export const useAgentBackend = () => {
   const [saving, setSaving] = useState(false);
   const [orcaStatus, setOrcaStatus] = useState<OrcaRuntimeStatus | null>(null);
   const [orcaLoading, setOrcaLoading] = useState(false);
+  const [orcaModels, setOrcaModels] = useState<OrcaModel[]>([]);
+  const [orcaModelsLoading, setOrcaModelsLoading] = useState(false);
   const [probeTick, setProbeTick] = useState(0);
 
   const load = useCallback((silent = false) => {
@@ -85,6 +87,25 @@ export const useAgentBackend = () => {
     return () => { live = false; };
   }, [orcaInstalled, orcaBin, probeTick, wantsOrca]);
 
+  // The Model control: Orca's catalog for the chosen inner agent (empty means Orca's default agent). A closed Orca or
+  // an agent with no catalog answers [], and the screen keeps its free-text fallback.
+  const orcaAgentForModels = draft.orcaAgent.trim() || view?.orca.agent || '';
+  useEffect(() => {
+    const bridge = serra();
+    if (!bridge || !orcaInstalled || !wantsOrca) {
+      setOrcaModels([]);
+      setOrcaModelsLoading(false);
+      return undefined;
+    }
+    let live = true;
+    setOrcaModelsLoading(true);
+    bridge.meetings.orcaModels(orcaAgentForModels).then(
+      (models) => { if (live) setOrcaModels(models); },
+      () => { if (live) setOrcaModels([]); },
+    ).finally(() => { if (live) setOrcaModelsLoading(false); });
+    return () => { live = false; };
+  }, [orcaInstalled, orcaBin, probeTick, wantsOrca, orcaAgentForModels]);
+
   // What is saved replaces the draft whenever it changes (a save, or an edit on disk).
   const saved = view ? savedAgentDraft(view) : emptyAgentDraft();
   const savedKey = `${saved.choice}\n${saved.model}\n${saved.orcaAgent}\n${saved.orcaModel}\n${saved.orcaEffort}`;
@@ -105,7 +126,7 @@ export const useAgentBackend = () => {
   useSaveBarSection('agentBackend', { changed, valid: true, saving, applies: 'next job', save, reset: () => setDraft(saved), reveal: () => {} });
 
   return {
-    view, setView, draft, saving, orcaStatus, orcaLoading,
+    view, setView, draft, saving, orcaStatus, orcaLoading, orcaModels, orcaModelsLoading,
     /** Picks an option; an ACP agent brings back its saved model, and Orca brings back its saved config. */
     pick: (choice: string) => setDraft((current) => ({
       choice,

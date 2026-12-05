@@ -268,6 +268,7 @@ test('setAgentBackend with orca validates binary, older-release guard, and confi
     version: null,
     agents: [],
   });
+  assert.deepEqual(await missingHandlers.orcaModels(), []);
 
   // Install executable `orca` on searchPath.
   const orcaBin = join(binDir, 'orca');
@@ -290,6 +291,7 @@ test('setAgentBackend with orca validates binary, older-release guard, and confi
   );
 
   let failRuntime = false;
+  let badModels = false;
   const liveHandlers = meetingsHandlers(engineContext(ctxWithPush), {
     searchPath: async () => binDir,
     orcaDefaultBin: missingDefault,
@@ -303,6 +305,15 @@ test('setAgentBackend with orca validates binary, older-release guard, and confi
           id: '1',
           ok: true,
           result: { agents: [{ id: 'claude', name: 'Claude', default: true }, { id: 'codex', name: 'Codex', default: false }] },
+        });
+      }
+      if (args[0] === 'agent' && args[1] === 'models') {
+        if (badModels) return JSON.stringify({ id: '1', ok: true, result: { models: 'nope' } });
+        const agent = args[args.indexOf('--agent') + 1];
+        return JSON.stringify({
+          id: '1',
+          ok: true,
+          result: { models: agent === 'codex' ? [{ id: 'gpt-5' }] : [{ id: 'claude-sonnet-4-5' }, { id: 'claude-opus-4-1' }] },
         });
       }
       throw new Error(`unexpected Orca call: ${args.join(' ')}`);
@@ -339,6 +350,13 @@ test('setAgentBackend with orca validates binary, older-release guard, and confi
     ],
   });
 
+  // The Model picker's catalog: the saved agent by default, or the agent the window names; bad shapes answer [].
+  assert.deepEqual(await liveHandlers.orcaModels(), [{ id: 'claude-sonnet-4-5' }, { id: 'claude-opus-4-1' }]);
+  assert.deepEqual(await liveHandlers.orcaModels('codex'), [{ id: 'gpt-5' }]);
+  badModels = true;
+  assert.deepEqual(await liveHandlers.orcaModels(), []);
+  badModels = false;
+
   failRuntime = true;
   const offlineStatus = await liveHandlers.orcaStatus();
   assert.equal(offlineStatus.installed, true);
@@ -347,4 +365,6 @@ test('setAgentBackend with orca validates binary, older-release guard, and confi
   assert.equal(offlineStatus.version, null);
   assert.deepEqual(offlineStatus.agents, []);
   assert.match(offlineStatus.error ?? '', /Orca isn't running/);
+  // A closed Orca leaves the screen's typed model fallback in place.
+  assert.deepEqual(await liveHandlers.orcaModels(), []);
 });

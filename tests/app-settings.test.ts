@@ -9,7 +9,7 @@ import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
   agentChoice, agentDraftChanged, agentMark, agentOptions, emptyAgentDraft, ORCA_EFFORT_OPTIONS, orcaEffortOptions,
-  orcaModelDescription, savedAgentDraft,
+  orcaModelDescription, orcaModelOptions, savedAgentDraft,
 } from '../app/renderer/screens/settings/agent-backend.logic.ts';
 import { isT3Task, taskRepliesLabel } from '../app/renderer/screens/newTask.logic.ts';
 import {
@@ -396,6 +396,19 @@ test('Orca in Settings › Worker: card placement, draft hydration, dirty check,
   assert.deepEqual(ORCA_EFFORT_OPTIONS.map((option) => option.value), ['', 'low', 'medium', 'high', 'xhigh']);
   assert.deepEqual(orcaEffortOptions('high').map((option) => option.value), ['', 'low', 'medium', 'high', 'xhigh']);
   assert.equal(orcaEffortOptions('max').at(-1)?.value, 'max', 'preserves a custom effort from agent-backend.json');
+
+  // The Model catalog: Orca's default first, then its models, and a saved id Orca no longer lists stays selectable.
+  assert.deepEqual(orcaModelOptions([{ id: 'claude-sonnet-4-5' }, { id: 'claude-opus-4-1' }], ''), [
+    { value: '', label: 'Default' },
+    { value: 'claude-sonnet-4-5', label: 'claude-sonnet-4-5' },
+    { value: 'claude-opus-4-1', label: 'claude-opus-4-1' },
+  ]);
+  assert.deepEqual(orcaModelOptions([{ id: 'claude-sonnet-4-5' }], 'claude-sonnet-4-5').map((option) => option.value), ['', 'claude-sonnet-4-5']);
+  assert.deepEqual(orcaModelOptions([{ id: 'claude-sonnet-4-5' }], 'my-custom-model').at(-1), {
+    value: 'my-custom-model',
+    label: 'my-custom-model',
+    detail: 'Saved',
+  });
 
   assert.equal(
     orcaModelDescription({ installed: true, running: true, reachable: true, version: '1.4.278', agents: [] }),

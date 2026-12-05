@@ -6,7 +6,7 @@ import type { OrcaRuntimeStatus } from '../../../../src/api.ts';
 import type { T3Providers } from '../../../../src/t3-providers.ts';
 import { serra } from '../../bridge.ts';
 import { Input, Select } from '../../ui/index.ts';
-import { agentMark, orcaEffortOptions, orcaModelDescription } from './agent-backend.logic.ts';
+import { agentMark, orcaEffortOptions, orcaModelDescription, orcaModelOptions } from './agent-backend.logic.ts';
 import { AddAgentCard, AgentGlyph, AgentPicker, ConfigFileButton, useAgentBackend, type AgentBackend } from './AgentBackend.tsx';
 import { ConnectEveCard, EveStatus } from './EveAgent.tsx';
 import { EVE_CLOUD_ID } from '../../setup/eve.logic.ts';
@@ -112,13 +112,27 @@ const ModelSection = ({ backend, profile, state }: { backend: AgentBackend; prof
                 onChange={(event) => backend.setOrcaAgent(event.target.value)}
               />
             )}
-          <Input
-            label="Model"
-            placeholder="Default"
-            spellCheck={false}
-            value={backend.draft.orcaModel}
-            onChange={(event) => backend.setOrcaModel(event.target.value)}
-          />
+          {backend.orcaModels.length > 0
+            ? (
+              <Select
+                id="worker-orca-model"
+                label="Model"
+                value={backend.draft.orcaModel}
+                options={orcaModelOptions(backend.orcaModels, backend.draft.orcaModel)}
+                hint={backend.orcaModelsLoading ? 'Refreshing Orca’s models…' : undefined}
+                onChange={(model) => backend.setOrcaModel(model)}
+              />
+            )
+            : (
+              <Input
+                label="Model"
+                placeholder="Default"
+                spellCheck={false}
+                hint={backend.orcaModelsLoading ? 'Asking Orca for its models…' : undefined}
+                value={backend.draft.orcaModel}
+                onChange={(event) => backend.setOrcaModel(event.target.value)}
+              />
+            )}
           <Select
             id="worker-orca-effort"
             label="Effort"

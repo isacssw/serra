@@ -16,6 +16,12 @@ export const DEFAULT_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/o
 /** A launch checkout, setup hooks and the agent's first turn: longer than a read, which only asks what happened. */
 export const ORCA_START_TIMEOUT_MS = 180_000;
 
+/** A read (`agent show`, `agent read`, the model catalog): quick, so a hung CLI fails the poll instead of stalling it. */
+export const ORCA_READ_TIMEOUT_MS = 15_000;
+
+/** A follow-up send: orchestration mail delivery can take longer than a read, but still must not hold a job forever. */
+export const ORCA_SEND_TIMEOUT_MS = 30_000;
+
 /** The root directory where Orca creates managed worktrees, resolved now so a changed `HOME` is honoured. */
 export const orcaWorktreesDir = (): string => join(homedir(), 'orca', 'workspaces');
 
@@ -217,7 +223,8 @@ const safeRealpath = (filePath: string): string => {
   }
 };
 
-const slugify = (text: string): string =>
+/** The worktree name Orca is given for a title (`worktree create --name=…`), and that it reports back in `workspace`. */
+export const orcaSlug = (text: string): string =>
   text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -331,6 +338,31 @@ export const orcaStatus = async (bin = DEFAULT_ORCA_BIN, options?: OrcaCallOptio
   return { running, reachable, state, appVersion };
 };
 
+/** One model Orca's catalog offers for an inner agent. */
+export interface OrcaModel {
+  id: string;
+}
+
+/** Lists the models Orca offers for an inner agent (`orca agent models --agent <id>`). */
+export const listOrcaModels = async (
+  agent: string,
+  bin = DEFAULT_ORCA_BIN,
+  options?: OrcaCallOptions,
+): Promise<OrcaModel[]> => {
+  const result = await runOrca(bin, ['agent', 'models', '--agent', flagValue('Orca agent', agent)], options);
+  if (!isRecord(result) || !Array.isArray(result.models)) {
+    throw new OrcaError('invalid_response', 'Unexpected Orca agent models output.');
+  }
+  const models: OrcaModel[] = [];
+  for (const item of result.models) {
+    if (!isRecord(item) || typeof item.id !== 'string' || item.id.length === 0) {
+      throw new OrcaError('invalid_response', 'Unexpected entry in Orca agent models output.');
+    }
+    models.push({ id: item.id });
+  }
+  return models;
+};
+
 /** Lists agent CLIs installed and launchable in Orca. */
 export const installedOrcaAgents = async (bin = DEFAULT_ORCA_BIN, options?: OrcaCallOptions): Promise<OrcaInstalledAgent[]> => {
   const result = await runOrca(bin, ['agent', 'installed'], options);
@@ -424,7 +456,7 @@ export const startOrcaWorktree = async (
   options?: OrcaCallOptions,
 ): Promise<OrcaWorktreeStartResult> => {
   const repoId = await ensureOrcaRepo(input.project, 'git', bin, options);
-  const slug = input.name?.trim() || slugify(input.title || input.branch);
+  const slug = input.name?.trim() || orcaSlug(input.title || input.branch);
   const args = [
     'worktree', 'create',
     `--name=${slug}`,
