@@ -4,22 +4,35 @@
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
+import { toolEnv } from './exec.ts';
 import { isRecord, parseJson } from './json-guards.ts';
 import { CommandError } from './lib/errors.ts';
+import { mergePaths } from './shell-path.ts';
 import { run } from './t3.ts';
 
 /** Default macOS path for the Orca CLI shipped inside Orca.app. */
 export const DEFAULT_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca';
 
-/** Default root directory where Orca creates managed worktrees. */
-export const ORCA_WORKTREES_DIR = join(homedir(), 'orca', 'workspaces');
+/** The root directory where Orca creates managed worktrees, resolved now so a changed `HOME` is honoured. */
+export const orcaWorktreesDir = (): string => join(homedir(), 'orca', 'workspaces');
+
+/**
+ * PATH to find the CLI with: the daemon's, then the folders a GUI-launched app never inherits from a login shell.
+ * `findOrca` still falls back to the app bundle on macOS, so a default install is found either way.
+ */
+export const orcaSearchPath = (path = process.env.PATH ?? ''): string =>
+  mergePaths(path, '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin'));
 
 const ORCA_SESSION_PREFIX = 'orca_session_id:';
+/** A session id the CLI may be given as an argument: no leading `-` (which would parse as a flag), no whitespace. */
+const ORCA_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 const NOT_RUNNING_RE = /runtime_unavailable|daemon_unavailable|ECONNREFUSED|not running|unable to connect|could ?n[o']t connect|connection refused/i;
 const ORCA_MAIL_HEADER = /^─{2,}\s*From:\s.+$/i;
 const ORCA_MAIL_SUBJECT = /^Subject:\s.*$/i;
 const ORCA_MAIL_REPLY_HINT = /^\[Reply:\s*orca orchestration reply\b.*\]$/i;
-const ORCA_MAIL_FOOTER = /^─{2,}(?:.*─{2,}|─*)\s*$/;
+const ORCA_MAIL_FOOTER = /^─{3,}\s*$/;
+const ORCA_MAIL_REPLY_FOOTER = /^─{2,}\s*Reply with:\s*orca orchestration reply\b.*─{2,}\s*$/i;
+const isMailFooter = (line: string): boolean => ORCA_MAIL_FOOTER.test(line) || ORCA_MAIL_REPLY_FOOTER.test(line);
 
 /** Runs an Orca CLI command and resolves with its stdout. Rejects on non-zero exit or spawn failure. */
 export type OrcaRunner = (cmd: string, args: string[], options?: { input?: string; timeoutMs?: number }) => Promise<string>;
@@ -101,7 +114,7 @@ interface OrcaAgentPlace {
   updatedAt: string | null;
 }
 
-interface OrcaAgentShow {
+export interface OrcaAgentShow {
   orcaSessionId: string;
   kind: string;
   place: OrcaAgentPlace | null;
@@ -111,7 +124,7 @@ export type OrcaReadEntry =
   | { kind: 'message'; role: 'user' | 'assistant'; text: string }
   | { kind: 'error'; text: string };
 
-interface OrcaAgentRead {
+export interface OrcaAgentRead {
   orcaSessionId: string;
   kind: string;
   agent: string;
@@ -149,7 +162,8 @@ const isExecutableFile = (file: string): boolean => {
 const findOnPath = (command: string, path: string): string | null => {
   if (!command || command.includes('/')) return null;
   for (const folder of path.split(delimiter)) {
-    if (!folder) continue;
+    // A relative entry would resolve against Serra's folder here and against the project's when spawned.
+    if (!folder || !isAbsolute(folder)) continue;
     const candidate = join(folder, command);
     if (isExecutableFile(candidate)) return candidate;
   }
@@ -178,6 +192,19 @@ export const findOrca = (path: string, env: NodeJS.ProcessEnv = process.env, def
 const rawSessionId = (id: string): string => (id.startsWith(ORCA_SESSION_PREFIX) ? id.slice(ORCA_SESSION_PREFIX.length) : id);
 
 const qualifiedSessionId = (id: string): string => (id.startsWith(ORCA_SESSION_PREFIX) ? id : `${ORCA_SESSION_PREFIX}${id}`);
+
+/** A session id as an argv value: refuses one that would parse as a flag or smuggle a second argument. */
+const sessionArgument = (id: string): string => {
+  const raw = rawSessionId(id.trim());
+  if (!ORCA_SESSION_ID.test(raw)) throw new OrcaError('invalid_session_id', 'That Orca session ID looks wrong.');
+  return raw;
+};
+
+/** A non-text value (agent, model, ref, path) as an argv value: refuses one a CLI would read as another flag. */
+const flagValue = (what: string, value: string): string => {
+  if (!value || value.startsWith('-') || /[\0\r\n]/.test(value)) throw new OrcaError('invalid_argument', `Invalid ${what}.`);
+  return value;
+};
 
 const safeRealpath = (filePath: string): string => {
   try {
@@ -219,6 +246,10 @@ const orcaErrorFromEnvelope = (err: unknown): OrcaError => {
   return new OrcaError(code, rawMessage || `Orca returned an error (${code}).`);
 };
 
+/** The default runner: the Orca CLI gets the allowlisted environment, never the daemon's tokens. */
+const defaultExec: OrcaRunner = (cmd, args, options) =>
+  run(cmd, args, { ...options, env: toolEnv(process.env.PATH ?? '') });
+
 const runOrca = async (
   bin: string,
   args: string[],
@@ -227,10 +258,10 @@ const runOrca = async (
 ): Promise<unknown> => {
   const fullArgs = [
     ...args,
-    ...(options.environment ? ['--environment', options.environment] : []),
+    ...(options.environment ? [`--environment=${flagValue('Orca environment', options.environment)}`] : []),
     '--json',
   ];
-  const exec = options.exec ?? run;
+  const exec = options.exec ?? defaultExec;
   const label = `orca ${args.slice(0, 2).join(' ')}`.trim();
   let raw: string;
   try {
@@ -246,11 +277,12 @@ const runOrca = async (
       if (error.reason === 'timeout') {
         throw new OrcaError('timeout', `\`${error.command}\` didn't answer in time. Try again.`);
       }
-      const envelope = extractJsonObject(error.detail);
+      // The envelope is on stdout; stderr may hold a warning the command also printed.
+      const envelope = extractJsonObject(error.stdout) ?? extractJsonObject(error.detail);
       if (envelope && envelope.ok === false) {
         throw orcaErrorFromEnvelope(envelope.error);
       }
-      if (NOT_RUNNING_RE.test(error.detail)) {
+      if (NOT_RUNNING_RE.test(`${error.detail}\n${error.stdout}`)) {
         throw new OrcaError('runtime_unavailable', "Orca isn't running. Open Orca and try again.");
       }
       const line = error.detail.split('\n', 1)[0]?.trim();
@@ -342,7 +374,7 @@ export const ensureOrcaRepo = async (
   const canonical = safeRealpath(repoPath);
   const existing = repos.find((repo) => repo.path === repoPath || safeRealpath(repo.path) === canonical);
   if (existing) return existing.id;
-  const addArgs = ['repo', 'add', '--path', repoPath, ...(kind === 'folder' ? ['--kind', 'folder'] : [])];
+  const addArgs = ['repo', 'add', '--path', flagValue('repository path', repoPath), ...(kind === 'folder' ? ['--kind', 'folder'] : [])];
   const result = await runOrca(bin, addArgs, options);
   const id = isRecord(result)
     ? (typeof result.id === 'string' && result.id
@@ -376,7 +408,7 @@ const renameOrcaChatBestEffort = async (
   const name = title?.trim();
   if (!name) return;
   try {
-    await runOrca(bin, ['chat', 'rename', '--session', rawSessionId(sessionId), '--name', name], options);
+    await runOrca(bin, ['chat', 'rename', '--session', sessionArgument(sessionId), `--name=${name}`], options);
   } catch {
     // Best effort: never fail session startup if renaming the tab fails.
   }
@@ -392,15 +424,16 @@ export const startOrcaWorktree = async (
   const slug = input.name?.trim() || slugify(input.title || input.branch);
   const args = [
     'worktree', 'create',
-    '--name', slug,
-    '--repo', `id:${repoId}`,
-    '--base-branch', input.baseRef,
-    '--branch', input.branch,
-    '--agent', input.agent,
+    `--name=${slug}`,
+    '--repo', `id:${flagValue('Orca repo id', repoId)}`,
+    '--base-branch', flagValue('base ref', input.baseRef),
+    '--branch', flagValue('branch', input.branch),
+    '--agent', flagValue('Orca agent', input.agent),
     '--surface', 'chat',
-    '--prompt', input.brief,
-    ...(input.model ? ['--model', input.model] : []),
-    ...(input.effort ? ['--effort', input.effort] : []),
+    // `=` keeps a brief that starts with `-` (Markdown frontmatter, a diff) from being read as another flag.
+    `--prompt=${input.brief}`,
+    ...(input.model ? ['--model', flagValue('model', input.model)] : []),
+    ...(input.effort ? ['--effort', flagValue('reasoning effort', input.effort)] : []),
     '--no-parent',
   ];
   const result = await runOrca(bin, args, options);
@@ -423,12 +456,12 @@ export const startOrcaFolder = async (
   await ensureOrcaRepo(input.path, 'folder', bin, options);
   const args = [
     'agent', 'launch',
-    '--agent', input.agent,
-    '--worktree', `path:${input.path}`,
+    '--agent', flagValue('Orca agent', input.agent),
+    '--worktree', `path:${flagValue('workspace path', input.path)}`,
     '--surface', 'chat',
-    '--prompt', input.brief,
-    ...(input.model ? ['--model', input.model] : []),
-    ...(input.effort ? ['--effort', input.effort] : []),
+    `--prompt=${input.brief}`,
+    ...(input.model ? ['--model', flagValue('model', input.model)] : []),
+    ...(input.effort ? ['--effort', flagValue('reasoning effort', input.effort)] : []),
   ];
   const result = await runOrca(bin, args, options);
   const { sessionId, detail } = extractLaunchSession(result);
@@ -459,7 +492,7 @@ export const showOrcaAgent = async (
   bin = DEFAULT_ORCA_BIN,
   options?: OrcaCallOptions,
 ): Promise<OrcaAgentShow> => {
-  const result = await runOrca(bin, ['agent', 'show', sessionId], options);
+  const result = await runOrca(bin, ['agent', 'show', sessionArgument(sessionId)], options);
   if (!isRecord(result) || typeof result.orcaSessionId !== 'string' || typeof result.kind !== 'string') {
     throw new OrcaError('invalid_response', `Unexpected Orca agent show output for ${sessionId}.`);
   }
@@ -485,7 +518,7 @@ export const readOrcaAgent = async (
   options?: OrcaCallOptions,
 ): Promise<OrcaAgentRead> => {
   const clamped = Math.min(100, Math.max(1, Math.trunc(limit)));
-  const result = await runOrca(bin, ['agent', 'read', sessionId, '--limit', String(clamped)], options);
+  const result = await runOrca(bin, ['agent', 'read', sessionArgument(sessionId), '--limit', String(clamped)], options);
   if (!isRecord(result) || typeof result.orcaSessionId !== 'string' || !Array.isArray(result.entries)) {
     throw new OrcaError('invalid_response', `Unexpected Orca agent read output for ${sessionId}.`);
   }
@@ -548,7 +581,7 @@ export const sendOrcaMessage = async (
     [
       'orchestration', 'send',
       '--from', 'serra',
-      '--to', qualifiedSessionId(sessionId),
+      '--to', qualifiedSessionId(sessionArgument(sessionId)),
       '--subject', 'Follow-up',
       '--body-file', '-',
     ],
@@ -571,12 +604,13 @@ export const stripOrcaMailEnvelope = (text: string): string => {
   let endIdx = lines.length - 1;
   while (endIdx > firstIdx && (lines[endIdx]?.trim() ?? '') === '') endIdx -= 1;
   const lastLine = lines[endIdx];
-  if (endIdx > firstIdx && lastLine !== undefined && ORCA_MAIL_FOOTER.test(lastLine.trim())) {
+  if (endIdx > firstIdx && lastLine !== undefined && isMailFooter(lastLine.trim())) {
     endIdx -= 1;
   }
 
   const body = lines.slice(firstIdx + 1, endIdx + 1);
-  while (body.length > 0 && (body[0]?.trim() ?? '') === '') body.shift();
+  // Orca's own `Subject:` sits directly under the header. Only that line is mail, never a blank followed by a user's
+  // own `Subject: …` line (a reply about email, say), which must come through untouched.
   if (body.length > 0 && ORCA_MAIL_SUBJECT.test((body[0] ?? '').trim())) body.shift();
   while (body.length > 0 && (body[0]?.trim() ?? '') === '') body.shift();
   while (body.length > 0 && (body[body.length - 1]?.trim() ?? '') === '') body.pop();

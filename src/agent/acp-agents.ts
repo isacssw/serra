@@ -498,7 +498,8 @@ const resolveOrcaBin = (command: string, path: string): string | null => {
   if (isAbsolute(command)) return isExecutableFile(command) ? command : null;
   if (command.includes('/')) return null;
   for (const folder of path.split(delimiter)) {
-    if (folder && isExecutableFile(join(folder, command))) return join(folder, command);
+    // A relative entry would resolve against Serra's folder here and against the project's when spawned.
+    if (folder && isAbsolute(folder) && isExecutableFile(join(folder, command))) return join(folder, command);
   }
   return null;
 };

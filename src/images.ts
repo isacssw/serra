@@ -2,7 +2,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, extname, sep } from 'node:path';
 import type { WorkerFile } from './chat/port.ts';
-import { ORCA_WORKTREES_DIR } from './orca.ts';
+import { orcaWorktreesDir } from './orca.ts';
 
 /**
  * A Markdown image with an absolute local path, the way `show-visually` and the QA skills hand back an image or a video.
@@ -45,8 +45,7 @@ export const allowedRoots = (): string[] => [...new Set(realRoots([
   `${homedir()}/.t3/worktrees`,
   // Worktrees Serra makes for a job on an ACP agent (src/agent/worktree.ts) or Orca.
   `${homedir()}/.serra/worktrees`,
-  `${homedir()}/orca/workspaces`,
-  ORCA_WORKTREES_DIR,
+  orcaWorktreesDir(),
   `${homedir()}/.claude/qa-runs`,
   `${homedir()}/.codex/qa-runs`,
   tmpdir(),
@@ -62,8 +61,7 @@ export const allowedRoots = (): string[] => [...new Set(realRoots([
 const fileRoots = (): string[] => [...new Set(realRoots([
   `${homedir()}/.t3/worktrees`,
   `${homedir()}/.serra/worktrees`,
-  `${homedir()}/orca/workspaces`,
-  ORCA_WORKTREES_DIR,
+  orcaWorktreesDir(),
   `${homedir()}/.claude/qa-runs`,
   `${homedir()}/.codex/qa-runs`,
   '/tmp',

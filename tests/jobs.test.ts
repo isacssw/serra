@@ -412,13 +412,15 @@ test('orcaRunState, orcaTaskState, and orcaThreadLookup derive state, PR URL, ti
   };
 
   const done = await orcaRunState('/Users/you/bin/orca', 'done-sess', { exec });
-  assert.deepEqual(done, {
+  assert.ok(done);
+  const { latestRunId, ...doneRest } = done;
+  assert.match(latestRunId ?? '', /^turn-/);
+  assert.deepEqual(doneRest, {
     running: false,
     waiting: false,
     title: 'Friday: Title for done-sess',
     pr: 'https://github.com/acme/project/pull/42',
     updatedAt: '2026-11-18T14:55:00.000Z',
-    latestRunId: 'turn-1',
   });
 
   const waiting = await orcaTaskState('/Users/you/bin/orca', { exec })('waiting-sess');

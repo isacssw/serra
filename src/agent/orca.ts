@@ -20,6 +20,8 @@ import {
   startOrcaFolder,
   startOrcaWorktree,
   stripOrcaMailEnvelope,
+  type OrcaAgentRead,
+  type OrcaAgentShow,
   type OrcaAgentSummary,
   type OrcaCallOptions,
   type OrcaReadEntry,
@@ -87,50 +89,97 @@ const safeRealpath = (filePath: string): string => {
 
 const hashTurnId = (seed: string): string => `turn-${createHash('sha256').update(seed).digest('hex').slice(0, 12)}`;
 
-export const groupOrcaTurns = (entries: OrcaReadEntry[], limited: boolean): Turn[] => {
+/**
+ * Groups Orca's flat transcript into turns, one per user message (an assistant-only opening is a turn of its own).
+ * Ids are content hashes, never positions: every caller reads the newest 100 entries, and a sliding window must not
+ * rename a turn or a poll would re-post an old reply. A turn is seeded by the reply it follows plus its user text;
+ * a repeated seed later in the window gets a suffix counted from the end, so the newest turn's id is fixed and
+ * sliding the window forward never changes it.
+ */
+const groupOrcaTurns = (entries: OrcaReadEntry[]): Turn[] => {
   const turns: Turn[] = [];
-  let turnIndex = 0;
-  const seenUserTexts = new Map<string, number>();
+  const seeds: string[] = [];
+  let lastAssistantText: string | null = null;
+
+  const open = (seed: string): Turn => {
+    seeds.push(seed);
+    const turn: Turn = { id: '', messages: [], endedWithError: null };
+    turns.push(turn);
+    return turn;
+  };
 
   for (const entry of entries) {
     if (entry.kind === 'message' && entry.role === 'user') {
       const text = stripOrcaMailEnvelope(entry.text);
-      let id: string;
-      if (!limited) {
-        turnIndex += 1;
-        id = `turn-${turnIndex}`;
-      } else {
-        const count = seenUserTexts.get(text) ?? 0;
-        seenUserTexts.set(text, count + 1);
-        id = hashTurnId(count === 0 ? text : `${text}\0${count}`);
-      }
-      turns.push({ id, messages: [{ role: 'user', runId: id, text }], endedWithError: null });
+      const turn = open(`${lastAssistantText ?? ''}\0${text}`);
+      turn.messages.push({ role: 'user', runId: '', text });
       continue;
     }
-
     if (entry.kind === 'message' && entry.role === 'assistant') {
-      let current = turns.at(-1);
-      if (!current) {
-        const id = limited ? hashTurnId(`assistant:${entry.text}`) : 'turn-0';
-        current = { id, messages: [], endedWithError: null };
-        turns.push(current);
-      }
-      current.messages.push({ role: 'assistant', runId: current.id, text: entry.text });
-      current.endedWithError = null;
+      const turn = turns.at(-1) ?? open(`assistant:${entry.text}`);
+      turn.messages.push({ role: 'assistant', runId: '', text: entry.text });
+      turn.endedWithError = null;
+      lastAssistantText = entry.text;
       continue;
     }
-
-    // Error entry
-    let current = turns.at(-1);
-    if (!current) {
-      const id = limited ? hashTurnId(`error:${entry.text}`) : 'turn-0';
-      current = { id, messages: [], endedWithError: null };
-      turns.push(current);
-    }
-    current.endedWithError = entry.text.trim() || 'Orca stopped with an error.';
+    const turn = turns.at(-1) ?? open(`error:${entry.text}`);
+    turn.endedWithError = entry.text.trim() || 'Orca stopped with an error.';
   }
 
+  // Ids from the end: the newest occurrence of a seed keeps the bare hash, older ones count up. A duplicate that
+  // scrolls off the front of the window never changes a newer turn's id.
+  const seen = new Map<string, number>();
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const seed = seeds[index] ?? '';
+    const count = seen.get(seed) ?? 0;
+    seen.set(seed, count + 1);
+    const id = hashTurnId(count === 0 ? seed : `${seed}\0${count}`);
+    const turn = turns[index]!;
+    turn.id = id;
+    for (const message of turn.messages) message.runId = id;
+  }
   return turns;
+};
+
+/** Session states that mean a turn is still going. Orca's `done` is not one: it can lag or lead a transcript write. */
+const ACTIVE_STATES = new Set(['working', 'running', 'starting', 'queued', 'pending']);
+
+export interface OrcaProgress {
+  turns: Turn[];
+  waiting: boolean;
+  running: boolean;
+  activeRunId: string | null;
+  latestRunId: string | null;
+  error: string | null;
+}
+
+/**
+ * What one `agent show` + `agent read` pair means, shared by `read()` and the Jobs view. A turn whose only entry is
+ * the user's message is still in progress: Orca can append it before it flips the session from `done` to `working`,
+ * and settling there would post "no reply" and then swallow the real answer.
+ */
+export const orcaProgress = (shown: OrcaAgentShow, transcript: OrcaAgentRead): OrcaProgress => {
+  const turns = groupOrcaTurns(transcript.entries);
+  const placeState = shown.place?.state;
+  const waiting = placeState === 'waiting' || placeState === 'blocked';
+  const lastTurn = turns.at(-1);
+  const prevTurn = turns.length >= 2 ? turns.at(-2) : undefined;
+  const userOnly = lastTurn !== undefined && lastTurn.messages.length > 0
+    && lastTurn.messages.every((message) => message.role === 'user') && lastTurn.endedWithError === null;
+  const running = !waiting && (
+    (placeState !== undefined && ACTIVE_STATES.has(placeState))
+    || transcript.state === 'working'
+    || (shown.place !== null && userOnly)
+  );
+  const currentTurnId = lastTurn?.id ?? (waiting || running ? 'turn-1' : null);
+  return {
+    turns,
+    waiting,
+    running,
+    activeRunId: waiting || running ? currentTurnId : null,
+    latestRunId: waiting || running ? (prevTurn?.id ?? null) : currentTurnId,
+    error: waiting || running ? null : (lastTurn?.endedWithError ?? null),
+  };
 };
 
 const belongsToRepo = (agent: OrcaAgentSummary, repo: OrcaRepo, canonicalProject: string): boolean => {
@@ -214,61 +263,51 @@ export const createOrcaBackend = ({
   };
 
   const read: AgentBackend['read'] = async (threadId, messages): Promise<RunDetail> => {
-    const limit = Math.min(100, Math.max(20, (messages ?? 10) * 2));
+    // Always the same window: turn ids are content-based, and a caller asking for 3 messages must still see the
+    // same turns as one asking for 40.
     const [shown, transcript] = await Promise.all([
       showOrcaAgent(threadId, bin, callOptions),
-      readOrcaAgent(threadId, limit, bin, callOptions),
+      readOrcaAgent(threadId, 100, bin, callOptions),
     ]);
-
-    const turns = groupOrcaTurns(transcript.entries, transcript.limited);
-    const placeState = shown.place?.state;
-    const isWaiting = placeState === 'waiting' || placeState === 'blocked';
-    const isWorking = !isWaiting && (placeState === 'working' || transcript.state === 'working');
-
-    const lastTurn = turns.at(-1);
-    const prevTurn = turns.length >= 2 ? turns.at(-2) : undefined;
-    const currentTurnId = lastTurn?.id ?? (isWaiting || isWorking ? 'turn-1' : null);
-    const prevCompletedTurnId = prevTurn?.id ?? null;
-
-    const allMessages = turns.flatMap((turn) => turn.messages);
+    const progress = orcaProgress(shown, transcript);
+    const allMessages = progress.turns.flatMap((turn) => turn.messages);
     const recentMessages = messages !== undefined ? allMessages.slice(-Math.max(1, messages)) : allMessages;
 
-    if (isWaiting) {
+    if (progress.waiting) {
       return {
         thread: {
           threadId,
           link: '',
           status: 'waiting',
-          latestRunId: prevCompletedTurnId,
-          activeRunId: currentTurnId,
+          latestRunId: progress.latestRunId,
+          activeRunId: progress.activeRunId,
           pendingRequestCount: 1,
         },
         messages: recentMessages,
       };
     }
 
-    if (isWorking) {
+    if (progress.running) {
       return {
         thread: {
           threadId,
           link: '',
           status: 'running',
-          latestRunId: prevCompletedTurnId,
-          activeRunId: currentTurnId,
+          latestRunId: progress.latestRunId,
+          activeRunId: progress.activeRunId,
         },
         messages: recentMessages,
       };
     }
 
-    const error = lastTurn?.endedWithError ?? undefined;
     return {
       thread: {
         threadId,
         link: '',
-        status: error ? 'failed' : 'idle',
-        latestRunId: currentTurnId,
+        status: progress.error ? 'failed' : 'idle',
+        latestRunId: progress.latestRunId,
         activeRunId: null,
-        ...(error ? { error } : {}),
+        ...(progress.error ? { error: progress.error } : {}),
       },
       messages: recentMessages,
     };

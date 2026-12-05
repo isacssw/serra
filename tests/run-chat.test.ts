@@ -385,7 +385,7 @@ test('orcaChat, Jobs row helpers, and jobsHandlers (list, chat, reply) support O
   const orcaCalls: string[][] = [];
   const sent: unknown[] = [];
   const handlers = jobsHandlers(engineContext(context(dir)), {
-    run: async (cmd, args) => {
+    orcaRun: async (cmd, args) => {
       orcaCalls.push([cmd, ...args]);
       if (args[0] === 'agent' && args[1] === 'show') {
         return JSON.stringify({

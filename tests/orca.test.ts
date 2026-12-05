@@ -11,7 +11,7 @@ import {
   installedOrcaAgents,
   listOrcaAgents,
   listOrcaRepos,
-  ORCA_WORKTREES_DIR,
+  orcaWorktreesDir,
   OrcaError,
   orcaStatus,
   readOrcaAgent,
@@ -60,13 +60,15 @@ test('findOrca resolves ORCA_BIN, then PATH, then default bundle path, else null
   writeFileSync(defaultBin, '#!/bin/sh\n', { mode: 0o700 });
 
   assert.equal(DEFAULT_ORCA_BIN, '/Applications/Orca.app/Contents/Resources/bin/orca');
-  assert.equal(ORCA_WORKTREES_DIR, join(homedir(), 'orca', 'workspaces'));
+  assert.equal(orcaWorktreesDir(), join(homedir(), 'orca', 'workspaces'));
 
   // ORCA_BIN takes precedence over PATH and defaultBin
   assert.equal(findOrca(pathDir, { ORCA_BIN: envBin }, defaultBin), envBin);
   // PATH takes precedence over defaultBin when ORCA_BIN is absent or not executable
   assert.equal(findOrca(`${nonExecDir}${delimiter}${pathDir}`, {}, defaultBin), pathBin);
   assert.equal(findOrca(pathDir, { ORCA_BIN: join(root, 'missing-orca') }, defaultBin), pathBin);
+  // A relative PATH entry (`:` or `.`) is never trusted: it would resolve against Serra's folder.
+  assert.equal(findOrca(`.${delimiter}${pathDir}`, {}, defaultBin), pathBin);
   // defaultBin fallback when neither ORCA_BIN nor PATH has executable orca
   assert.equal(findOrca(nonExecDir, {}, defaultBin), defaultBin);
   // null when nothing exists
@@ -80,7 +82,7 @@ test('orcaStatus parses nested v1.4.278 status, stopped state, flat shape, and p
   }));
   const status = await orcaStatus('/Users/you/bin/orca', { environment: 'mac-mini', exec: nested.exec });
   assert.deepEqual(status, { running: true, reachable: true, state: 'ready', appVersion: '1.4.278' });
-  assert.deepEqual(nested.calls[0]?.args, ['status', '--environment', 'mac-mini', '--json']);
+  assert.deepEqual(nested.calls[0]?.args, ['status', '--environment=mac-mini', '--json']);
 
   const stopped = makeRunner(() => okJson({ app: { running: false }, runtime: null }));
   assert.deepEqual(await orcaStatus('/Users/you/bin/orca', { exec: stopped.exec }), {
@@ -188,19 +190,19 @@ test('startOrcaWorktree creates worktree chat, forwards model/effort, best-effor
   assert.deepEqual(started, { sessionId: 'sess-123', worktreeId: 'repo-42::/Users/you/orca/workspaces/fix-bug' });
   assert.deepEqual(calls[1]?.args, [
     'worktree', 'create',
-    '--name', 'serra-fix-flaky-test',
+    '--name=serra-fix-flaky-test',
     '--repo', 'id:repo-42',
     '--base-branch', 'origin/main',
     '--branch', 'serra/fix-bug',
     '--agent', 'claude',
     '--surface', 'chat',
-    '--prompt', 'Fix the flaky test.',
+    '--prompt=Fix the flaky test.',
     '--model', 'claude-sonnet',
     '--effort', 'high',
     '--no-parent',
     '--json',
   ]);
-  assert.deepEqual(calls[2]?.args, ['chat', 'rename', '--session', 'sess-123', '--name', 'Serra: Fix flaky test', '--json']);
+  assert.deepEqual(calls[2]?.args, ['chat', 'rename', '--session', 'sess-123', '--name=Serra: Fix flaky test', '--json']);
 
   // Fallback to terminal without sessionId produces a clear error including receipt detail
   const noSession = makeRunner(({ args }) => {
@@ -243,12 +245,12 @@ test('startOrcaFolder registers folder repo, launches chat agent, and renames be
     '--agent', 'codex',
     '--worktree', 'path:/Users/you/notes',
     '--surface', 'chat',
-    '--prompt', 'Summarize notes',
+    '--prompt=Summarize notes',
     '--model', 'gpt-5',
     '--effort', 'medium',
     '--json',
   ]);
-  assert.deepEqual(calls[3]?.args, ['chat', 'rename', '--session', 'folder-sess-1', '--name', 'Notes summary', '--json']);
+  assert.deepEqual(calls[3]?.args, ['chat', 'rename', '--session', 'folder-sess-1', '--name=Notes summary', '--json']);
 });
 
 test('showOrcaAgent, readOrcaAgent, listOrcaAgents, sendOrcaMessage, and settleOrcaWorktree obey CLI contract', async () => {
@@ -362,6 +364,43 @@ test('stripOrcaMailEnvelope unwraps Orca mail envelopes and leaves normal user t
   const plain = 'From: U0123456789\nPlease check acme/project\n────\nKeep this divider';
   assert.equal(stripOrcaMailEnvelope(plain), plain);
   assert.equal(stripOrcaMailEnvelope('  leading spaces stay  '), '  leading spaces stay  ');
+  // A user's own `Subject:` line after a blank is their text, not the mail's subject.
+  assert.equal(
+    stripOrcaMailEnvelope('──── From: SERRA (serra) ────\n\nSubject: Q4 Budget\nNumbers attached.'),
+    'Subject: Q4 Budget\nNumbers attached.',
+  );
+  // A user's own box-drawing divider at the end is not Orca's footer.
+  assert.equal(
+    stripOrcaMailEnvelope('──── From: SERRA (serra) ────\nReport\n──── section ──'),
+    'Report\n──── section ──',
+  );
+});
+
+test('session ids and text arguments cannot smuggle CLI flags', async () => {
+  const { exec, calls } = makeRunner(({ args }) => {
+    if (args[0] === 'repo' && args[1] === 'add') return okJson({ id: 'folder-1' });
+    if (args[0] === 'repo') return okJson({ repos: [] });
+    if (args[0] === 'agent' && args[1] === 'launch') return okJson({ outcome: { kind: 'chat', sessionId: 'sess-1' } });
+    if (args[0] === 'chat' && args[1] === 'rename') return okJson({});
+    throw new Error(`unexpected: ${args.join(' ')}`);
+  });
+
+  // A brief that starts with `-` (Markdown frontmatter, a diff) stays one value.
+  const brief = '---\ntitle: probe\n---\nDo the thing.';
+  await startOrcaFolder({ path: '/Users/you/notes', agent: 'claude', brief }, '/Users/you/bin/orca', { exec });
+  const launch = calls.find((call) => call.args[0] === 'agent' && call.args[1] === 'launch');
+  assert.ok(launch?.args.includes(`--prompt=${brief}`), 'the brief is one --prompt= argument, never a bare value');
+  assert.ok(!launch?.args.includes('--prompt'), 'no space-separated --prompt');
+
+  // A session id that would parse as a flag is refused before any spawn.
+  await assert.rejects(
+    readOrcaAgent('--environment=evil', 5, '/Users/you/bin/orca', { exec }),
+    (error: unknown) => error instanceof OrcaError && error.code === 'invalid_session_id',
+  );
+  await assert.rejects(
+    sendOrcaMessage('sess one', 'hi', '/Users/you/bin/orca', { exec }),
+    (error: unknown) => error instanceof OrcaError && error.code === 'invalid_session_id',
+  );
 });
 
 test('Orca CLI errors map runtime_unavailable, malformed JSON, non-zero exit envelopes, and missing/timeout errors cleanly', async (t) => {
@@ -378,6 +417,15 @@ test('Orca CLI errors map runtime_unavailable, malformed JSON, non-zero exit env
   ));
   await assert.rejects(
     orcaStatus('/Users/you/bin/orca', { exec: exitEnvelope.exec }),
+    (error: unknown) => error instanceof OrcaError && error.code === 'runtime_unavailable' && error.message === "Orca isn't running. Open Orca and try again.",
+  );
+
+  // Non-zero exit with a warning on stderr and the JSON envelope on stdout: stdout still wins.
+  const exitBoth = makeRunner(() => Promise.reject(
+    new CommandError('orca status exited 1', 'orca status', 'warning: deprecated flag', 'exit', errJson('runtime_unavailable', 'No local Orca')),
+  ));
+  await assert.rejects(
+    orcaStatus('/Users/you/bin/orca', { exec: exitBoth.exec }),
     (error: unknown) => error instanceof OrcaError && error.code === 'runtime_unavailable' && error.message === "Orca isn't running. Open Orca and try again.",
   );
 

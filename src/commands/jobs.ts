@@ -1,9 +1,9 @@
-import { readAgentBackend } from '../agent/acp-agents.ts';
+import { orcaView, readAgentBackend } from '../agent/acp-agents.ts';
 import { orcaTaskState, orcaThreadLookup } from '../agent/runs-view.ts';
 import { profileT3Bin } from '../cleanup.ts';
 import { formatJobs, listJobs, t3ThreadLookup } from '../jobs.ts';
 import type { Command } from '../manage.ts';
-import { findOrca } from '../orca.ts';
+import { orcaSearchPath } from '../orca.ts';
 import { t3TaskState } from '../tasks.ts';
 
 const command: Command = {
@@ -17,7 +17,7 @@ const command: Command = {
     // T3 and Orca add each thread's title and link. A broken profile still lists the jobs, just without them.
     const t3Bin = (() => { try { return profileT3Bin(profileDir); } catch { return undefined; } })();
     const settings = readAgentBackend(profileDir);
-    const orcaBin = settings.orca?.bin ?? findOrca(process.env.PATH ?? '') ?? undefined;
+    const orcaBin = orcaView(settings, orcaSearchPath()).bin ?? settings.orca?.bin ?? undefined;
     const orcaOptions = settings.orca?.environment ? { environment: settings.orca.environment } : undefined;
     const listing = await listJobs(profileDir, {
       doneTodayOnly,

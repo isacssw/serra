@@ -505,6 +505,11 @@ const agentSet: CommandSpec = {
       throw new CliError('usage', '--agent and --effort apply only to Orca.', 'Use `serra agent set orca --agent <id> [--model <model>] [--effort <level>]`.');
     }
     const view = await handlers.meetings.agentBackend();
+    if (wanted === 'orca' && typeof effort === 'string') {
+      // Orca's CLI refuses --effort without --model; refuse it here rather than saving an effort that can never apply.
+      const hasModel = typeof model === 'string' ? model.trim().length > 0 : Boolean(view.orca.model);
+      if (!hasModel) throw new CliError('usage', '--effort needs a model.', 'Pass --model <id> with --effort.');
+    }
     let next: AgentBackendView;
     try {
       if (wanted === 't3') next = await handlers.meetings.setAgentBackend({ backend: 't3' });
@@ -515,6 +520,8 @@ const agentSet: CommandSpec = {
           ...(typeof innerAgent === 'string' ? { agent: innerAgent } : {}),
           ...(typeof model === 'string' ? { model } : {}),
           ...(typeof effort === 'string' ? { effort } : {}),
+          // Clearing the model also clears the effort that was saved for it.
+          ...(typeof model === 'string' && !model.trim() && typeof effort !== 'string' ? { effort: '' } : {}),
         } : undefined;
         next = await handlers.meetings.setAgentBackend({ backend: 'orca', ...(orca ? { orca } : {}) });
       } else {

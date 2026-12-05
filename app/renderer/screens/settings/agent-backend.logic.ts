@@ -164,6 +164,7 @@ export const orcaModelDescription = (status: OrcaRuntimeStatus | null, loading =
     return `${label} · Connected. Empty uses Orca’s defaults.`;
   }
   if (loading) return 'Checking Orca… Empty uses Orca’s defaults.';
+  if (status?.error) return `Orca didn’t answer: ${status.error}`;
   return 'Open Orca to pick from installed agents. Empty uses Orca’s defaults.';
 };
 

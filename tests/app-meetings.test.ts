@@ -320,6 +320,14 @@ test('setAgentBackend with orca validates binary, older-release guard, and confi
   assert.equal(saved.orca.effort, 'high');
   assert.equal(pushes, 1);
 
+  // The binary is file-only: a renderer or paired gateway client can't point Serra at an arbitrary executable.
+  const attacker = join(f.root, 'evil-orca');
+  writeFileSync(attacker, '#!/bin/sh\n', { mode: 0o755 });
+  const guarded = await liveHandlers.setAgentBackend({ backend: 'orca', orca: { bin: attacker } });
+  assert.notEqual(guarded.orca.bin, attacker);
+  assert.equal(guarded.orca.bin, orcaBin);
+  assert.notEqual(readAgentBackend(f.profileDir).orca?.bin, attacker);
+
   assert.deepEqual(await liveHandlers.orcaStatus(), {
     installed: true,
     running: true,

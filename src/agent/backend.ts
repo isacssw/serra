@@ -157,7 +157,8 @@ export const pollUntilSettled = async (read: AgentBackend['read'], threadId: str
     const detail = await read(threadId, options.messages ?? 3);
     if ((detail.thread.pendingRequestCount ?? 0) > 0) return { kind: 'pending', detail };
     const runId = settledRun(detail.thread, options.after);
-    if (runId !== null) return { kind: 'settled', runId, answer: runAnswer(detail.messages, runId), detail };
+    // A failed run has no answer: an assistant line it wrote before failing is not one.
+    if (runId !== null) return { kind: 'settled', runId, answer: detail.thread.status === 'failed' ? null : runAnswer(detail.messages, runId), detail };
     if (options.now() > deadline) return { kind: 'timeout', detail };
   }
 };

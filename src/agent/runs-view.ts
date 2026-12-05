@@ -11,7 +11,7 @@ import { acpAgents, readAgentBackend } from './acp-agents.ts';
 import type { AgentBackend, QuestionRequest } from './backend.ts';
 import { allowedRoots } from '../images.ts';
 import { AGENT_IMAGES_DIR } from './images.ts';
-import { groupOrcaTurns } from './orca.ts';
+import { orcaProgress } from './orca.ts';
 import { agentRunsDir } from './pool.ts';
 
 /** A GitHub PR link anywhere in a line of text. */
@@ -144,18 +144,13 @@ export const orcaRunState = async (
   options?: OrcaCallOptions,
 ): Promise<(TaskState & { title?: string; failed?: string }) | null> => {
   try {
+    // One read for both the Jobs row and its chat: the newest 100 entries are enough for turn ids, title and PR.
     const [shown, transcript] = await Promise.all([
       showOrcaAgent(threadId, bin, options),
-      readOrcaAgent(threadId, T3_CHAT_MESSAGES, bin, options),
+      readOrcaAgent(threadId, 100, bin, options),
     ]);
-    const turns = groupOrcaTurns(transcript.entries, transcript.limited);
-    const placeState = shown.place?.state;
-    const waiting = placeState === 'waiting' || placeState === 'blocked';
-    const running = !waiting && (placeState === 'working' || transcript.state === 'working');
-    const lastTurn = turns.at(-1);
-    const prevTurn = turns.length >= 2 ? turns.at(-2) : undefined;
-    const latestRunId = waiting || running ? prevTurn?.id : lastTurn?.id;
-    const failed = !waiting && !running && lastTurn?.endedWithError ? lastTurn.endedWithError : undefined;
+    const progress = orcaProgress(shown, transcript);
+    const { waiting, running, latestRunId, error: failed } = progress;
     const assistantTexts = [
       ...transcript.entries.filter((entry) => entry.kind === 'message' && entry.role === 'assistant').map((entry) => entry.text),
       ...(shown.place?.lastAssistantMessage ? [shown.place.lastAssistantMessage] : []),

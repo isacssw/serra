@@ -5,10 +5,10 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { passedEnv } from '../exec.ts';
-import { findOrca } from '../orca.ts';
+import { orcaSearchPath } from '../orca.ts';
 import { loginEnvironment, type LoginEnvironment } from '../shell-path.ts';
 import { createAcpBackend, readRunRecord } from './acp.ts';
-import { acpAgents, readAgentBackend, type AcpAgent } from './acp-agents.ts';
+import { acpAgents, orcaView, readAgentBackend, type AcpAgent } from './acp-agents.ts';
 import { remoteAgentEnv, type EveSecret } from './eve-cloud.ts';
 import { createOrcaBackend } from './orca.ts';
 import { readStoredSecret } from '../secrets.ts';
@@ -77,8 +77,15 @@ export const createBackendPool = ({
 
   const latestOrca = (key: string): AgentBackend => {
     const settings = readAgentBackend(profileDir);
-    const bin = settings.orca?.bin ?? orcaBin ?? findOrca(process.env.PATH ?? '') ?? undefined;
-    const agent = key.startsWith('orca:') ? key.slice(5) : (settings.orca?.agent ?? undefined);
+    // A saved `bin` wins (resolved against the search path when bare), then the daemon's, then the search path, which
+    // includes the app bundle. A bare `orca` in `agent-backend.json` must not be resolved against the daemon's cwd.
+    const configured = settings.orca?.bin?.trim();
+    const bin = configured
+      ? (orcaView(settings, orcaSearchPath()).bin ?? configured)
+      : (orcaBin ?? orcaView(settings, orcaSearchPath()).bin ?? undefined);
+    // A bare `orca` key means Orca's default inner agent, never the profile's current one: a job records the agent it
+    // started with (`orca:<agent>`), and changing the setting must not move it.
+    const agent = key.startsWith('orca:') ? key.slice(5) : undefined;
     const model = settings.orca?.model ?? undefined;
     const effort = settings.orca?.effort ?? undefined;
     const environment = settings.orca?.environment ?? undefined;

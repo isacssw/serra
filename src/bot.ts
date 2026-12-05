@@ -24,7 +24,7 @@ import { worktreeRun, type AgentBackend, type QuestionRequest } from './agent/ba
 import { singleBackend, type AgentBackends } from './agent/pool.ts';
 import { attachedImages } from './agent/images.ts';
 import { createT3Backend } from './agent/t3.ts';
-import { ORCA_WORKTREES_DIR } from './orca.ts';
+import { orcaWorktreesDir } from './orca.ts';
 import { findThreads, jobThreadInput, run, sendToThread, showThread, startThread } from './t3.ts';
 import { answerQuestion, listQuestions, type T3QuestionRequest } from './t3-questions.ts';
 import { FOLLOW_UP_MS, follow, followed, forgetRun, looksRunning, replied, RECENT_MESSAGES, seeRun, seenRun, settle, step, stopWaiting, waitFor, waitStep, withProgress, type PollStep } from './lifecycle.ts';
@@ -191,7 +191,7 @@ export const createBot = ({
   };
 
   /** Paths a reply may name. Inside these, a local path is shown from the repository root. */
-  const pathRoots = { repos: [config.project, ...config.repositories.map((repo) => repo.path)], worktrees: [join(homedir(), '.t3/worktrees'), join(homedir(), '.serra/worktrees'), ORCA_WORKTREES_DIR] };
+  const pathRoots = { repos: [config.project, ...config.repositories.map((repo) => repo.path)], worktrees: [join(homedir(), '.t3/worktrees'), join(homedir(), '.serra/worktrees'), orcaWorktreesDir()] };
 
   /** A person's name as the chat shows it, safe to use as a speaker label. */
   const displayName = async (user: PersonId): Promise<string> => speakerName(await chat.displayName(user));

@@ -131,7 +131,12 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
         needsNewerBot(profileDir, 'orca');
         const path = await searchPath();
         const current = readAgentBackend(profileDir);
-        const mergedOrca = choice.orca !== undefined ? normalizeOrcaChoice(current.orca, choice.orca) : current.orca;
+        // The binary is file-only, like a custom ACP agent's environment: neither the window nor a paired gateway
+        // client may point Serra at an arbitrary executable. Omitting it keeps the one already saved.
+        const requestedOrca = choice.orca !== undefined && isRecord(choice.orca)
+          ? { ...choice.orca, bin: undefined }
+          : choice.orca;
+        const mergedOrca = choice.orca !== undefined ? normalizeOrcaChoice(current.orca, requestedOrca) : current.orca;
         const { orca: _prev, ...rest } = current;
         const prospective = mergedOrca ? { ...rest, orca: mergedOrca } : rest;
         if (!orcaView(prospective, path, viewOptions).installed) throw new Error('Orca isn’t installed on this Mac.');

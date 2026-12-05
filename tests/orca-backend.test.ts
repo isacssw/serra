@@ -15,7 +15,7 @@ import { createDiscordApi, createDiscordRest } from '../src/discord/api.ts';
 import { createDiscordChat } from '../src/discord/chat.ts';
 import { createKnowledge } from '../src/knowledge.ts';
 import { IDLE, step } from '../src/lifecycle.ts';
-import { ORCA_WORKTREES_DIR, type OrcaReadEntry, type OrcaRunner } from '../src/orca.ts';
+import { orcaWorktreesDir, type OrcaReadEntry, type OrcaRunner } from '../src/orca.ts';
 import { createSlackChat } from '../src/slack/chat.ts';
 import { createStore } from '../src/state.ts';
 import { createTelegramApi } from '../src/telegram/api.ts';
@@ -65,6 +65,9 @@ const createFakeOrcaCli = () => {
   ];
 
   const argAfter = (args: string[], flag: string): string | undefined => {
+    // Text values (a prompt, a title) come as `--flag=value`, so a leading `-` can't read as another flag.
+    const inline = args.find((arg) => arg.startsWith(`${flag}=`));
+    if (inline !== undefined) return inline.slice(flag.length + 1);
     const idx = args.indexOf(flag);
     return idx >= 0 ? args[idx + 1] : undefined;
   };
@@ -260,8 +263,7 @@ test('start handles worktree and folder workspaces, resolves default agent, and 
   assert.equal(wtSession, 'sess-1');
   assert.equal(fake.sessions.get('sess-1')?.agent, 'codex');
   const wtCreate = fake.calls.find((c) => c.args[0] === 'worktree' && c.args[1] === 'create');
-  assert.ok(wtCreate?.args.includes('--environment'));
-  assert.ok(wtCreate?.args.includes('remote-1'));
+  assert.ok(wtCreate?.args.includes('--environment=remote-1'));
   const modelFlagIdx = wtCreate?.args.indexOf('--model') ?? -1;
   assert.ok(modelFlagIdx >= 0);
   assert.equal(wtCreate?.args[modelFlagIdx + 1], 'gpt-5');
@@ -306,7 +308,8 @@ test('multi-turn read() and wait() follow runs to settlement, unwrap mail envelo
   session.entries.push({ kind: 'message', role: 'user', text: 'Say hello.' });
   const going = await backend.read(threadId);
   assert.equal(going.thread.status, 'running');
-  assert.equal(going.thread.activeRunId, 'turn-1');
+  const turn1Id = going.thread.activeRunId ?? '';
+  assert.match(turn1Id, /^turn-/);
   assert.equal(step({ phase: IDLE, lastPostedRunId: null }, going).do, 'follow');
 
   // Turn 1 finishes on the second poll
@@ -324,7 +327,7 @@ test('multi-turn read() and wait() follow runs to settlement, unwrap mail envelo
     },
   });
   assert.equal(first.kind, 'settled');
-  assert.equal(first.kind === 'settled' ? first.runId : '', 'turn-1');
+  assert.equal(first.kind === 'settled' ? first.runId : '', turn1Id);
   assert.equal(first.kind === 'settled' ? first.answer : '', 'Hello from Orca!');
   assert.equal(step({ phase: IDLE, lastPostedRunId: null }, first.detail).do, 'post');
 
@@ -332,24 +335,26 @@ test('multi-turn read() and wait() follow runs to settlement, unwrap mail envelo
   await backend.send(threadId, 'Say it again.', { mode: 'steer' });
   const turn2Going = await backend.read(threadId);
   assert.equal(turn2Going.thread.status, 'running');
-  assert.equal(turn2Going.thread.activeRunId, 'turn-2');
-  assert.equal(turn2Going.thread.latestRunId, 'turn-1');
+  const turn2Id = turn2Going.thread.activeRunId ?? '';
+  assert.match(turn2Id, /^turn-/);
+  assert.notEqual(turn2Id, turn1Id);
+  assert.equal(turn2Going.thread.latestRunId, turn1Id);
   assert.equal(turn2Going.messages.at(-1)?.text, 'Say it again.', 'mail envelope stripped on user message');
 
   // Turn 2 finishes
   session.entries.push({ kind: 'message', role: 'assistant', text: 'Hello again!' });
   session.state = 'done';
   session.readState = 'done';
-  const second = await backend.wait(threadId, { ...fastWait, after: 'turn-1' });
+  const second = await backend.wait(threadId, { ...fastWait, after: turn1Id });
   assert.equal(second.kind, 'settled');
-  assert.equal(second.kind === 'settled' ? second.runId : '', 'turn-2');
+  assert.equal(second.kind === 'settled' ? second.runId : '', turn2Id);
   assert.equal(second.kind === 'settled' ? second.answer : '', 'Hello again!');
 
   // Settled lifecycle once lastPostedRunId matches
   const idleDetail = await backend.read(threadId, 10);
   assert.equal(idleDetail.thread.activeRunId, null);
-  assert.equal(idleDetail.thread.latestRunId, 'turn-2');
-  assert.equal(step({ phase: IDLE, lastPostedRunId: 'turn-2' }, idleDetail).do, 'settle');
+  assert.equal(idleDetail.thread.latestRunId, turn2Id);
+  assert.equal(step({ phase: IDLE, lastPostedRunId: turn2Id }, idleDetail).do, 'settle');
 });
 
 test('limited: true produces stable hash-based runIds across polls and fresh IDs for new or duplicate turns', async () => {
@@ -391,6 +396,65 @@ test('limited: true produces stable hash-based runIds across polls and fresh IDs
   assert.equal(outcome.kind === 'settled' ? outcome.answer : '', 'Tests pass now');
 });
 
+test('turn ids stay stable across callers reading different counts and a sliding window', async () => {
+  const fake = createFakeOrcaCli();
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+  const threadId = await backend.start({
+    workspace: { kind: 'folder', path: '/Users/you/notes', name: 'Notes' },
+    title: 'Many turns',
+    brief: 'Initial',
+  });
+  const session = fake.sessions.get(threadId)!;
+  session.state = 'done';
+  session.readState = 'done';
+  session.entries = [];
+  for (let index = 1; index <= 12; index += 1) {
+    session.entries.push(
+      { kind: 'message', role: 'user', text: `turn ${index}` },
+      { kind: 'message', role: 'assistant', text: `reply ${index}` },
+    );
+  }
+  // The Jobs poll asks for 40 messages and `wait`/reconcile for 3: both must see the same latest turn.
+  const short = await backend.read(threadId, 3);
+  const long = await backend.read(threadId, 40);
+  assert.equal(short.thread.latestRunId, long.thread.latestRunId);
+  const latest = long.thread.latestRunId ?? '';
+  assert.match(latest, /^turn-/);
+
+  // A window that slides (over 100 entries) keeps the last turn's id: it is content, not its position.
+  session.entries.push(...Array.from({ length: 90 }, (_, index): OrcaReadEntry => ({ kind: 'message', role: 'assistant', text: `note ${index}` })));
+  const slid = await backend.read(threadId, 3);
+  assert.equal(slid.thread.latestRunId, latest);
+});
+
+test('a user entry seen before Orca flips its state is running, not a settled empty turn', async () => {
+  const fake = createFakeOrcaCli();
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+  const threadId = await backend.start({
+    workspace: { kind: 'folder', path: '/Users/you/notes', name: 'Notes' },
+    title: 'Race',
+    brief: 'First',
+  });
+  const session = fake.sessions.get(threadId)!;
+  session.state = 'done';
+  session.readState = 'done';
+  session.entries.push({ kind: 'message', role: 'assistant', text: 'First answer' });
+  const settled = await backend.read(threadId);
+  assert.equal(settled.thread.status, 'idle');
+
+  // Orca appends the follow-up before its session state leaves `done`.
+  session.entries.push({ kind: 'message', role: 'user', text: 'Second' });
+  const raced = await backend.read(threadId);
+  assert.equal(raced.thread.status, 'running', 'a user-only turn is still in progress');
+  assert.match(raced.thread.activeRunId ?? '', /^turn-/);
+  assert.equal(raced.thread.latestRunId, settled.thread.latestRunId);
+
+  session.entries.push({ kind: 'message', role: 'assistant', text: 'Second answer' });
+  const answered = await backend.read(threadId);
+  assert.equal(answered.thread.status, 'idle');
+  assert.equal(answered.thread.latestRunId, raced.thread.activeRunId);
+});
+
 test('waiting/blocked states map to pendingRequestCount: 1 and error entries map to failed status', async () => {
   const fake = createFakeOrcaCli();
   const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
@@ -407,7 +471,8 @@ test('waiting/blocked states map to pendingRequestCount: 1 and error entries map
   const waiting = await backend.read(threadId);
   assert.equal(waiting.thread.status, 'waiting');
   assert.equal(waiting.thread.pendingRequestCount, 1);
-  assert.equal(waiting.thread.activeRunId, 'turn-1');
+  const turnId = waiting.thread.activeRunId ?? '';
+  assert.match(turnId, /^turn-/);
   assert.equal((await backend.wait(threadId, { ...fastWait, after: null })).kind, 'pending');
 
   // Blocked state also maps to waiting + pendingRequestCount: 1
@@ -423,7 +488,7 @@ test('waiting/blocked states map to pendingRequestCount: 1 and error entries map
   const failed = await backend.read(threadId);
   assert.equal(failed.thread.status, 'failed');
   assert.equal(failed.thread.activeRunId, null);
-  assert.equal(failed.thread.latestRunId, 'turn-1');
+  assert.equal(failed.thread.latestRunId, turnId);
   assert.equal(failed.thread.error, 'Authentication failed: sign in to Claude and try again.');
   const settledFailed = await backend.wait(threadId, { ...fastWait, after: null });
   assert.equal(settledFailed.kind, 'settled');
@@ -440,7 +505,7 @@ test('waiting/blocked states map to pendingRequestCount: 1 and error entries map
   const closed = await backend.read(threadId);
   assert.equal(closed.thread.status, 'idle');
   assert.equal(closed.thread.activeRunId, null);
-  assert.equal(closed.thread.latestRunId, 'turn-1');
+  assert.equal(closed.thread.latestRunId, turnId);
 });
 
 test('list() supports crash recovery matching repo, title, and since (newest first), and returns [] for unknown repo', async () => {
@@ -550,15 +615,15 @@ test('bot posts where: "orca" waiting notice and rewrites Orca worktree paths; a
   assert.match(String(posts[0]?.text), /waiting for you in Orca: open Orca to answer/);
   assert.doesNotMatch(String(posts[0]?.text), /Jobs › Transcript|waiting for you in T3/);
 
-  // Finishing with a local file link inside ORCA_WORKTREES_DIR rewrites it relative to the worktree root.
+  // Finishing with a local file link inside Orca's worktrees root rewrites it relative to the worktree root.
   session.state = 'done';
   session.readState = 'done';
-  const orcaFile = join(ORCA_WORKTREES_DIR, 'project', 'wt-a', 'src', 'index.ts');
+  const orcaFile = join(orcaWorktreesDir(), 'project', 'wt-a', 'src', 'index.ts');
   session.entries.push({ kind: 'message', role: 'assistant', text: `Updated [index.ts](${orcaFile}).` });
   await bot.poll();
   const afterDone = slack.callsTo('chat.postMessage');
   assert.equal(afterDone.length, 2);
-  assert.doesNotMatch(JSON.stringify(afterDone[1]), new RegExp(ORCA_WORKTREES_DIR.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(JSON.stringify(afterDone[1]), new RegExp(orcaWorktreesDir().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.match(JSON.stringify(afterDone[1]), /src\/index\.ts/);
 
   // Direct adapter check across Slack, Telegram, Discord, and ClickUp for `where: 'orca'`, `where: 'app'`, and default T3.

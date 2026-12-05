@@ -67,9 +67,11 @@ export const useAgentBackend = () => {
 
   const orcaInstalled = view?.orca.installed ?? false;
   const orcaBin = view?.orca.bin ?? null;
+  // Probe only when Orca is (or is about to be) the choice: a T3 user pays nothing for an installed Orca.
+  const wantsOrca = draft.choice === 'orca' || view?.backend === 'orca';
   useEffect(() => {
     const bridge = serra();
-    if (!bridge || !orcaInstalled) {
+    if (!bridge || !orcaInstalled || !wantsOrca) {
       setOrcaStatus(null);
       setOrcaLoading(false);
       return undefined;
@@ -81,7 +83,7 @@ export const useAgentBackend = () => {
       () => { if (live) setOrcaStatus(null); },
     ).finally(() => { if (live) setOrcaLoading(false); });
     return () => { live = false; };
-  }, [orcaInstalled, orcaBin, probeTick]);
+  }, [orcaInstalled, orcaBin, probeTick, wantsOrca]);
 
   // What is saved replaces the draft whenever it changes (a save, or an edit on disk).
   const saved = view ? savedAgentDraft(view) : emptyAgentDraft();

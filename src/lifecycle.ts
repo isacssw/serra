@@ -158,7 +158,8 @@ const missedReply = (messages: T3Message[], lastPosted: string | null, current: 
 };
 
 const replyText = (thread: Observation['thread'], last: T3Message | undefined): string =>
-  last?.role === 'assistant' && last.runId === thread.latestRunId
+  // A failed turn can still have an earlier assistant line ("Checking the logs…"): that is not its answer.
+  thread.status !== 'failed' && last?.role === 'assistant' && last.runId === thread.latestRunId
     ? (last.text ?? '')
     : `The run ended without a reply (status: ${thread.status}).`;
 

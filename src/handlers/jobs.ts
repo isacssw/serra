@@ -1,15 +1,15 @@
 // Jobs screen (APP-12), on APP-7's read service and worktree cleanup. Only parses input and calls `src/`.
 import { join } from 'node:path';
-import { readAgentBackend } from '../agent/acp-agents.ts';
+import { orcaView, readAgentBackend } from '../agent/acp-agents.ts';
 import { createOrcaBackend } from '../agent/orca.ts';
 import { applyWorktreeCleanup, planWorktreeCleanup, profileT3Bin, runCommand, type Runner } from '../cleanup.ts';
 import { listJobs, t3ThreadLookup, type ThreadInfo, type ThreadLookup } from '../jobs.ts';
-import { findOrca, type OrcaCallOptions, type OrcaRunner } from '../orca.ts';
+import { orcaSearchPath, type OrcaCallOptions, type OrcaRunner } from '../orca.ts';
 import { slackWorkspace } from '../secrets.ts';
 import { slackMentions, slackPlainText, type SlackNames } from '../slack-names.ts';
 import { readState } from '../state.ts';
 import { readTasks, t3TaskState } from '../tasks.ts';
-import { acpChat, chatImage, orcaChat, orcaTaskState, orcaThreadLookup, t3Chat } from '../agent/runs-view.ts';
+import { acpChat, chatImage, orcaChat, orcaRunState, t3Chat } from '../agent/runs-view.ts';
 import { createT3Backend } from '../agent/t3.ts';
 import { showThread } from '../t3.ts';
 import { isRecord } from '../json-guards.ts';
@@ -32,6 +32,8 @@ export interface JobsDeps {
   slackNames?: SlackNamesDeps;
   /** The bot, for replies and answers to an ACP run. Tests pass a fake. */
   daemon?: typeof requestRun;
+  /** Runs the Orca CLI. Default: `run` from `src/t3.ts`, which keeps stdout and honours timeout and stdin. */
+  orcaRun?: OrcaRunner;
 }
 
 const runThread = (value: unknown): string => {
@@ -125,7 +127,7 @@ const channelNames = (profileDir: string): Map<string, string> => {
   } catch { return new Map(); }
 };
 
-export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () => new Date(), worktreesRoot, names, slackNames = {}, daemon = requestRun }: JobsDeps = {}): Handlers<'jobs'> => {
+export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () => new Date(), worktreesRoot, names, slackNames = {}, daemon = requestRun, orcaRun }: JobsDeps = {}): Handlers<'jobs'> => {
   /** The ACP backend a run is on, from its record. */
   const backendOf = (threadId: string): string => {
     const found = acpChat(context.profileDir(), threadId);
@@ -137,7 +139,6 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
     bin: profileT3Bin(context.profileDir()),
     cli: { showThread: (threadId, bin, count) => showThread(threadId, bin, count, run) },
   });
-  const orcaExec: OrcaRunner = (cmd, args) => run(cmd, args);
   const orcaInnerAgent = (profileDir: string, threadId: string, fallback: string | null | undefined): string | undefined => {
     try {
       const fromJob = Object.values(readState(join(profileDir, 'state.json')).jobs)
@@ -161,10 +162,21 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
       // A profile.json that doesn't load still lists the jobs, just without T3 titles and links.
       const t3Bin = (() => { try { return profileT3Bin(profileDir); } catch { return undefined; } })();
       const settings = readAgentBackend(profileDir);
-      const orcaBin = settings.orca?.bin ?? findOrca(process.env.PATH ?? '');
+      const orcaBin = orcaView(settings, orcaSearchPath()).bin ?? settings.orca?.bin ?? undefined;
       const orcaOptions: OrcaCallOptions = {
         ...(settings.orca?.environment ? { environment: settings.orca.environment } : {}),
-        exec: orcaExec,
+        ...(orcaRun ? { exec: orcaRun } : {}),
+        timeoutMs: 15_000,
+      };
+      // One `agent show` + `agent read` per thread for both its row state and its title/PR: the list never spawns twice.
+      const orcaStates = new Map<string, ReturnType<typeof orcaRunState>>();
+      const orcaStateOf = (threadId: string): ReturnType<typeof orcaRunState> => {
+        if (!orcaBin) return Promise.resolve(null);
+        const held = orcaStates.get(threadId);
+        if (held) return held;
+        const state = orcaRunState(orcaBin, threadId, orcaOptions);
+        orcaStates.set(threadId, state);
+        return state;
       };
       const { jobs } = await listJobs(profileDir, {
         now: now(),
@@ -172,8 +184,15 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
         // Tasks started in the app, and Slack jobs saved as running, are read from T3/Orca on every reload.
         ...(t3Bin ? { threads: cachedLookup(threads, t3Bin, run, () => now().getTime()), tasks: t3TaskState(t3Bin, run), runs: t3TaskState(t3Bin, run) } : {}),
         ...(orcaBin ? {
-          orcaThreads: cachedThreadLookup(threads, `${orcaBin}\0${settings.orca?.environment ?? ''}`, orcaThreadLookup(orcaBin, orcaOptions), () => now().getTime()),
-          orcaRuns: orcaTaskState(orcaBin, orcaOptions),
+          orcaThreads: cachedThreadLookup(threads, `${orcaBin}\0${settings.orca?.environment ?? ''}`, async (threadId) => {
+            const state = await orcaStateOf(threadId);
+            if (!state) return null;
+            return {
+              ...(state.title ? { title: state.title } : {}),
+              ...(state.pr ? { pr: state.pr } : {}),
+            };
+          }, () => now().getTime()),
+          orcaRuns: orcaStateOf,
         } : {}),
       });
       return withNames(jobs, namesFor(profileDir), channelNames(profileDir));
@@ -185,13 +204,13 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
       const title = isRecord(value) && typeof value.title === 'string' ? value.title.slice(0, 300) : '';
       if (backend === 'orca') {
         const settings = readAgentBackend(profileDir);
-        const orcaBin = settings.orca?.bin ?? findOrca(process.env.PATH ?? '') ?? undefined;
+        const orcaBin = orcaView(settings, orcaSearchPath()).bin ?? settings.orca?.bin ?? undefined;
         const innerAgent = orcaInnerAgent(profileDir, threadId, settings.orca?.agent);
         const orca = createOrcaBackend({
           ...(orcaBin ? { bin: orcaBin } : {}),
           ...(innerAgent ? { agent: innerAgent } : {}),
           ...(settings.orca?.environment ? { environment: settings.orca.environment } : {}),
-          exec: orcaExec,
+          ...(orcaRun ? { exec: orcaRun } : {}),
         });
         return orcaChat(orca, threadId, title, innerAgent ?? 'orca');
       }
