@@ -1005,8 +1005,10 @@ const channelsScript = (action = ''): string => `(async () => {
   const row = (name) => [...document.querySelectorAll('[data-serra-main] li')].find((li) => li.textContent.includes(name));
   ${action}
   await wait(() => row('Telegram')?.querySelector('button, [class*="rounded-md"]'));
-  await new Promise((r) => setTimeout(r, 300));
   const pill = (name) => row(name)?.querySelector('span.rounded-md')?.textContent ?? null;
+  // Each row reads "Checking…" until its chat's state has loaded; on a busy machine that takes longer than the settle below.
+  await wait(() => !['Slack', 'Telegram', 'Discord', 'ClickUp'].some((name) => pill(name) === 'Checking…'));
+  await new Promise((r) => setTimeout(r, 300));
   const dialog = document.querySelector('dialog[open]');
   return {
     slack: pill('Slack'), telegram: pill('Telegram'), discord: pill('Discord'), clickup: pill('ClickUp'),

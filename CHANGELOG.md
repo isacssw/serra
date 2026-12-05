@@ -4,9 +4,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
-- **Linux desktop (not released yet):** the app can install, start, stop and remove the bot as a systemd user service, keeps pasted tokens in the profile's `.env`, and installs the `serra` command from an AppImage. On a Mac nothing changes.
-- **Linux desktop (not released yet):** screens say "this computer", the profile's `.env` and the tray instead of Mac words, and tool hints give Linux install commands. On a Mac every screen reads as before.
-- **Linux app updates:** the AppImage updates itself like the Mac app. It downloads the AppImage for its architecture, checks it against `SHA256SUMS` and that it is Serra at the release's version, then **Restart to update** puts it in place of the file you started and opens it, and puts the old file back if the new one doesn't start. When Serra can't write to the AppImage's folder, or wasn't started from an AppImage, **Show download** shows the checked file for you to move over the old one. The Mac app updates as before.
+- **Serra on Linux:** each release now has the app for Linux desktops as an AppImage, for x64 and arm64, next to the Mac's `.dmg`, with one `SHA256SUMS` for all of them. Download the one for your architecture, check it, `chmod +x` it and run it. It updates itself like the Mac app: it checks the download against `SHA256SUMS`, swaps the file you started, and puts the old one back if the new one doesn't start. See `docs/app/install.md` and `docs/linux.md`. Nothing changes for the Mac app.
 
 ## 0.1.0-alpha.12 (2026-12-03)
 

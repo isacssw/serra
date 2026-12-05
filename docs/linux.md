@@ -1,6 +1,11 @@
-# Run the bot on Linux
+# Run Serra on Linux
 
-The bot runs on Linux without the app, as a systemd user service. The desktop app is macOS only.
+Two ways, both running the bot as a systemd user service:
+
+- **The desktop app**, on a Linux desktop: download the AppImage for your architecture from each release and run it
+  ([Install on Linux](app/install.md#install-on-linux)). It sets up, starts and stops the bot as the Mac app does.
+- **The server path**, on a server or any machine without a desktop: the bot alone, installed from a checkout and run
+  from the command line, as below. The Mac app can pair with it.
 
 ## Install
 

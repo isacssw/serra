@@ -1,6 +1,6 @@
 # Installing the Serra app
 
-Serra is in alpha. Download the `.dmg` from [GitHub Releases](https://github.com/isacssw/serra/releases) (see the [README](../../README.md#1-get-the-app)), or build it yourself as below. It has no Developer ID signature and isn't notarized, so macOS asks once before the first launch.
+Serra is in alpha. Download the `.dmg` from [GitHub Releases](https://github.com/isacssw/serra/releases) (see the [README](../../README.md#1-get-the-app)), or build it yourself as below. On Linux, see [Install on Linux](#install-on-linux). It has no Developer ID signature and isn't notarized, so macOS asks once before the first launch.
 
 The app can set up a new bot or manage one that already runs. Setup connects the bot to Slack, the chat channel Serra supports today. Until setup is done, it opens on setup (below). A bot can still be set up from a checkout with `pnpm run setup` and `pnpm bot activate`, as in [CONTRIBUTING](../../CONTRIBUTING.md#run-a-bot-from-the-checkout-without-the-app). The app doesn't need the checkout to stay in place.
 
@@ -64,6 +64,30 @@ To work on Serra itself, set Settings › Worker › **Developer: update from a 
 2. Eject the disk image.
 
 From alpha.3 on, Serra updates itself (see [Updates](#updates)). To install by hand (alpha.2 or older, or a build of your own), quit Serra (⌘Q with its window focused; the menubar icon has no Quit), then drag the new version over the old one. App preferences and the bot's profile are kept.
+
+## Install on Linux
+
+Each release also has the app as an AppImage, one per architecture: `Serra-<version>-x86_64.AppImage` for x64 and
+`Serra-<version>-arm64.AppImage` for arm64 (`uname -m` says which you have). Download yours and `SHA256SUMS` from
+[GitHub Releases](https://github.com/isacssw/serra/releases), check it, make it executable and run it:
+
+```sh
+mkdir -p ~/Applications && cd ~/Applications
+# put Serra-<version>-x86_64.AppImage (or -arm64) and SHA256SUMS here
+sha256sum -c --ignore-missing SHA256SUMS
+chmod +x Serra-*.AppImage
+./Serra-<version>-x86_64.AppImage
+```
+
+You want `Serra-<version>-x86_64.AppImage: OK`. Anything else: delete it and download again.
+
+- Keep the AppImage in a folder you own, such as `~/Applications`, not in a system folder, so an update can replace
+  it in place.
+- It needs FUSE 3 (`fusermount3`, the `fuse3` package), which Ubuntu desktops have. It doesn't need `libfuse2`.
+- On Ubuntu 24.04 and later, which block the user namespaces Chromium's sandbox uses, the AppImage starts without
+  that sandbox (`--no-sandbox`). The window loads only the app's own files.
+- The app runs the bot as a systemd user service and keeps tokens in the profile's `.env`; there is no Keychain. See
+  [Linux](../linux.md).
 
 ## First launch past Gatekeeper
 

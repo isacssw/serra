@@ -2,28 +2,40 @@ name: "Release: publish"
 
 # Step 2 of a release (docs/releasing.md). Runs on every push to main and does nothing unless that push raised
 # package.json's version, which only merging a release PR does. Then it builds the app from that commit, tags it
-# v<version> and publishes a GitHub Release with the changelog section as notes and the .dmg attached.
-# Run it by hand to retry a release whose tag doesn't exist yet (for example after a failed build).
+# v<version> and publishes a GitHub Release with the changelog section as notes, the macOS .dmg, an AppImage for each
+# Linux architecture and one SHA256SUMS over them. Run it by hand to retry a release whose tag doesn't exist yet (for
+# example after a failed build).
+#
+# Dry run: run it by hand with `dry_run` on, from any branch. It skips the version decision, builds and smoke-tests
+# every leg, assembles the release folder and notes, and keeps them as the `release-dry-run` artifact. It never
+# creates a tag or a release.
 #
 # Signing: without the signing secrets the app is ad-hoc signed, as `pnpm app:package` does today. Once Isac adds
 # CSC_LINK and CSC_KEY_PASSWORD (Developer ID Application certificate) and APPLE_API_KEY, APPLE_API_KEY_ID and
 # APPLE_API_ISSUER (App Store Connect API key) to the `release` environment, the same job signs and notarizes.
+# The Linux legs get no secrets: the AppImages are unsigned, and SHA256SUMS is their integrity check.
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build everything and keep the would-be release as an artifact; publish nothing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release
+  # A dry run waits in its own queue, so it never replaces a pending release.
+  group: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
   cancel-in-progress: false
 
 jobs:
   decide:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -66,7 +78,7 @@ jobs:
 
   build:
     needs: decide
-    if: needs.decide.outputs.publish == 'true'
+    if: ${{ !cancelled() && (inputs.dry_run || needs.decide.outputs.publish == 'true') }}
     runs-on: macos-latest
     timeout-minutes: 45
     environment: release
@@ -121,13 +133,92 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: release-assets
+          name: release-assets-macos-arm64
           path: release/*.dmg
           if-no-files-found: error
           compression-level: 0
 
+  # The AppImage for each Linux architecture, checked and smoke-tested as CI's `linux` and `app-linux` jobs do.
+  build-linux:
+    needs: decide
+    if: ${{ !cancelled() && (inputs.dry_run || needs.decide.outputs.publish == 'true') }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+            file: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            file: arm64
+    name: build-linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git show-ref --verify --quiet refs/heads/main || git branch main origin/main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          mkdir -p "$RUNNER_TEMP/pnpm-bin"
+          corepack enable --install-directory "$RUNNER_TEMP/pnpm-bin" pnpm
+          echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - name: Test the core, with a real systemd user service
+        env:
+          SERRA_SYSTEMD_TEST: '1'
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for _ in $(seq 1 40); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 0.25; done
+          systemctl --user show-environment > /dev/null
+          node --test --test-timeout=60000 tests/*.test.ts
+
+      # The virtual display, FUSE 3 for the AppImage runtime, and the libraries Electron loads.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth fuse3 libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libnotify4
+      - run: pnpm app:package:linux --${{ matrix.arch }}
+      - name: Show the machine the AppImage runs on
+        run: |
+          ls -l release/*.AppImage
+          echo "fusermount3: $(command -v fusermount3 || echo missing)"
+          echo "kernel.apparmor_restrict_unprivileged_userns = $(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo unset)"
+          if unshare -Ur true 2>/dev/null; then echo "unprivileged user namespaces: allowed"; else echo "unprivileged user namespaces: blocked"; fi
+          echo "libfuse.so.2 before: $(ldconfig -p | grep -c 'libfuse.so.2') entries"
+          packages=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'libfuse2*' 2>/dev/null | awk '/^ii/ {print $2}' || true)
+          echo "libfuse2 packages installed: ${packages:-none}"
+          if [ -n "$packages" ]; then sudo apt-get remove -y $packages; fi
+          sudo ldconfig
+          if ldconfig -p | grep -q 'libfuse.so.2'; then echo "libfuse.so.2 is still here"; exit 1; fi
+          echo "libfuse.so.2 now: absent"
+      - name: Smoke-test the packaged app
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          image=$(ls release/Serra-*-${{ matrix.file }}.AppImage)
+          chmod +x "$image"
+          start=$(date +%s)
+          xvfb-run -a "$image" --smoke | tee smoke.log
+          echo "smoke took $(( $(date +%s) - start ))s"
+          # It ran from the runtime's FUSE mount, not an extracted copy.
+          grep -q '^\[serra\] smoke linux: .*APPDIR /tmp/\.mount_' smoke.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-linux-${{ matrix.arch }}
+          path: release/Serra-*-${{ matrix.file }}.AppImage
+          if-no-files-found: error
+          compression-level: 0
+
   release:
-    needs: [decide, build]
+    needs: [decide, build, build-linux]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build-linux.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
@@ -135,6 +226,7 @@ jobs:
       contents: write # create the tag and the GitHub Release
     env:
       GH_TOKEN: ${{ github.token }}
+      DRY_RUN: ${{ inputs.dry_run == true }}
       VERSION: ${{ needs.decide.outputs.version }}
       TAG: ${{ needs.decide.outputs.tag }}
       PRERELEASE: ${{ needs.decide.outputs.prerelease }}
@@ -145,13 +237,40 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          name: release-assets
+          pattern: release-assets-*
+          merge-multiple: true
           path: release-assets
-      - name: Publish the GitHub Release
+      - name: Assemble the release folder and notes
         run: |
           set -euo pipefail
-          (cd release-assets && shasum -a 256 *.dmg > SHA256SUMS && cat SHA256SUMS)
+          # A dry run has no decision: it takes package.json's version.
+          if [ "$DRY_RUN" = true ]; then VERSION=$(node -p 'require("./package.json").version'); fi
           node scripts/release.ts notes "$VERSION" > notes.md
+          cat notes.md
+          cd release-assets
+          # Exactly one .dmg and an AppImage per Linux architecture, named after this version.
+          for name in "Serra-$VERSION-arm64.dmg" "Serra-$VERSION-x86_64.AppImage" "Serra-$VERSION-arm64.AppImage"; do
+            if [ ! -f "$name" ]; then echo "::error::$name is missing."; ls -l; exit 1; fi
+          done
+          if [ "$(ls | wc -l)" -ne 3 ]; then echo "::error::Unexpected files in the release folder."; ls -l; exit 1; fi
+          shasum -a 256 *.dmg *.AppImage > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+          ls -l
+          cat SHA256SUMS
+      - name: Keep the would-be release (dry run)
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dry-run
+          path: |
+            release-assets/
+            notes.md
+          if-no-files-found: error
+          compression-level: 0
+      - name: Publish the GitHub Release
+        if: env.DRY_RUN != 'true'
+        run: |
+          set -euo pipefail
           flags=()
           if [ "$PRERELEASE" = true ]; then flags+=(--prerelease --latest=false); fi
           # Creates the tag on exactly the commit that was built and tested.

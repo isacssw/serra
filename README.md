@@ -43,8 +43,8 @@ Each engineer runs their own bot, on their own Mac, with their own GitHub login.
 
 ## Quick start
 
-This is the Mac app. To run only the bot on a Linux machine or server, without the app, see
-[Linux](#linux-bot-only).
+This is the Mac app. The app also runs on a Linux desktop, as an AppImage ([install](docs/app/install.md#install-on-linux)).
+To run only the bot on a Linux machine or server, without the app, see [Linux](#linux-bot-only).
 
 ### What you need
 
@@ -227,7 +227,7 @@ Replacing the app keeps your profile, tokens and service. Running Serra from a c
 
 ## Alpha limits
 
-- The app is macOS only, and only an Apple silicon build is published. On Linux the bot runs from a checkout,
+- The Mac app is published for Apple silicon only. On Linux the app is an AppImage, or the bot runs from a checkout
   without the app ([docs/linux.md](docs/linux.md)).
 - One bot per Slack app. Telegram, Discord and ClickUp take requests from the owner only.
 - The bot acts with **your** GitHub login and your agent's sign-in. Anyone on the allowed list can have it read your
