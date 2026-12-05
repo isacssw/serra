@@ -3,11 +3,11 @@
 // (`selectProfile`), and every other handler reads the profile in use per call, so nothing carries over. Every listed
 // profile stays live (SB-11): each list tells main's presence map which daemons to follow.
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { agentChoices, readAgentBackend, writeAgentBackend } from '../agent/acp-agents.ts';
 import { stopBot, type BotServiceOptions } from '../bot-service.ts';
 import { defaultProfileRoot, loadConfig } from '../config.ts';
+import { hasServiceHost, serviceHost } from '../service.ts';
 import { backupProfile } from '../profile-backup.ts';
 import { createSetupProfile, setupProgress } from '../setup.ts';
 import { toolSearchPath } from '../shell-path.ts';
@@ -22,9 +22,9 @@ import type { CoreContext } from './context.ts';
 export interface ProfilesDeps {
   /** The profiles folder (tests: a temp folder). */
   root?: string;
-  /** Where launchd plists live (tests: a temp folder). */
+  /** Where service files live (tests: a temp folder). Default: the service host's (`~/Library/LaunchAgents`, `~/.config/systemd/user`). */
   launchAgentsDir?: string;
-  /** launchd, for stopping a profile before it is removed (tests: a fake). */
+  /** launchd or systemd, for stopping a profile before it is removed (tests: a fake). */
   service?: BotServiceOptions['driver'];
   /** The PATH agents are looked up on (tests: a fake). */
   searchPath?: () => Promise<string>;
@@ -39,7 +39,6 @@ const PINNED = 'Serra was started with a profile given on the command line, so i
 
 export const profilesHandlers = (context: CoreContext, deps: ProfilesDeps = {}): Handlers<'profiles'> => {
   const root = resolve(deps.root ?? context.profileRoot ?? defaultProfileRoot);
-  const agents = deps.launchAgentsDir ?? join(homedir(), 'Library/LaunchAgents');
   const changed = (): void => context.push?.('profiles', null);
 
   const view = async (): Promise<ProfilesView> => {
@@ -158,17 +157,20 @@ export const profilesHandlers = (context: CoreContext, deps: ProfilesDeps = {}):
       const name = profileName(target.dir);
       // Its eve bypass secret, if Serra keeps one, goes with it: the backup holds where it was, never the value.
       const eve = readAgentBackend(target.dir).eve;
-      // 1. Stop it, and take its service out of launchd so it doesn't start again at login.
+      // 1. Stop it, and take its service out of launchd or systemd so it doesn't start again at login.
+      const host = hasServiceHost(context.runtime.platform) ? serviceHost(context.runtime.platform) : null;
+      const agents = deps.launchAgentsDir ?? host?.dir;
       let plist: string | null = null;
-      try {
-        const label = loadConfig({ profileDir: target.dir, env: {} }).serviceLabel;
-        const path = join(agents, `${label}.plist`);
-        if (existsSync(path)) plist = path;
-      } catch { /* A profile.json that doesn't load has no service Serra can name. */ }
-      if (plist) {
-        if (context.runtime.platform !== 'darwin' && !deps.service) throw new Error('Stopping the bot needs launchd, so removing works on macOS only.');
+      if (host && agents) {
+        try {
+          const label = loadConfig({ profileDir: target.dir, env: {} }).serviceLabel;
+          const path = join(agents, host.fileName(label));
+          if (existsSync(path)) plist = path;
+        } catch { /* A profile.json that doesn't load has no service Serra can name. */ }
+      }
+      if (plist && host) {
         context.expectStop?.(target.dir);
-        await stopBot(target.dir, { launchAgentsDir: agents, ...(deps.service ? { driver: deps.service } : {}) });
+        await stopBot(target.dir, { host, launchAgentsDir: agents, ...(deps.service ? { driver: deps.service } : {}) });
       }
       // 2. A checked backup. If it fails, nothing is removed.
       const backup = backupProfile(target.dir, join(root, 'backups'), { profile: target.ref, name }, deps.now?.());
@@ -179,7 +181,12 @@ export const profilesHandlers = (context: CoreContext, deps: ProfilesDeps = {}):
       }
       // The others keep the colours they show now.
       if (inRoot(root, target.dir)) writeProfilesFile(root, withoutRef(withLooks(withOrder(readProfilesFile(root), listedRefs()), listedRefs()), target.ref));
-      if (plist) await context.host.trashItem(plist);
+      if (plist) {
+        await context.host.trashItem(plist);
+        // systemd keeps an enabled unit's link until it is disabled; launchd has nothing to forget. The bot is already
+        // stopped and its file gone, so a manager that can't reload now only leaves a dangling link behind.
+        try { await (deps.service ?? host?.driver)?.forget?.(plist); } catch { /* best effort */ }
+      }
       await context.host.trashItem(target.dir);
       await forgetEveSecret(eve, deps.eve?.store);
       changed();

@@ -375,12 +375,15 @@ test('a failing check refuses the install before launchd is touched', async (t) 
   assert.equal(setupProgress(dir, { launchAgentsDir: agents }).steps.find((step) => step.id === 'service')!.done, false);
 });
 
-test('installing is macOS only, and one install runs at a time', async (t) => {
+test('installing needs launchd or systemd (macOS or Linux), and one install runs at a time', async (t) => {
   const f = fixture(t);
   const ctx = context(join(f.root, 'friday'));
   await createSetupProfile(draft(f, join(f.root, 'friday')));
-  const linux = setupHandlers(engineContext({ ...ctx, runtime: { ...ctx.runtime, platform: 'linux' } }));
-  await assert.rejects(async () => linux.installService(), /macOS only/);
+  const windows = setupHandlers(engineContext({ ...ctx, runtime: { ...ctx.runtime, platform: 'win32' } }));
+  await assert.rejects(async () => windows.installService(), /macOS and Linux only/);
+  // On Linux it goes on to look for Node, as on a Mac.
+  const linux = setupHandlers(engineContext({ ...ctx, runtime: { ...ctx.runtime, platform: 'linux' } }), { findNode: async () => { throw new Error('No supported Node'); }, echo: () => {} });
+  await assert.rejects(async () => linux.installService(), /No supported Node/);
   let release!: () => void;
   const handlers = setupHandlers(engineContext(ctx), { findNode: () => new Promise((_, fail) => { release = () => fail(new Error('No supported Node')); }), echo: () => {} });
   const first = handlers.installService();

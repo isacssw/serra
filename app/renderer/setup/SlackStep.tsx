@@ -1,14 +1,16 @@
 // Step 2: the Slack app and its two tokens, in one step. Tokens already in `.env` or the Keychain are checked with
 // Slack as the step opens (1Password ones wait for a click, so nothing prompts to unlock), and shown for the owner
-// to confirm. A missing token is pasted here and stored in the Keychain; other sources use the Secrets editor.
+// to confirm. A missing token is pasted here and stored in the Keychain (the profile .env off macOS); other sources
+// use the Secrets editor.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, Copy, ExternalLink, KeyRound } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import type { SecretName, SecretStatus } from '../../../src/contracts.ts';
 import type { SlackManifest } from '../../../src/setup.ts';
 import { serra } from '../bridge.ts';
+import { usePlatform } from '../platform.ts';
 import { SecretCard } from '../screens/Secrets.tsx';
-import { SECRET_PREFIXES, saveRequest } from '../screens/secrets.logic.ts';
+import { pasteRequest, SECRET_PREFIXES } from '../screens/secrets.logic.ts';
 import { BrandMark, Button, cx, Input, useToast } from '../ui/index.ts';
 import { Alert, Card, errorText, StateIcon, StepFooter, StepHeader, type Tone } from './parts.tsx';
 import { FLOW, nextPath, previousPath, slackAppCard, tokenRefused, tokensToPrecheck, tokenText, toToken } from './setup.logic.ts';
@@ -27,6 +29,7 @@ const WHERE: Record<SecretName, string> = {
 
 const TokenRow = ({ status, checking, workspace, onChange }: { status: SecretStatus; checking: boolean; workspace: string | null; onChange: (next: SecretStatus) => void }) => {
   const token = toToken(status);
+  const platform = usePlatform();
   const [value, setValue] = useState('');
   const [replacing, setReplacing] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -56,7 +59,8 @@ const TokenRow = ({ status, checking, workspace, onChange }: { status: SecretSta
   const save = async () => {
     const bridge = serra();
     if (!bridge) return;
-    const request = saveRequest(status, { kind: 'keychain', reference: '', value });
+    // The Keychain on macOS, the profile's .env elsewhere. Asked here if the row saved before the app said which.
+    const request = pasteRequest(status, value, platform ?? (await bridge.app.info()).platform);
     if ('error' in request) { setError(request.error); return; }
     if (!request.value) { setError(`Paste the ${label.toLowerCase()} first.`); return; }
     setBusy(true);
@@ -102,7 +106,8 @@ const TokenRow = ({ status, checking, workspace, onChange }: { status: SecretSta
         <form className="flex items-start gap-2 pl-8" onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <Input ref={field} id={fieldId} aria-label={`${label} value`} type="password" autoComplete="off" spellCheck={false} className="min-w-0 flex-1" inputClassName="font-mono"
             placeholder={`Paste the ${SECRET_PREFIXES[status.name]} token`} value={value} disabled={busy}
-            onChange={(event) => { setValue(event.target.value); setError(null); }} error={error} hint={status.source.kind !== 'keychain' && status.set ? `Saving moves it from ${token.where} to your Keychain` : WHERE[status.name]} />
+            onChange={(event) => { setValue(event.target.value); setError(null); }} error={error} hint={platform !== 'darwin' && platform !== null ? (status.source.kind !== 'env' && status.set ? `Saving moves it from ${token.where} to the profile .env` : WHERE[status.name])
+              : status.source.kind !== 'keychain' && status.set ? `Saving moves it from ${token.where} to your Keychain` : WHERE[status.name]} />
           <Button type="submit" disabled={busy || !value.trim()}>Save</Button>
           {replacing && <Button variant="ghost" onClick={stopReplacing}>Cancel</Button>}
         </form>

@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- **Linux desktop (not released yet):** the app can install, start, stop and remove the bot as a systemd user service, keeps pasted tokens in the profile's `.env`, and installs the `serra` command from an AppImage. On a Mac nothing changes.
+
 ## 0.1.0-alpha.12 (2026-12-03)
 
 - **The `serra` command:** any agent you use (Claude Code, Codex and others) can set up and manage Serra from a shell: see the bot's status, pick a profile, connect Slack, Telegram, Discord or ClickUp and send a test message, pick the agent, search and suggest knowledge, and read jobs. Every command takes `--json`, never asks a question, has stable exit codes, and says how to fix an error. Tokens come only from stdin or the environment and are never shown. A suggestion waits in **Knowledge › Proposals** for your approval; approvals, the brief and deletions stay in the app. Install it from **Settings › Command line**; on Linux `scripts/install.sh` adds it. The app follows a profile picked with `serra profile use`. On Linux, `serra` was `pnpm bot`: its other commands are still `pnpm bot <command>`. See `docs/cli.md`.

@@ -18,7 +18,8 @@ import { findNode } from '../../src/releases.ts';
 import { installService } from '../../src/setup.ts';
 import { serverPairing } from '../../src/gateway/pairing.ts';
 import { serverHealth } from '../../src/gateway/health.ts';
-import { keychainStore } from '../../src/secrets.ts';
+import { DEVICE_SECRETS_FILE, fileSecretStore, keychainStore } from '../../src/secrets.ts';
+import { hasServiceHost } from '../../src/service.ts';
 import { registerHandlers, routeHandlers } from './router.ts';
 import { electronPrefs } from './prefs-store.ts';
 import { followTheme } from './native-theme.ts';
@@ -42,6 +43,8 @@ import { followProposals, type ProposalsFollower } from './proposals-watch.ts';
 import { followAgentBackend, type AgentBackendFollower } from './agent-backend-watch.ts';
 import { followActiveProfile, type ActiveProfileFollower } from './active-profile-watch.ts';
 import { toolPath } from './tool-path.ts';
+import { refreshCli, type CliCopy } from './cli-install.ts';
+import { appImageEnvFixes } from './appimage-env.logic.ts';
 import { stopAll as stopToolChecks } from '../../src/exec.ts';
 import { releasesUrl, type AppUpdateView } from '../../src/app-updates.ts';
 import { createAppUpdater, type AppUpdater } from './app-updater.ts';
@@ -62,6 +65,14 @@ const pageUrl = (): string => {
   return pathToFileURL(existsSync(built) ? built : join(appDir, 'main/placeholder.html')).href;
 };
 
+// Started as a Linux AppImage, drop the image's own folders that `AppRun` put in the search paths, before anything is
+// spawned or a service unit is written (appimage-env.logic.ts). Nothing to do anywhere else.
+if (process.platform === 'linux') {
+  for (const [name, value] of Object.entries(appImageEnvFixes(process.env))) {
+    if (value === null) delete process.env[name];
+    else process.env[name] = value;
+  }
+}
 // Opened from Finder, the packaged app has launchd's short PATH; add where Homebrew installs `op` and friends.
 if (app.isPackaged) process.env.PATH = toolPath(process.env.PATH, homedir());
 
@@ -188,6 +199,10 @@ const start = async (): Promise<void> => {
     return directory;
   };
   const runtime = { version: app.getVersion(), electron: process.versions.electron ?? '', node: process.versions.node, platform: process.platform };
+  // A Linux AppImage's files are gone once it quits, so the `serra` command runs from a copy of them.
+  const cliCopy: CliCopy | null = process.platform === 'linux' && app.isPackaged && process.env.APPIMAGE
+    ? { root: profileRoot, version: app.getVersion(), findNode: () => findNode(profileDirOrNull() ?? profileRoot) }
+    : null;
   // What only this Mac can do: its dialogs, the Finder, the Trash and the browser, and the app's own prefs.
   const host: HostContext = {
     prefs,
@@ -195,8 +210,9 @@ const start = async (): Promise<void> => {
     profileDirOrNull,
     profileDir,
     appUpdater,
-    // Settings › Command line: `serra` runs this executable as Node on the bundle in this app folder.
-    cli: { home: homedir(), executable: app.getPath('exe'), appDir },
+    // Settings › Command line: `serra` runs this executable as Node on the bundle in this app folder; from an AppImage,
+    // the computer's Node on a copy of it (cli-install.ts).
+    cli: { home: homedir(), executable: app.getPath('exe'), appDir, ...(cliCopy ? { copy: cliCopy } : {}) },
     trashItem: (path) => shell.trashItem(path),
     chooseFolder: async ({ title, buttonLabel, defaultPath }) => {
       const options = { title, buttonLabel, properties: ['openDirectory' as const, 'createDirectory' as const], ...(defaultPath && existsSync(defaultPath) ? { defaultPath } : {}) };
@@ -218,6 +234,13 @@ const start = async (): Promise<void> => {
       if (error) throw new Error(error);
     },
   };
+  // After an update, an installed `serra` moves to a copy of this version (and the copy before it stays).
+  if (cliCopy && host.cli && !smoke) {
+    refreshCli({ ...host.cli, copy: cliCopy }).then(
+      (wrote) => { if (wrote) console.log(`[serra] serra command now runs ${cliCopy.version}`); },
+      (error: unknown) => console.error('[serra] could not update the serra command:', error),
+    );
+  }
   // The engine, in this process: every profile on this Mac.
   const context: CoreContext = {
     host,
@@ -248,9 +271,11 @@ const start = async (): Promise<void> => {
   agentBackendWatch = followAgentBackend(() => context.push?.('agentBackend', null));
   agentBackendWatch.follow(profileDirOrNull());
   // Servers this Mac is paired with (SB-32). The smoke test pairs with nothing and keeps its file in its own folder.
+  const pairingRoot = smokeUserData ? join(smokeUserData, 'servers') : defaultProfileRoot;
   const pairing = serverPairing({
-    root: smokeUserData ? join(smokeUserData, 'servers') : defaultProfileRoot,
-    secrets: keychainStore(),
+    root: pairingRoot,
+    // Off macOS there is no Keychain: device tokens go in an owner-only file beside `servers.json`.
+    secrets: process.platform === 'darwin' ? keychainStore() : fileSecretStore(join(pairingRoot, DEVICE_SECRETS_FILE)),
     // `Alexs-MacBook-Air.local` → `Alexs MacBook Air`: how the server lists this Mac.
     device: (hostname().split('.')[0] ?? '').replaceAll('-', ' '),
   });
@@ -281,7 +306,7 @@ const start = async (): Promise<void> => {
         if (!outcome.ok) throw new Error(`It didn’t start on this Mac: ${outcome.error}`);
       },
       trash: (path) => shell.trashItem(path),
-      secrets: secretPort({ keychain: true }),
+      secrets: secretPort({ keychain: process.platform === 'darwin' }),
       expectStop: (dir) => context.expectStop?.(dir),
     }),
     push: (view) => push('move', view),
@@ -440,13 +465,13 @@ const start = async (): Promise<void> => {
         // The profile in use goes through the window's handlers, so the two share one restart at a time.
         restart: async (dir) => {
           if (isActive(dir)) { await handlers.bot.restart(); return; }
-          if (process.platform !== 'darwin') throw new Error('Restarting a bot needs launchd.');
+          if (!hasServiceHost(process.platform)) throw new Error('Restarting a bot needs launchd or systemd.');
           context.expectStop?.(dir);
           await restartBot(dir);
         },
         stop: async (dir) => {
           if (isActive(dir)) { await handlers.bot.stop(); return; }
-          if (process.platform !== 'darwin') throw new Error('Stopping a bot needs launchd.');
+          if (!hasServiceHost(process.platform)) throw new Error('Stopping a bot needs launchd or systemd.');
           context.expectStop?.(dir);
           await stopBot(dir);
         },

@@ -36,6 +36,8 @@ interface World {
   dirs: Record<string, string>;
   keychain: ReturnType<typeof fakeKeychain>;
   restarts: string[];
+  /** How each restart went: through the bot handlers, as the app does, or straight to the service, as on a server. */
+  restartedBy: ('handlers' | 'service')[];
   run(args: string[], options?: { stdin?: string; env?: NodeJS.ProcessEnv; platform?: string }): Promise<{ code: number; out: string; err: string; json: Record<string, unknown> | null }>;
 }
 
@@ -53,10 +55,11 @@ const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 
   for (const [id, name] of bots) { dirs[id] = join(root, id); createProfile(dirs[id], draft(id, name)); }
   const keychain = fakeKeychain(t);
   const restarts: string[] = [];
+  const restartedBy: World['restartedBy'] = [];
   const tools = { ...keychain.tools, op: join(root, 'no-op') };
   const build = (context: CoreContext) => ({
     ...createEngine(context),
-    bot: botHandlers(context, { start: async () => {}, stop: async () => {}, restart: async (dir) => { restarts.push(dir); } }),
+    bot: botHandlers(context, { start: async () => {}, stop: async () => {}, restart: async (dir) => { restarts.push(dir); restartedBy.push('handlers'); } }),
     channels: channelsHandlers(context, {
       tools, testTimeoutMs: 2_000,
       getMe: async (token) => {
@@ -68,7 +71,7 @@ const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 
     jobs: jobsHandlers(context, { run: async () => JSON.stringify({ thread: { link: 'https://t3.example/task-1', pullRequests: [] } }) }),
   });
   return {
-    root, dirs, keychain, restarts,
+    root, dirs, keychain, restarts, restartedBy,
     async run(args, { stdin, env = {}, platform = 'darwin' } = {}) {
       let out = '';
       let err = '';
@@ -77,7 +80,7 @@ const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 
         stdinIsTTY: stdin === undefined, readStdin: async () => stdin ?? '',
         env: { PATH: process.env.PATH, ...env }, platform, root,
         engine: (dir) => cliEngine({ root, profileDir: dir, platform, build }),
-        restartService: async (dir) => { restarts.push(dir); },
+        restartService: async (dir) => { restarts.push(dir); restartedBy.push('service'); },
         botCommand: async (list, log, error) => {
           log(`bot ${list.join(' ')}`);
           if (list.includes('pair')) log(`{"token":"${TELEGRAM_TOKEN}"}`);
@@ -192,6 +195,7 @@ test('channel add telegram: without a token, the steps a person does and nothing
   assert.match(channel.pairing.link, /^https:\/\/t\.me\/friday_serra_bot\?start=[A-Z2-9]{8}$/);
   assert.equal(added.json!.restarted, true);
   assert.deepEqual(w.restarts, [dir], 'the running bot restarted to serve Telegram');
+  assert.deepEqual(w.restartedBy, ['handlers'], 'on a Mac, as the app restarts it');
   assert.match((added.json!.next as string[]).join('\n'), /serra channel test telegram/);
   assert.equal(w.keychain.items()['dev.serra.friday/TELEGRAM_BOT_TOKEN'], TELEGRAM_TOKEN, 'in the Keychain');
   assert.ok(!added.out.includes(TELEGRAM_TOKEN) && !added.err.includes(TELEGRAM_TOKEN), 'never in the output');
@@ -218,7 +222,31 @@ test('on Linux a token goes in the profile .env, readable by its owner only; the
   assert.equal(statSync(join(dir, '.env')).mode & 0o777, 0o600);
   assert.deepEqual(w.keychain.items(), {}, 'no Keychain');
   assert.deepEqual(w.restarts, [dir]);
+  assert.deepEqual(w.restartedBy, ['service'], 'a server has no app: straight to systemd');
   assert.ok(!added.out.includes(TELEGRAM_TOKEN));
+});
+
+test('on a Linux desktop (the app wrote serra) the bot restarts through the handlers, as on a Mac, and the token goes in .env', async (t) => {
+  const w = world(t);
+  const dir = w.dirs.friday!;
+  await fakeDaemon(t, dir);
+  const desktop = { platform: 'linux', env: { SERRA_DESKTOP: '1' } };
+  const added = await w.run(['channel', 'add', 'telegram', '--json'], { ...desktop, env: { ...desktop.env, TELEGRAM_BOT_TOKEN: TELEGRAM_TOKEN } });
+  assert.equal(added.code, EXIT.ok, added.out);
+  assert.match(readFileSync(join(dir, '.env'), 'utf8'), new RegExp(`^TELEGRAM_BOT_TOKEN=${TELEGRAM_TOKEN}$`, 'm'));
+  assert.equal(statSync(join(dir, '.env')).mode & 0o777, 0o600);
+  assert.deepEqual(w.keychain.items(), {}, 'no Keychain');
+  assert.deepEqual(w.restarts, [dir]);
+  assert.deepEqual(w.restartedBy, ['handlers']);
+
+  // What the app does here isn't sent to `pnpm bot`, and `serra server` is for a server.
+  const proposals = await w.run(['proposals', 'list', '--json'], desktop);
+  assert.equal(proposals.code, EXIT.refused);
+  assert.doesNotMatch((proposals.json!.error as { fix: string }).fix, /pnpm bot/);
+  const server = await w.run(['server', 'gateway', '--json'], desktop);
+  assert.equal(server.code, EXIT.refused);
+  assert.match((server.json!.error as { message: string }).message, /not a computer that runs the Serra app/);
+  assert.equal(server.out.includes('bot server'), false);
 });
 
 test('a token in the arguments is refused before anything runs, and never echoed', async (t) => {

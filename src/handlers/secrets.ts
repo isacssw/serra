@@ -48,6 +48,9 @@ export const secretsHandlers = (context: CoreContext, options: SecretsHandlerOpt
     const token = secretName(name);
     if (value !== undefined && typeof value !== 'string') throw new Error('A token value must be text.');
     const typed = typeof value === 'string' && value.trim() ? value : undefined;
+    if (source && typeof source === 'object' && source.kind === 'keychain' && context.runtime.platform !== 'darwin') {
+      throw new Error('The Keychain is only on macOS. Keep the token in 1Password or the profile .env here.');
+    }
     return hiding(typed, async () => {
       const dir = context.profileDir();
       // A Keychain source with no service and account means the bot's default item for this token.

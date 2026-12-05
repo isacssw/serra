@@ -12,12 +12,13 @@
  * doesn't know in `secrets.json`, and wouldn't start after a rollback. It never reads the other file.
  */
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Profile, SecretName, SecretSource, SecretStatus } from './contracts.ts';
 import { clickUpWhoAmI } from './clickup/api.ts';
 import { findExecutable } from './exec.ts';
 import { writeFileAtomic } from './lib/atomic.ts';
+import { isRecord } from './lib/guards.ts';
 import { readEnv } from './lib/env.ts';
 
 export const SECRETS_FILE = 'secrets.json';
@@ -357,6 +358,57 @@ export const keychainStore = (options: { tools?: Partial<SecretTools> } = {}): S
       checkNames(service, account);
       try { await runTool({ label: 'Keychain (security)', bin: keychain(tools), args: ['delete-generic-password', '-s', service, '-a', account], timeoutMs: tools.timeoutMs }); }
       catch (error) { if (!/could not be found|exit code 44/.test((error as Error).message)) throw error; }
+    },
+  };
+};
+
+/** The file a computer without a Keychain keeps device tokens in (`fileSecretStore`), beside `servers.json`. */
+export const DEVICE_SECRETS_FILE = 'device-secrets.json';
+
+type StoredItems = Record<string, Record<string, string>>;
+
+/**
+ * A `SecretStore` in one JSON file, private to the user (mode 600, its folder 700): where there is no Keychain (Linux),
+ * a paired server's device token is kept here. It takes the same names and values `keychainStore` does.
+ */
+export const fileSecretStore = (path: string): SecretStore => {
+  const checkNames = (service: string, account: string): void => {
+    if (!KEYCHAIN_NAME.test(service) || service.startsWith('-') || !KEYCHAIN_NAME.test(account) || account.startsWith('-')) throw new Error('Secret names must be 1-128 letters, digits or ._@:+-');
+  };
+  const read = (): StoredItems => {
+    let text: string;
+    try { text = readFileSync(path, 'utf8'); } catch { return {}; }
+    let value: unknown;
+    try { value = JSON.parse(text); } catch { throw new Error(`${path} isn't valid JSON. Fix it or remove it, then pair again.`); }
+    if (!isRecord(value)) throw new Error(`${path} isn't a JSON object. Fix it or remove it, then pair again.`);
+    const items: StoredItems = {};
+    for (const [service, accounts] of Object.entries(value)) {
+      if (!isRecord(accounts)) continue;
+      for (const [account, secret] of Object.entries(accounts)) if (typeof secret === 'string') (items[service] ??= {})[account] = secret;
+    }
+    return items;
+  };
+  const write = (items: StoredItems): void => {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileAtomic(path, `${JSON.stringify(items, null, 2)}\n`, { mode: 0o600 });
+  };
+  return {
+    get: async (service, account) => { checkNames(service, account); return read()[service]?.[account] ?? null; },
+    async set(service, account, value) {
+      checkNames(service, account);
+      if (!value || /["'\\\s]/.test(value)) throw new Error('A secret value may not be empty or hold quotes, backslashes or whitespace');
+      const items = read();
+      (items[service] ??= {})[account] = value;
+      write(items);
+    },
+    async remove(service, account) {
+      checkNames(service, account);
+      const items = read();
+      const accounts = items[service];
+      if (accounts?.[account] === undefined) return;
+      delete accounts[account];
+      if (Object.keys(accounts).length === 0) delete items[service];
+      write(items);
     },
   };
 };

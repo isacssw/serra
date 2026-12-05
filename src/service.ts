@@ -288,11 +288,11 @@ export const systemdHost = (home = homedir(), env: NodeJS.ProcessEnv = process.e
 });
 
 /** The service host for this computer: launchd on macOS, systemd on Linux. Throws elsewhere. */
-export const serviceHost = (platform: NodeJS.Platform = process.platform): ServiceHost => {
+export const serviceHost = (platform: string = process.platform): ServiceHost => {
   if (platform === 'darwin') return launchdHost();
   if (platform === 'linux') return systemdHost();
   throw new Error('Background service management needs macOS or Linux. Run pnpm start --profile … in the foreground on other systems.');
 };
 
 /** Platforms with a background service. */
-export const hasServiceHost = (platform: NodeJS.Platform = process.platform): boolean => platform === 'darwin' || platform === 'linux';
+export const hasServiceHost = (platform: string = process.platform): boolean => platform === 'darwin' || platform === 'linux';

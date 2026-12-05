@@ -42,6 +42,11 @@ interface CommandContext {
   flag(name: string): string | true | undefined;
   env: NodeJS.ProcessEnv;
   platform: string;
+  /**
+   * Beside the Serra app: a Mac, or a Linux desktop whose `serra` the app installed (it sets `SERRA_DESKTOP=1`). The
+   * bot is managed as the app does. False on a server with no app.
+   */
+  desktop: boolean;
   /** Reads the whole of stdin. Refuses when stdin is a terminal: nothing here waits for typing. */
   readStdin(what: string): Promise<string>;
   /** Restarts the bot's service where the app can't (Linux: systemd). */
@@ -162,7 +167,7 @@ const applyToBot = async (context: CommandContext, dir: string): Promise<{ resta
   const bot = await context.handlers.bot.status();
   if (bot.state !== 'up') return { restarted: false, next: ['Start the bot so it serves the channel: open the Serra app, or run `serra start`. `serra status` says when it is running.'] };
   try {
-    if (context.platform === 'darwin') await context.handlers.bot.restart();
+    if (context.desktop) await context.handlers.bot.restart();
     else await context.restartService(dir);
     return { restarted: true, next: [] };
   } catch {

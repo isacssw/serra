@@ -5,9 +5,10 @@ import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode
 import { CircleAlert, CircleCheck, CircleDashed, FileText, KeyRound, RotateCw } from 'lucide-react';
 import type { SecretName, SecretStatus } from '../../../src/contracts.ts';
 import { serra } from '../bridge.ts';
+import { usePlatform } from '../platform.ts';
 import { Badge, BrandMark, Button, cx, Dialog, Input, Page, Select, useToast } from '../ui/index.ts';
 import {
-  draftFor, isDirty, keychainHint, saveRequest, SECRET_LABELS, SECRET_PREFIXES, sourceDetail, SOURCE_OPTIONS, statusLine,
+  draftFor, isDirty, keychainHint, saveRequest, SECRET_LABELS, SECRET_PREFIXES, sourceDetail, sourceOptions, statusLine,
   statusPill, type SecretDraft, type SourceKind, type StatusTone,
 } from './secrets.logic.ts';
 
@@ -40,6 +41,7 @@ interface CardProps {
 
 export const SecretCard = ({ status, now, onSaved, onChecked }: CardProps) => {
   const toast = useToast();
+  const platform = usePlatform();
   const [draft, setDraft] = useState<SecretDraft>(() => draftFor(status));
   const [busy, setBusy] = useState<'save' | 'check' | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -87,7 +89,7 @@ export const SecretCard = ({ status, now, onSaved, onChecked }: CardProps) => {
           className="w-60"
           value={draft.kind}
           disabled={busy !== null}
-          options={SOURCE_OPTIONS.map((option) => ({ value: option.kind, label: option.label }))}
+          options={sourceOptions(platform, status.source.kind).map((option) => ({ value: option.kind, label: option.label }))}
           onChange={(kind) => { setDraft({ ...draft, kind }); setFormError(null); }}
         />
         <Button onClick={() => void check()} disabled={busy !== null || dirty} title={dirty ? 'Save the new source first' : undefined}>
@@ -157,6 +159,7 @@ const DIALOG_TITLES: Record<SourceKind, string> = { keychain: 'Store in Keychain
 /** One token: its name and status, where it comes from, Check and Replace…. Changing the source goes through a dialog. */
 const SecretRow = ({ status, now, onSaved, onChecked }: CardProps) => {
   const toast = useToast();
+  const platform = usePlatform();
   const formId = useId();
   const [dialog, setDialog] = useState<SourceDialog>(null);
   const [draft, setDraft] = useState<SecretDraft>(() => draftFor(status));
@@ -229,7 +232,7 @@ const SecretRow = ({ status, now, onSaved, onChecked }: CardProps) => {
             className="w-36"
             value={status.source.kind}
             disabled={busy !== null}
-            options={SOURCE_OPTIONS.map((option) => ({ value: option.kind, label: option.label, icon: SOURCE_ICONS[option.kind] }))}
+            options={sourceOptions(platform, status.source.kind).map((option) => ({ value: option.kind, label: option.label, icon: SOURCE_ICONS[option.kind] }))}
             onChange={(kind) => open(kind, false)}
           />
         </span>

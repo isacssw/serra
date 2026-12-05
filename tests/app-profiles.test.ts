@@ -395,9 +395,8 @@ test('Add… › Profile: the new one goes last (no one else’s ⌘ number move
   await assert.rejects(async () => f.handlers({ ...ctx, profilePinned: true }).create({ draft, color: null, agent: null }), /command line/);
 });
 
-// Remove finds the bot's service by its launchd plist (src/handlers/profiles.ts); a Linux bot's systemd unit isn't
-// stopped or removed with it yet, so this runs on macOS only.
-const launchdOnly = { skip: process.platform !== 'darwin' && 'removing a profile stops its bot through launchd only' };
+// This fixture's service is a launchd plist. Removing a Linux bot's systemd unit is tested in linux-desktop.test.ts.
+const launchdOnly = { skip: process.platform !== 'darwin' && 'the fixture is a launchd plist; linux-desktop.test.ts covers systemd' };
 
 test('Remove stops the bot, keeps a checked backup without tokens, then moves the folder to the Trash; the order closes up', launchdOnly, async (t) => {
   const f = fixture(t);

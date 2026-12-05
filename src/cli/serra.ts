@@ -173,12 +173,14 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
     return code;
   };
 
+  // Beside the app (a Mac, or a Linux desktop whose `serra` the app installed) rather than on a server with no app.
+  const desktop = io.platform === 'darwin' || io.env.SERRA_DESKTOP === '1';
   // Words before the first flag pick the command.
   const leading = argv.filter((arg, index) => !arg.startsWith('-') && argv[index - 1] !== '--profile');
   const refused = REFUSED.find((entry) => startsWith(leading, entry.path) && !COMMANDS.some((spec) => startsWith(leading, spec.path)));
   if (refused) {
     commandName = refused.path.join(' ');
-    const onServer = io.platform !== 'darwin' && refused.path.length === 1 && SERVER_ONLY.includes(refused.path[0]!)
+    const onServer = !desktop && refused.path.length === 1 && SERVER_ONLY.includes(refused.path[0]!)
       ? ` On a server with no app, the owner runs \`pnpm bot ${refused.path[0]}\` in Serra’s folder.` : '';
     return fail(new CliError('refused', `\`serra ${commandName}\` isn’t something the serra command does.`, `${refused.why}${onServer}`));
   }
@@ -189,6 +191,10 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
     if (passthrough === 'server' && io.platform === 'darwin') {
       return fail(new CliError('refused', '`serra server` is for a Linux server, not this Mac.',
         'Run it on the server, where ./scripts/install.sh put `serra`. To use a server from this Mac, add it in the Serra app.'));
+    }
+    if (passthrough === 'server' && desktop) {
+      return fail(new CliError('refused', '`serra server` is for a Linux server, not a computer that runs the Serra app.',
+        'Run it on the server, where ./scripts/install.sh put `serra`. To use a server from here, add it in the Serra app.'));
     }
     const at = argv.findIndex((arg) => arg === '--profile');
     if (at !== -1 && (argv[at + 1] === undefined || argv[at + 1]!.startsWith('-'))) return fail(new CliError('usage', '--profile needs a name.', 'Run `serra profile list` for the names.'));
@@ -270,6 +276,7 @@ export const runSerra = async (argv: readonly string[], io: SerraIo): Promise<nu
       flag: (name) => parsed.flags.get(name),
       env: io.env,
       platform: io.platform,
+      desktop,
       readStdin: async (what) => {
         if (io.stdinIsTTY) throw new CliError('usage', `Nothing to read ${what} from: stdin is a terminal, and this command never asks.`, `Pipe ${what} in, like: pbpaste | ${usageOf(spec)} ...`);
         return io.readStdin();

@@ -192,10 +192,10 @@ test('bot handlers call the service for the selected profile, one at a time', as
   assert.deepEqual(calls, ['restart /Users/you/profile', 'start /Users/you/profile']);
 });
 
-test('bot handlers refuse without a profile or off macOS, before touching the service', async () => {
+test('bot handlers refuse without a profile or without launchd or systemd, before touching the service', async () => {
   const service: BotService = { start: async () => assert.fail(), stop: async () => assert.fail(), restart: async () => assert.fail() };
   const noProfile = botHandlers(engineContext(context({ profileDir: () => { throw new Error('No bot profile selected.'); } })), service);
   await assert.rejects(Promise.resolve(noProfile.restart()), /No bot profile selected/);
-  const linux = botHandlers(engineContext(context({ runtime: { version: '0.0.0', electron: '45.4.1', node: '24.0.0', platform: 'linux' } })), service);
-  await assert.rejects(Promise.resolve(linux.restart()), /macOS only/);
+  const windows = botHandlers(engineContext(context({ runtime: { version: '0.0.0', electron: '45.4.1', node: '24.0.0', platform: 'win32' } })), service);
+  await assert.rejects(Promise.resolve(windows.restart()), /macOS and Linux only/);
 });

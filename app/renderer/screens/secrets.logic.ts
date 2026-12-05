@@ -17,11 +17,30 @@ export const SECRET_LABELS: Record<SecretName, string> = {
 export const SECRET_PREFIXES: Record<SecretName, string> = { SLACK_BOT_TOKEN: 'xoxb-', SLACK_APP_TOKEN: 'xapp-', TELEGRAM_BOT_TOKEN: '123456:', DISCORD_BOT_TOKEN: 'MTI…', CLICKUP_API_TOKEN: 'pk_' };
 
 /** The source picker, in the order it shows. `.env` is the CLI fallback and is listed last. */
-export const SOURCE_OPTIONS: { kind: SourceKind; label: string }[] = [
+const SOURCE_OPTIONS: { kind: SourceKind; label: string }[] = [
   { kind: 'keychain', label: 'Keychain' },
   { kind: '1password', label: '1Password' },
   { kind: 'env', label: '.env file' },
 ];
+
+/**
+ * The picker's choices on this computer: all of `SOURCE_OPTIONS` on macOS. Elsewhere there is no Keychain, so it is
+ * left out, unless the token's source already says Keychain (then the picker still shows the truth). `platform` is
+ * null until the app says which it is.
+ */
+export const sourceOptions = (platform: string | null, current?: SourceKind): { kind: SourceKind; label: string }[] =>
+  platform === null || platform === 'darwin' || current === 'keychain' ? SOURCE_OPTIONS : SOURCE_OPTIONS.filter((option) => option.kind !== 'keychain');
+
+/**
+ * Where a token pasted in setup goes: the Keychain on macOS (the bot's default item, as `saveRequest` sends it), the
+ * profile's `.env` elsewhere, with the value, so main writes it there (mode 600).
+ */
+export const pasteRequest = (status: SecretStatus, value: string, platform: string): SaveRequest | { error: string } => {
+  if (platform === 'darwin') return saveRequest(status, { kind: 'keychain', reference: '', value });
+  const token = value.trim();
+  if (token && !token.startsWith(SECRET_PREFIXES[status.name])) return { error: `A ${SECRET_LABELS[status.name]} starts with ${SECRET_PREFIXES[status.name]}` };
+  return token ? { source: { kind: 'env' }, value: token } : { source: { kind: 'env' } };
+};
 
 /** "just now", "2 min ago", "3 h ago", "4 d ago". */
 export const ago = (iso: string, now: Date): string => {

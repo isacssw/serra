@@ -15,6 +15,7 @@ import {
   certainPresence, confirmOwner, createSetupProfile, detectGithubLogin, detectProject, installService, recordServiceAnswered, setupProgress, slackManifest,
   isSetupChat, summarizeProfile, type InstallOptions, type MemberLookup, type ProfileDraft, type SetupProgress,
 } from '../setup.ts';
+import { hasServiceHost } from '../service.ts';
 import { run } from '../t3.ts';
 import { findT3, installedKnownAgents, writeAgentBackend } from '../agent/acp-agents.ts';
 import { toolSearchPath } from '../shell-path.ts';
@@ -266,7 +267,7 @@ export const setupHandlers = (context: CoreContext, deps: SetupDeps = {}): Handl
     },
 
     installService: async () => {
-      if (context.runtime.platform !== 'darwin') throw new Error('The background service uses launchd, so it installs on macOS only.');
+      if (!hasServiceHost(context.runtime.platform)) throw new Error('The background service uses launchd or systemd, so it installs on macOS and Linux only.');
       const profileDir = context.profileDir();
       if (installing) throw new Error('The service is already being installed. Wait for it to finish.');
       installing = true;
