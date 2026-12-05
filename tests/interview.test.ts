@@ -1,7 +1,7 @@
 // The guided knowledge interview (APP-26): the brief from templates/interview.md, the thread started like a task
 // against a fake `t3`, the IPC handlers, and the proposals it writes reaching the Proposals queue without a restart.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -188,6 +188,23 @@ test('the watcher follows the profile, and a profile without knowledge/ only log
 
   watcher.follow(first.profileDir);
   watcher.follow(second.profileDir);
+  // macOS FSEvents hands a new watch the last changes made just before it began: here `second`'s own fixture
+  // writing proposals/, which pushes once on a slow runner. Let those through before counting. Events arrive in
+  // order, and every watch in this process gets each batch, so once a plain watch sees a marker, the follower has
+  // seen everything before it too, and its debounced push fires well inside the wait after. The marker is written
+  // until seen, because a watch only starts a moment after `watch()` returns.
+  let seen = false;
+  const marker = watch(second.knowledgeDir, { recursive: true }, (_event, filename) => {
+    if (filename?.endsWith('settle.md')) seen = true;
+  });
+  try {
+    await waitFor(() => {
+      if (!seen) writeFileSync(join(second.knowledgeDir, 'proposals', 'settle.md'), String(Date.now()));
+      return seen;
+    }, 'the marker in the followed profile');
+  } finally { marker.close(); }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  pushes = 0;
   writeFileSync(join(first.knowledgeDir, 'proposals', `${TODAY}-old.md`), proposal);
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.equal(pushes, 0, 'the profile it left is no longer watched');
