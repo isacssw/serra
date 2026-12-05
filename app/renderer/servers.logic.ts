@@ -3,6 +3,7 @@
 // `offline`, `update needed`; `not paired` only when the server refused this Mac's key, which pairing again fixes.
 // Pure: imported by `node --test` as well as the renderer.
 import type { ServerDevice, ServerHealth } from '../main/bridge.ts';
+import { MAC, type PlatformWords } from './platform.logic.ts';
 import type { Dot } from './presence.logic.ts';
 
 export interface ServerPresence { dot: Dot; pulse: boolean; word: string }
@@ -63,8 +64,8 @@ export const updateEnding = (name: string, state: 'done' | 'rolled-back' | 'fail
 };
 
 /** A device's line after its name: `this Mac`, `last used 3 days ago`, `not used yet`. */
-export const deviceLine = (device: ServerDevice, now: Date): string => {
-  if (device.thisMac) return 'this Mac';
+export const deviceLine = (device: ServerDevice, now: Date, words: PlatformWords = MAC): string => {
+  if (device.thisMac) return words.here;
   return device.lastUsed ? `last used ${ago(device.lastUsed, now)}` : 'not used yet';
 };
 
@@ -77,8 +78,8 @@ export const forgetBody = (server: Pick<ServerHealth, 'name' | 'profiles'>): str
 };
 
 /** The toast after Forget. When the server couldn't be told, the few words that finish the job there. */
-export const forgetToast = (name: string, revoked: boolean): string =>
-  revoked ? `${name} forgotten` : `${name} forgotten. On ${name}, run serra server devices revoke to remove this Mac.`;
+export const forgetToast = (name: string, revoked: boolean, words: PlatformWords = MAC): string =>
+  revoked ? `${name} forgotten` : `${name} forgotten. On ${name}, run serra server devices revoke to remove ${words.here}.`;
 
 /** The command that makes a profile on a server, shown while it has none. */
 export const newProfileHint = (name: string): string => `On ${name}, run pnpm setup in the Serra folder.`;

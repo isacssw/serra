@@ -9,7 +9,7 @@ import type { Profile } from './config.ts';
 import { exec, findExecutable, toolEnv, type Exec } from './exec.ts';
 import { requiredTools } from './mcp.ts';
 import { toolSearchPath } from './shell-path.ts';
-import { CLI_CATALOG, type CliSpec, type Recommendation } from './tool-catalog.ts';
+import { catalogFor, CLI_CATALOG, type CliSpec, type Recommendation } from './tool-catalog.ts';
 
 type CliCheckState = 'yes' | 'no' | 'unknown';
 
@@ -157,7 +157,7 @@ export const cliOverview = async (
 };
 
 /** Plain text for `pnpm bot tools`. */
-export const formatCliOverview = ({ clis }: CliOverview, catalog: readonly CliSpec[] = CLI_CATALOG): string => {
+export const formatCliOverview = ({ clis }: CliOverview, catalog: readonly CliSpec[] = catalogFor(process.platform)): string => {
   const lines = ['Command-line tools:'];
   for (const status of clis) {
     const spec = catalog.find((entry) => entry.id === status.id);

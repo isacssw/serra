@@ -7,6 +7,7 @@ import type { AppUpdateView } from '../../../src/app-updates.ts';
 import type { BotSync } from '../../../src/bot-sync.ts';
 import type { SerraApi } from '../../main/bridge.ts';
 import type { ClearedSource } from '../../../src/update-migration.ts';
+import { MAC, type PlatformWords } from '../platform.logic.ts';
 
 export type UpdatesStatus = ReturnType<SerraApi['updates']['status']>;
 export type UpdateAction = NonNullable<UpdatesStatus['running']>;
@@ -75,7 +76,7 @@ const errorTitle = (stage: Extract<AppUpdateView, { state: 'error' }>['stage'], 
 };
 
 /** What the app card says and offers in each state. */
-export const appCard = (view: AppUpdateView, now = new Date()): AppCard => {
+export const appCard = (view: AppUpdateView, now = new Date(), words: PlatformWords = MAC): AppCard => {
   const base = { meta: '', primary: null, secondary: null, link: null } as const;
   const name = `Serra ${view.current}`;
   switch (view.state) {
@@ -88,7 +89,7 @@ export const appCard = (view: AppUpdateView, now = new Date()): AppCard => {
       ...base, tone: 'neutral', title: name, meta: checkedLabel(view.checkedAt, now), link: view.url,
       body: view.reason === 'checksum'
         ? `Serra ${view.version} is out, but it was published without a checksum, so Serra won't install it.`
-        : `Serra ${view.version} is out, but it has no build for this Mac yet.`,
+        : `Serra ${view.version} is out, but it has no build for ${words.here} yet.`,
     };
     case 'available': return {
       ...base, tone: 'new', title: `Serra ${view.release.version} is available`, meta: `You have ${view.current}`, link: view.release.url,
@@ -175,7 +176,7 @@ const firstProblem = (message: string): string => {
 };
 
 /** What the Updates screen says about the bot in release mode. */
-export const botLine = (sync: BotSync): BotLine | null => {
+export const botLine = (sync: BotSync, words: PlatformWords = MAC): BotLine | null => {
   switch (sync.state) {
     case 'manual': return null;
     case 'not-installed': return { tone: 'neutral', text: "The bot isn't installed yet.", detail: 'Finish setup to install it. It then follows the app’s version.', action: { kind: 'setup', label: 'Open setup' } };
@@ -186,7 +187,7 @@ export const botLine = (sync: BotSync): BotLine | null => {
         detail: `Serra doesn't start a bot you stopped. Update now moves it to ${sync.to} and starts it.`,
         action: { kind: 'sync', label: 'Update now' },
       }
-      : { tone: 'neutral', text: `The bot is stopped. It's on ${was(sync.from)}, the same as the app.`, detail: 'Start it from the menu bar.', action: null };
+      : { tone: 'neutral', text: `The bot is stopped. It's on ${was(sync.from)}, the same as the app.`, detail: `Start it from ${words.tray}.`, action: null };
     case 'updating': return { tone: 'busy', text: `Moving the bot to version ${sync.to}…`, detail: 'It restarts once the new version is installed. Running jobs continue after the restart.', action: null };
     case 'waiting': return sync.jobs > 0
       ? {
@@ -281,8 +282,8 @@ const repositoryName = (url: string): string => {
 export const tildePath = (path: string, home: string | null): string =>
   home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path;
 
-/** The home folder from a path under `/Users/<name>`, the only place a profile lives on a Mac. */
-export const homeOf = (path: string | null): string | null => (path ? /^\/Users\/[^/]+/.exec(path)?.[0] ?? null : null);
+/** The home folder from a path under `/Users/<name>` (a Mac) or `/home/<name>` (Linux), where profiles live. */
+export const homeOf = (path: string | null): string | null => (path ? /^\/(?:Users|home)\/[^/]+/.exec(path)?.[0] ?? null : null);
 
 /** Where developer mode builds from: `acme/serra main, in ~/git/serra`. */
 export const sourceLabel = (status: Pick<ReleaseOverview, 'ref' | 'source' | 'upstream'>, home: string | null = null): string => {

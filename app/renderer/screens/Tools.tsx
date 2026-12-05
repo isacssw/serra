@@ -13,6 +13,11 @@ import {
   brandFor, cliRows, driverGroups, providerLine, recommendationRows, recommendedCliIds, serverBrand, serverLabel, serverOrigin, serverStatus,
   transportLabel, type CliRow, type DriverGroup, type RecommendationRow, type Status,
 } from './tools.logic.ts';
+import { catalogFor } from '../../../src/tool-catalog.ts';
+import { platform } from '../platform.ts';
+
+/** The install commands for this computer: Homebrew on a Mac, the distribution's or the vendor's on Linux. */
+const catalog = catalogFor(platform);
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -257,10 +262,10 @@ export const Tools = () => {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const allRecommendations = clis || mcp ? recommendationRows(mcp, clis, undefined, undefined, !mcp && !mcpError) : [];
+  const allRecommendations = clis || mcp ? recommendationRows(mcp, clis, catalog, undefined, !mcp && !mcpError) : [];
   // One answered over MCP is already in the server list below: listed once, there.
   const recommendations = allRecommendations.filter((row) => !(row.state.tone === 'up' && !row.rec.needsCli));
-  const allClis = clis ? cliRows(clis, recommendedCliIds(allRecommendations)) : [];
+  const allClis = clis ? cliRows(clis, recommendedCliIds(allRecommendations), catalog) : [];
   // A recommended CLI is shown in its recommendation's row, not twice.
   const cliList = allClis.filter((row) => !row.recommended);
   const installed = cliList.filter((row) => row.status?.path);

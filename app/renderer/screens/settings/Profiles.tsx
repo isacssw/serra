@@ -15,6 +15,7 @@ import { useProfiles } from '../../shell/profiles.tsx';
 import { openAdd } from '../../shell/AddSheet.tsx';
 import { serverPath } from '../../servers.logic.ts';
 import { Avatar, Button, cx, Dialog, Page, useToast } from '../../ui/index.ts';
+import { words } from '../../platform.ts';
 
 const message = (failure: unknown): string => (failure instanceof Error ? failure.message : String(failure));
 
@@ -81,7 +82,7 @@ const List = ({ rows, onOpen }: { rows: ProfileRow[]; onOpen: (ref: string) => v
             {where && (
               <span className="flex w-32 shrink-0 items-center gap-2 truncate text-[13px] text-muted" data-where>
                 {row.server ? <Server size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-faint" /> : <Laptop size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-faint" />}
-                <span className="truncate">{row.server ? row.server.name : 'This Mac'}</span>
+                <span className="truncate">{row.server ? row.server.name : words.Here}</span>
               </span>
             )}
             {!row.server && <span className="w-28 shrink-0 truncate text-[13px] text-muted">{row.agent}</span>}
@@ -115,7 +116,7 @@ const RemoveDialog = ({ row, onClose, onRemoved }: { row: ProfileRow; onClose: (
   const steps = [
     { icon: Power, text: `Stop ${row.name}` },
     { icon: Archive, text: 'Save a backup' },
-    { icon: Trash2, text: 'Remove it from this Mac' },
+    { icon: Trash2, text: `Remove it from ${words.here}` },
   ];
   return (
     <Dialog
@@ -157,7 +158,7 @@ const Backups = ({ row }: { row: ProfileRow }) => {
             <Archive size={15} strokeWidth={1.75} aria-hidden className="shrink-0 text-muted" />
             <span className="flex min-w-0 flex-1 flex-col leading-tight">
               <span className="truncate">{backupLine(backup)}</span>
-              <span className="truncate text-xs text-muted">{[backup.hostName === 'this Mac' ? 'This Mac' : backup.hostName, backup.blocked].filter(Boolean).join(' · ')}</span>
+              <span className="truncate text-xs text-muted">{[backup.hostName === words.here ? words.Here : backup.hostName, backup.blocked].filter(Boolean).join(' · ')}</span>
             </span>
             <Button size="sm" disabled={backup.blocked !== null || move !== null} onClick={() => openMove({ kind: 'restore', ref: row.ref, backup })}>Restore…</Button>
           </li>
@@ -174,12 +175,12 @@ const MoveSection = ({ row }: { row: ProfileRow }) => {
   if (!servers.length || !row.setupDone) return null;
   const ref = row.ref;
   const moving = move !== null && move.ref === ref;
-  const places = row.server ? [{ to: 'local', label: 'Move back to this Mac…' }] : servers.map((server) => ({ to: server.id, label: `Move to ${server.name}…` }));
+  const places = row.server ? [{ to: 'local', label: `Move back to ${words.here}…` }] : servers.map((server) => ({ to: server.id, label: `Move to ${server.name}…` }));
   return (
     <section className="flex items-center gap-4 rounded-xl border border-line bg-panel px-5 py-4 shadow-card" data-move-section>
       <div className="flex flex-1 flex-col">
         <h2 className="text-[13px] font-medium">{row.server ? `Move ${row.name} back` : `Move ${row.name}`}</h2>
-        <p className="text-xs text-muted">{row.server ? row.server.name : 'This Mac'} keeps a backup.</p>
+        <p className="text-xs text-muted">{row.server ? row.server.name : words.Here} keeps a backup.</p>
       </div>
       {moving
         ? <Button size="sm" onClick={() => openMove({ kind: 'move', ref, to: move.to })}>Show progress</Button>
@@ -221,7 +222,7 @@ const Detail = ({ row, onBack }: { row: ProfileRow; onBack: () => void }) => {
         {servers.length > 0 && (
           <div className={line}>
             <span className="w-24 shrink-0 text-[13px] text-muted">Where</span>
-            <span className="flex-1 text-[13px]">{row.server ? row.server.name : 'This Mac'}</span>
+            <span className="flex-1 text-[13px]">{row.server ? row.server.name : words.Here}</span>
             {row.server && <Button size="sm" variant="ghost" onClick={() => void navigate(serverPath(row.server!.id))}>Open</Button>}
           </div>
         )}

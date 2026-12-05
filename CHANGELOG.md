@@ -5,6 +5,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 ## Unreleased
 
 - **Linux desktop (not released yet):** the app can install, start, stop and remove the bot as a systemd user service, keeps pasted tokens in the profile's `.env`, and installs the `serra` command from an AppImage. On a Mac nothing changes.
+- **Linux desktop (not released yet):** screens say "this computer", the profile's `.env` and the tray instead of Mac words, and tool hints give Linux install commands. On a Mac every screen reads as before.
 
 ## 0.1.0-alpha.12 (2026-12-03)
 

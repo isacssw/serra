@@ -88,7 +88,8 @@ test('pnpm bot tools prints the servers, the warning and the command-line tools'
   assert.match(text, /Worker provider: claude/);
   assert.match(text, /Claude: `claude` isn't installed/);
   assert.match(text, /! The alert trigger for channel C0123456789 mentions Sentry, but Claude has no Sentry MCP server/);
-  assert.match(text, /GitHub CLI {2}not installed {2}\(brew install gh\)/);
+  const ghInstall = process.platform === 'darwin' ? 'brew install gh' : 'sudo apt install gh || sudo dnf install gh';
+  assert.ok(text.includes(`GitHub CLI  not installed  (${ghInstall})`), text);
 
   out.length = 0;
   assert.equal(await runCli(['tools', '--profile', f.profileDir, '--json'], { log: (line) => out.push(line), error: (line) => out.push(line) }), 0);

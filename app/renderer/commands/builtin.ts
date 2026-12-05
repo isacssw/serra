@@ -5,6 +5,8 @@ import type { SerraBridge } from '../../main/bridge.ts';
 import { routes, sections } from '../routes.ts';
 import { openedMessage, openRepo } from '../star.logic.ts';
 import type { Action, ActionContext } from './registry.ts';
+import { mod } from '../shell/keys.ts';
+import { words } from '../platform.ts';
 
 const PEOPLE_PATH = '/settings/people';
 
@@ -37,7 +39,7 @@ export const navigationActions: Action[] = routes.map((route) => {
     ...(heading ? { hint: heading } : {}),
     keywords: ['go', 'open', 'show', ...(heading ? [heading] : [])],
     button: navigationButton(route),
-    ...(route.id === 'new-task' ? { hint: '⌘N' } : route.id === 'settings-bot' ? { hint: 'Settings · ⌘,' } : {}),
+    ...(route.id === 'new-task' ? { hint: `${mod}N` } : route.id === 'settings-bot' ? { hint: `Settings · ${mod},` } : {}),
     run: (context) => context.navigate(route.path),
   };
 });
@@ -46,7 +48,7 @@ export const restartBot: Action = {
   id: 'bot:restart',
   title: 'Restart bot',
   group: 'Actions',
-  keywords: ['daemon', 'service', 'reload', 'launchd'],
+  keywords: ['daemon', 'service', 'reload', words.mac ? 'launchd' : 'systemd'],
   // Stops any job the bot is running.
   destructive: true,
   button: 'Menubar menu › Restart bot, and Restart on settings that apply after a restart',

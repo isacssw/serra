@@ -8,13 +8,13 @@ import { useNavigate } from 'react-router';
 import type { SecretName, SecretStatus } from '../../../src/contracts.ts';
 import type { SlackManifest } from '../../../src/setup.ts';
 import { serra } from '../bridge.ts';
-import { usePlatform } from '../platform.ts';
 import { SecretCard } from '../screens/Secrets.tsx';
 import { pasteRequest, SECRET_PREFIXES } from '../screens/secrets.logic.ts';
 import { BrandMark, Button, cx, Input, useToast } from '../ui/index.ts';
 import { Alert, Card, errorText, StateIcon, StepFooter, StepHeader, type Tone } from './parts.tsx';
 import { FLOW, nextPath, previousPath, slackAppCard, tokenRefused, tokensToPrecheck, tokenText, toToken } from './setup.logic.ts';
 import { setupChanged, useSetup } from './SetupState.tsx';
+import { platform, words } from '../platform.ts';
 
 const step = FLOW[1]!;
 const LABELS: Record<SecretName, string> = { SLACK_BOT_TOKEN: 'Bot token', SLACK_APP_TOKEN: 'App token', TELEGRAM_BOT_TOKEN: 'Telegram token', DISCORD_BOT_TOKEN: 'Discord token', CLICKUP_API_TOKEN: 'ClickUp token' };
@@ -29,7 +29,6 @@ const WHERE: Record<SecretName, string> = {
 
 const TokenRow = ({ status, checking, workspace, onChange }: { status: SecretStatus; checking: boolean; workspace: string | null; onChange: (next: SecretStatus) => void }) => {
   const token = toToken(status);
-  const platform = usePlatform();
   const [value, setValue] = useState('');
   const [replacing, setReplacing] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -60,7 +59,7 @@ const TokenRow = ({ status, checking, workspace, onChange }: { status: SecretSta
     const bridge = serra();
     if (!bridge) return;
     // The Keychain on macOS, the profile's .env elsewhere. Asked here if the row saved before the app said which.
-    const request = pasteRequest(status, value, platform ?? (await bridge.app.info()).platform);
+    const request = pasteRequest(status, value, platform);
     if ('error' in request) { setError(request.error); return; }
     if (!request.value) { setError(`Paste the ${label.toLowerCase()} first.`); return; }
     setBusy(true);
@@ -106,8 +105,7 @@ const TokenRow = ({ status, checking, workspace, onChange }: { status: SecretSta
         <form className="flex items-start gap-2 pl-8" onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <Input ref={field} id={fieldId} aria-label={`${label} value`} type="password" autoComplete="off" spellCheck={false} className="min-w-0 flex-1" inputClassName="font-mono"
             placeholder={`Paste the ${SECRET_PREFIXES[status.name]} token`} value={value} disabled={busy}
-            onChange={(event) => { setValue(event.target.value); setError(null); }} error={error} hint={platform !== 'darwin' && platform !== null ? (status.source.kind !== 'env' && status.set ? `Saving moves it from ${token.where} to the profile .env` : WHERE[status.name])
-              : status.source.kind !== 'keychain' && status.set ? `Saving moves it from ${token.where} to your Keychain` : WHERE[status.name]} />
+            onChange={(event) => { setValue(event.target.value); setError(null); }} error={error} hint={status.source.kind !== words.tokenKind && status.set ? `Saving moves it from ${token.where} to ${words.tokenStore}` : WHERE[status.name]} />
           <Button type="submit" disabled={busy || !value.trim()}>Save</Button>
           {replacing && <Button variant="ghost" onClick={stopReplacing}>Cancel</Button>}
         </form>
@@ -211,7 +209,7 @@ export const SlackStep = () => {
             ? <ul className="flex flex-col divide-y divide-line-subtle">{statuses.map((status) => <TokenRow key={status.name} status={status} checking={checking.includes(status.name)} workspace={workspace} onChange={replace} />)}</ul>
             : <p className="px-4 py-3.5 text-[13px] text-muted" role="status">Looking for tokens…</p>}
           <div className="flex items-center justify-between gap-3 border-t border-line-subtle py-1.5 pr-2 pl-4">
-            <p className="flex items-center gap-1.5 text-xs text-faint"><KeyRound size={12} aria-hidden /> Pasted tokens go to your Keychain</p>
+            <p className="flex items-center gap-1.5 text-xs text-faint"><KeyRound size={12} aria-hidden /> {words.mac ? 'Pasted tokens go to' : 'Saved in'} {words.tokenStore}</p>
             <Button variant="ghost" size="sm" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}
               icon={<ChevronRight size={13} aria-hidden className={cx('transition-transform', advanced && 'rotate-90')} />}>
               {advanced ? 'Hide other token storage' : 'Other token storage'}

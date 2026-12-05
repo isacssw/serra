@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { appImageEnvFixes } from '../app/main/appimage-env.logic.ts';
 import { cliBundle, installCli, refreshCli } from '../app/main/cli-install.ts';
+import { platformWords } from '../app/renderer/platform.logic.ts';
 import { pasteRequest, saveRequest, sourceOptions } from '../app/renderer/screens/secrets.logic.ts';
 import type { SecretStatus } from '../src/contracts.ts';
 import { releaseSourceRoot } from '../src/deploy.ts';
@@ -58,7 +59,7 @@ test('the bot’s systemd unit written after the clean-up has no path into the A
 const status = (source: SecretStatus['source']): SecretStatus => ({ name: 'SLACK_BOT_TOKEN', source, set: false, verifiedAt: null, error: null });
 
 test('off macOS the source picker has no Keychain, unless a token already names one; on a Mac it is as it was', () => {
-  const kinds = (platform: string | null, current?: SecretStatus['source']['kind']) => sourceOptions(platform, current).map((option) => option.kind);
+  const kinds = (platform: string, current: SecretStatus['source']['kind'] = 'env') => sourceOptions(platformWords(platform), current).map((option) => option.kind);
   assert.deepEqual(kinds('darwin'), ['keychain', '1password', 'env']);
   assert.deepEqual(kinds('darwin', 'env'), ['keychain', '1password', 'env']);
   assert.deepEqual(kinds('linux'), ['1password', 'env']);

@@ -10,6 +10,7 @@ import { useBotStatus } from '../../shell/live.ts';
 import { useSetup } from '../../setup/SetupState.tsx';
 import { Badge, BrandMark, Button, Dialog, Input, Page, Select, useToast } from '../../ui/index.ts';
 import { channelDetail, clickUpTokenProblem, clickupRow, discordRow, discordTokenProblem, slackRow, spacedCode, telegramRow, tokenProblem, type RowState } from './channels.logic.ts';
+import { words } from '../../platform.ts';
 
 type Chat = 'telegram' | 'discord' | 'clickup';
 const CHAT_NAMES: Record<Chat, string> = { telegram: 'Telegram', discord: 'Discord', clickup: 'ClickUp' };
@@ -121,7 +122,7 @@ const ConnectDialog = ({ chat, onClose, onConnected }: { chat: Chat | null; onCl
           placeholder={ask.placeholder}
           value={token}
           error={error ?? (tried ? problem : null)}
-          hint="Kept in your Keychain. A 1Password reference (op://…) works too."
+          hint={`Kept in ${words.tokenStore}. A 1Password reference (op://…) works too.`}
           onChange={(event) => { setToken(event.target.value); setError(null); setWorkspaces(null); }}
         />
         {workspaces && (

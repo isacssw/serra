@@ -26,8 +26,10 @@ export interface CliSpec {
     /** A flag added only when the tool's own help lists it (`gh auth status --no-refresh`, in newer gh). */
     ifSupported?: string;
   };
-  /** The vendor's install command, for people to copy. Serra never runs it. */
+  /** The vendor's install command on macOS, for people to copy. Serra never runs it. */
   install: string;
+  /** The same on Linux, with its docs, when it isn't the macOS one: the distribution's package or the vendor's script. */
+  linux?: { install: string; docs: string };
   /** The tool's own sign-in command, for people to copy, when it has one. */
   login?: string;
   docs: string;
@@ -38,6 +40,7 @@ export const CLI_CATALOG: readonly CliSpec[] = [
     id: 'gh', label: 'GitHub CLI', icon: 'github', bins: ['gh'], versionArgs: ['--version'],
     check: { args: ['auth', 'status', '--active', '--hostname', 'github.com'], kind: 'signed-in', account: 'gh', ifSupported: '--no-refresh' },
     install: 'brew install gh', login: 'gh auth login', docs: 'https://cli.github.com',
+    linux: { install: 'sudo apt install gh || sudo dnf install gh', docs: 'https://github.com/cli/cli/blob/trunk/docs/install_linux.md' },
   },
   {
     id: 'vercel', label: 'Vercel CLI', icon: 'vercel', bins: ['vercel'], versionArgs: ['--version'],
@@ -47,35 +50,52 @@ export const CLI_CATALOG: readonly CliSpec[] = [
     id: 'acli', label: 'Atlassian CLI', icon: 'atlassian', bins: ['acli'], versionArgs: ['--version'],
     check: { args: ['jira', 'auth', 'status'], kind: 'signed-in' },
     install: 'brew tap atlassian/homebrew-acli && brew install acli', docs: 'https://developer.atlassian.com/cloud/acli/guides/install-macos/',
+    linux: {
+      install: 'curl -fLo acli "https://acli.atlassian.com/linux/latest/acli_linux_$(uname -m | sed \'s/x86_64/amd64/;s/aarch64/arm64/\')/acli" && sudo install -m 755 acli /usr/local/bin/acli',
+      docs: 'https://developer.atlassian.com/cloud/acli/guides/install-linux/',
+    },
   },
   {
     id: 'sentry-cli', label: 'Sentry CLI', icon: 'sentry', bins: ['sentry-cli'], versionArgs: ['--version'],
     install: 'brew install getsentry/tools/sentry-cli', login: 'sentry-cli login', docs: 'https://docs.sentry.io/cli/installation/',
+    linux: { install: 'npm install -g @sentry/cli', docs: 'https://docs.sentry.io/cli/installation/' },
   },
   {
     id: 'docker', label: 'Docker', icon: 'docker', bins: ['docker'], versionArgs: ['--version'],
     check: { args: ['info', '--format', '{{.ServerVersion}}'], kind: 'running', needsOutput: true },
     install: 'brew install --cask docker', docs: 'https://docs.docker.com/desktop/setup/install/mac-install/',
+    linux: { install: 'curl -fsSL https://get.docker.com | sh', docs: 'https://docs.docker.com/engine/install/' },
   },
   {
     id: 'aws', label: 'AWS CLI', icon: 'cloud', bins: ['aws'], versionArgs: ['--version'],
     install: 'brew install awscli', login: 'aws configure sso', docs: 'https://docs.aws.amazon.com/cli/',
+    linux: {
+      install: 'curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o awscliv2.zip && unzip awscliv2.zip && sudo ./aws/install',
+      docs: 'https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html',
+    },
   },
   {
     id: 'gcloud', label: 'Google Cloud CLI', icon: 'googlecloud', bins: ['gcloud'], versionArgs: ['--version'],
     check: { args: ['auth', 'list', '--filter=status:ACTIVE', '--format=value(account)'], kind: 'signed-in', account: 'first-line', needsOutput: true },
     install: 'brew install --cask gcloud-cli', login: 'gcloud auth login', docs: 'https://cloud.google.com/sdk/docs/install',
+    linux: { install: 'curl https://sdk.cloud.google.com | bash', docs: 'https://cloud.google.com/sdk/docs/install' },
   },
   {
     id: 'az', label: 'Azure CLI', icon: 'cloud', bins: ['az'], versionArgs: ['--version'],
     check: { args: ['account', 'show', '--query', 'user.name', '--output', 'tsv'], kind: 'signed-in', account: 'first-line', needsOutput: true },
     install: 'brew install azure-cli', login: 'az login', docs: 'https://learn.microsoft.com/cli/azure/install-azure-cli-macos',
+    linux: { install: 'curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash', docs: 'https://learn.microsoft.com/cli/azure/install-azure-cli-linux' },
   },
   {
     id: 'fly', label: 'Fly.io CLI', icon: 'flydotio', bins: ['fly', 'flyctl'], versionArgs: ['version'],
     install: 'brew install flyctl', login: 'fly auth login', docs: 'https://fly.io/docs/flyctl/install/',
+    linux: { install: 'curl -L https://fly.io/install.sh | sh', docs: 'https://fly.io/docs/flyctl/install/' },
   },
 ];
+
+/** The catalogue as `platform` (Node's name) shows it: each tool's Linux command and docs off macOS. */
+export const catalogFor = (platform: string, catalog: readonly CliSpec[] = CLI_CATALOG): readonly CliSpec[] =>
+  (platform === 'darwin' ? catalog : catalog.map(({ linux, ...spec }) => (linux ? { ...spec, ...linux } : spec)));
 
 /** A remote MCP server people can add in their provider, with the provider's own command. */
 interface McpSuggestion { name: string; url: string; docs: string }

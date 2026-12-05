@@ -1,6 +1,7 @@
 // eve on Vercel (SB-17), as the window shows it: the host a URL names, the one-line notice that names it, and the
 // Details lines. Main checks the URL again and is the one that refuses; this only shapes what the owner reads. Pure:
 // imported by `node --test` as well as the renderer.
+import { MAC, type PlatformWords } from '../platform.logic.ts';
 
 /** The agent's id when it is eve on Vercel (src/agent/eve-cloud.ts). */
 export const EVE_CLOUD_ID = 'eve-cloud';
@@ -22,14 +23,20 @@ export const eveHost = (input: string): string | null => {
 /** The one sentence the owner reads before anything is sent. */
 export const eveNotice = (host: string): string => `Requests and this profile’s knowledge index go to ${host}.`;
 
-/** What Details lists: what is sent, what stays, how to stop. */
-export const EVE_DETAILS: readonly string[] = [
+/** What Details lists: what is sent, what stays, how to stop. Off a Mac the bypass secret is a 1Password reference. */
+export const eveDetails = (words: PlatformWords): readonly string[] => [
   'Sent: each request, its follow-ups, and your answers to the agent’s questions and approvals.',
-  'Sent: the knowledge index, with every request. Pages and files on this Mac aren’t.',
+  `Sent: the knowledge index, with every request. Pages and files on ${words.here} aren’t.`,
   'Stays here: your files, Slack tokens, meeting transcripts and your Vercel login.',
-  'A bypass secret stays in your Keychain and goes only to eve on this Mac.',
+  `A bypass secret stays in ${words.mac ? 'your Keychain' : '1Password'} and goes only to eve on ${words.here}.`,
   'To stop: remove it in Settings › Worker, then run vercel logout or rotate the secret in Vercel. What was sent stays in that project.',
 ];
+
+/** The Mac's lines. */
+export const EVE_DETAILS: readonly string[] = eveDetails(MAC);
+
+/** The bypass secret field's hint: the Keychain on a Mac; elsewhere the field takes a 1Password reference (eve-connect.ts). */
+export const eveSecretHint = (words: PlatformWords): string => (words.mac ? 'Stored in Keychain.' : 'A 1Password reference (op://…).');
 
 /** The primary button: pressing it is the owner's yes for this host. */
 export const eveContinueLabel = (host: string | null, verb: 'Continue with' | 'Connect'): string =>

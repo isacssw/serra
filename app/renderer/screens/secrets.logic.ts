@@ -2,6 +2,7 @@
 // The window never sees a token's value. The only value it handles is one the owner types for a Keychain item,
 // which goes straight to main in `setSource` and is cleared from the form afterwards.
 import type { SecretName, SecretSource, SecretStatus } from '../../../src/contracts.ts';
+import type { PlatformWords } from '../platform.logic.ts';
 
 export type SourceKind = SecretSource['kind'];
 
@@ -23,13 +24,9 @@ const SOURCE_OPTIONS: { kind: SourceKind; label: string }[] = [
   { kind: 'env', label: '.env file' },
 ];
 
-/**
- * The picker's choices on this computer: all of `SOURCE_OPTIONS` on macOS. Elsewhere there is no Keychain, so it is
- * left out, unless the token's source already says Keychain (then the picker still shows the truth). `platform` is
- * null until the app says which it is.
- */
-export const sourceOptions = (platform: string | null, current?: SourceKind): { kind: SourceKind; label: string }[] =>
-  platform === null || platform === 'darwin' || current === 'keychain' ? SOURCE_OPTIONS : SOURCE_OPTIONS.filter((option) => option.kind !== 'keychain');
+/** The picker's options here: off a Mac there is no Keychain, unless the token already points at one. */
+export const sourceOptions = (words: PlatformWords, current: SourceKind): { kind: SourceKind; label: string }[] =>
+  (words.mac || current === 'keychain' ? SOURCE_OPTIONS : SOURCE_OPTIONS.filter((option) => option.kind !== 'keychain'));
 
 /**
  * Where a token pasted in setup goes: the Keychain on macOS (the bot's default item, as `saveRequest` sends it), the

@@ -1,14 +1,8 @@
-// The computer the app runs on (`process.platform` in main, from `app.info`), for choices only macOS has, such as the
-// Keychain. Null until main answers, or outside Electron.
-import { useEffect, useState } from 'react';
-import { serra } from './bridge.ts';
+// The window's platform, read once from the user agent, and its words (platform.logic.ts). Shortcut hints (shell/keys.ts)
+// read the same value, so the words and the hints always agree.
+import { platformOf, platformWords } from './platform.logic.ts';
 
-export const usePlatform = (): string | null => {
-  const [platform, setPlatform] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    void serra()?.app.info().then((info) => { if (live) setPlatform(info.platform); }, () => {});
-    return () => { live = false; };
-  }, []);
-  return platform;
-};
+export const platform = platformOf(typeof navigator !== 'undefined' ? navigator.userAgent : '');
+
+/** The words the screens use for this computer, the Keychain and the menu bar. */
+export const words = platformWords(platform);

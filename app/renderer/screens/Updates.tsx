@@ -16,6 +16,7 @@ import {
   preparedLabel, progressPercent, releaseLabel, rollbackDialog, rollbackNotice, sourceLabel, syncDialog,
   type AppCard, type CardAction, type CardTone, type Notice, type UpdatesStatus,
 } from './updates.logic.ts';
+import { words } from '../platform.ts';
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -343,8 +344,8 @@ export const Updates = () => {
   const developer = releases?.mode === 'developer';
   const home = homeOf(releases?.source ?? null);
   const app = status.app && status.app.state !== 'unavailable' ? status.app : null;
-  const card = app ? appCard(app) : null;
-  const bot = botLine(status.bot);
+  const card = app ? appCard(app, undefined, words) : null;
+  const bot = botLine(status.bot, words);
   const syncTarget = ('to' in status.bot ? status.bot.to : null) ?? status.appVersion;
   const dialog = confirm?.action === 'follow' ? followDialog(status.appVersion)
     : confirm?.action === 'activate'

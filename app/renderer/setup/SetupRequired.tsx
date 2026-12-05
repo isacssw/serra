@@ -10,6 +10,7 @@ import { serra } from '../bridge.ts';
 import { gateView, hasProfile, resumePath, SETUP_PATH } from './setup.logic.ts';
 import { useSetup } from './SetupState.tsx';
 import { useProfiles } from '../shell/profiles.tsx';
+import { words } from '../platform.ts';
 
 /**
  * The screen's own title, so the sidebar item still names what opened, and one calm step: pick one of the bots already
@@ -34,7 +35,7 @@ const SetupRequired = ({ route }: { route: Route }) => {
             title="Pick your bot"
             action={<Button variant="primary" onClick={() => void navigate(SETUP_PATH)}>Choose<ArrowRight size={14} aria-hidden /></Button>}
           >
-            {view.count === 1 ? 'Serra found a bot on this Mac.' : `Serra found ${view.count} bots on this Mac.`}
+            {view.count === 1 ? `Serra found a bot on ${words.here}.` : `Serra found ${view.count} bots on ${words.here}.`}
           </EmptyState>
         ) : (
           <EmptyState

@@ -6,8 +6,9 @@ import { registerActions } from '../../commands/registry.ts';
 import { switchThemeAction, themeLabels, themes } from '../../theme.logic.ts';
 import { themeStore, useTheme } from '../../theme.ts';
 import { cx, Page, useToast } from '../../ui/index.ts';
+import { words } from '../../platform.ts';
 
-const unregister = registerActions([switchThemeAction(themeStore)]);
+const unregister = registerActions([switchThemeAction(themeStore, words)]);
 import.meta.hot?.dispose(unregister);
 
 const icons: Record<Theme, ComponentType<LucideProps>> = { system: Monitor, light: Sun, dark: Moon };

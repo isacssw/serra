@@ -74,7 +74,7 @@ export const movesRunner = (deps: MovesDeps): MovesRunner => {
     if (!server) throw new Error('This Mac isn’t paired with that server any more.');
     return server.name;
   };
-  const nameOf = (key: string): string => (key === 'local' ? 'this Mac' : serverName(key));
+  const nameOf = (key: string): string => (key === 'local' ? deps.local.name : serverName(key));
   const hostFor = (key: string): MoveHost => (key === 'local' ? deps.local : remote(key, serverName(key)));
 
   /** Why a server can't take part now, if it can't. */
@@ -233,7 +233,7 @@ export const movesRunner = (deps: MovesDeps): MovesRunner => {
       const { host: current, id } = parseRef(ref);
       const currentName = nameOf(current);
       const currentBlock = serverBlock(current);
-      const hosts: { key: string; name: string; list: Promise<BackupEntry[]> }[] = [{ key: 'local', name: 'this Mac', list: deps.local.backups() }];
+      const hosts: { key: string; name: string; list: Promise<BackupEntry[]> }[] = [{ key: 'local', name: deps.local.name, list: deps.local.backups() }];
       for (const server of health.snapshot()) {
         if (server.state !== 'up' || server.protocol === null || server.protocol < MOVE_PROTOCOL) continue;
         hosts.push({ key: server.id, name: server.name, list: remote(server.id, server.name).backups() });

@@ -3,6 +3,7 @@
 // Appearance page and ⌘K always agree. Pure data and functions: imported by `node --test` as well as the renderer.
 import type { Theme } from '../main/bridge.ts';
 import type { Action } from './commands/registry.ts';
+import { MAC, type PlatformWords } from './platform.logic.ts';
 
 export const themes: readonly Theme[] = ['system', 'light', 'dark'];
 
@@ -64,7 +65,7 @@ export const createThemeStore = ({ apply, save }: {
 };
 
 /** The Appearance page's control, in ⌘K: Switch theme… then System, Light or Dark. */
-export const switchThemeAction = (store: ThemeStore): Action => ({
+export const switchThemeAction = (store: ThemeStore, words: PlatformWords = MAC): Action => ({
   id: 'app:theme',
   title: 'Switch theme…',
   group: 'Actions',
@@ -72,7 +73,7 @@ export const switchThemeAction = (store: ThemeStore): Action => ({
   button: 'Settings › Appearance › Theme',
   argument: {
     placeholder: 'Theme',
-    hint: 'System follows macOS.',
+    hint: `System follows ${words.system}.`,
     choices: async () => themes.map((value) => ({
       value,
       label: themeLabels[value],

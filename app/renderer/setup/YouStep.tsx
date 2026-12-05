@@ -15,6 +15,7 @@ import {
 } from './setup.logic.ts';
 import { setupChanged, useSetup } from './SetupState.tsx';
 import type { SetupChat } from '../../../src/setup.ts';
+import { words } from '../platform.ts';
 
 const step = FLOW[0]!;
 /** The fields under More options. */
@@ -226,7 +227,7 @@ const ProfileForm = ({ adding }: { adding?: NewProfileChoice }) => {
         </div>
       )}
       {!adding && agents && agents.length === 0 && (
-        <p className="text-[13px] text-muted" data-no-agent>No coding agent found on this Mac. Install T3 Code, Claude Code or Codex, then come back.</p>
+        <p className="text-[13px] text-muted" data-no-agent>No coding agent found on {words.here}. Install T3 Code, Claude Code or Codex, then come back.</p>
       )}
       <details ref={more} className="group text-[13px]">
         <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-[13px] font-medium text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden"><ChevronRight size={13} aria-hidden className="transition-transform group-open:rotate-90" />More options</summary>

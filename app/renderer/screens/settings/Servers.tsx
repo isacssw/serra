@@ -15,6 +15,8 @@ import { useBotStatus } from '../../shell/live.ts';
 import { useProfiles } from '../../shell/profiles.tsx';
 import { openAdd } from '../../shell/AddSheet.tsx';
 import { Avatar, Button, cx, Dialog, Page, useToast } from '../../ui/index.ts';
+import { words } from '../../platform.ts';
+import { mod } from '../../shell/keys.ts';
 
 /** The time, ticking each minute, for `last seen` and `last used`. */
 const useNow = (): Date => {
@@ -118,7 +120,7 @@ const ForgetDialog = ({ server, onClose }: { server: ServerHealth; onClose: () =
     setError(null);
     try {
       const { revoked } = await serra()!.servers.forget(server.id);
-      toast({ message: forgetToast(server.name, revoked), tone: 'success' });
+      toast({ message: forgetToast(server.name, revoked, words), tone: 'success' });
       // The last one gone, Settings › Servers hides again (UX rule D4).
       void navigate(servers.length > 1 ? '/settings/servers' : '/settings/profiles');
     } catch (failure) { setError(message(failure)); setBusy(false); }
@@ -203,7 +205,7 @@ const Detail = ({ server }: { server: ServerHealth }) => {
   const update = updateAction(server);
   const now = useNow();
   const up = server.state === 'up';
-  const rows = profileRows(view, status, '⌘', servers).filter((row) => row.server?.id === server.id);
+  const rows = profileRows(view, status, mod, servers).filter((row) => row.server?.id === server.id);
   const action = serverAction(server);
 
   // The devices are the server's to say: read when it is up, and again after each revoke.
@@ -273,7 +275,7 @@ const Detail = ({ server }: { server: ServerHealth }) => {
               <li key={device.id} className="flex min-h-12 items-center gap-3 px-5 py-2.5 text-[13px]" data-device={device.thisMac ? 'this-mac' : device.id}>
                 <Laptop size={15} strokeWidth={1.75} aria-hidden className="shrink-0 text-muted" />
                 <span className="min-w-0 truncate">{device.name}</span>
-                <span className="flex-1 truncate text-muted">· {deviceLine(device, now)}</span>
+                <span className="flex-1 truncate text-muted">· {deviceLine(device, now, words)}</span>
                 {!device.thisMac && <Button size="sm" onClick={() => setRevoking(device)}>Revoke</Button>}
               </li>
             ))}
@@ -283,7 +285,7 @@ const Detail = ({ server }: { server: ServerHealth }) => {
       <section className="flex items-center gap-4 rounded-xl border border-line bg-panel px-5 py-4 shadow-card">
         <div className="flex flex-1 flex-col">
           <h2 className="text-[13px] font-medium">Forget {server.name}</h2>
-          <p className="text-xs text-muted">Disconnects this Mac. Nothing on {server.name} is deleted.</p>
+          <p className="text-xs text-muted">Disconnects {words.here}. Nothing on {server.name} is deleted.</p>
         </div>
         <Button size="sm" className="text-down!" onClick={() => setForgetting(true)}>Forget…</Button>
       </section>

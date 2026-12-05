@@ -1,13 +1,14 @@
 // How the window shows a move, a move back and a restore (SB-34): the confirm's title, promises and away line, the
 // progress steps with their one detail each, and the few words at the end. Pure: imported by `node --test` too.
 import type { BackupView, MoveView } from '../main/bridge.ts';
+import { MAC, type PlatformWords } from './platform.logic.ts';
 
 /** `this Mac` at the start of a sentence. */
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The confirm's title and its one button (ux-rules A4, A5): both name the profile. */
-export const moveTitle = (name: string, toName: string): { title: string; button: string } =>
-  toName === 'this Mac' ? { title: `Move ${name} back`, button: `Move ${name} back` } : { title: `Move ${name} to ${toName}`, button: `Move ${name}` };
+/** The confirm's title and its one button (ux-rules A4, A5): both name the profile. `this Mac` is a move back. */
+export const moveTitle = (name: string, toName: string, words: PlatformWords = MAC): { title: string; button: string } =>
+  toName === words.here ? { title: `Move ${name} back`, button: `Move ${name} back` } : { title: `Move ${name} to ${toName}`, button: `Move ${name}` };
 
 /** The three promises a move makes. */
 export const movePromises = (fromName: string): string[] => ['Running jobs finish first', 'Knowledge is copied and checked', `${capital(fromName)} keeps a backup`];

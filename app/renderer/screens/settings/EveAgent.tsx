@@ -8,6 +8,7 @@ import { emptyEveForm, EveFields, type EveForm } from '../../setup/EveFields.tsx
 import { eveContinueLabel, eveHost } from '../../setup/eve.logic.ts';
 import { Button, cx, Dialog, useToast } from '../../ui/index.ts';
 import type { AgentBackend } from './AgentBackend.tsx';
+import { words } from '../../platform.ts';
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -121,7 +122,7 @@ export const EveStatus = ({ backend }: { backend: AgentBackend }) => {
         open={confirm}
         onClose={() => { if (!removing) setConfirm(false); }}
         title={`Remove ${eve.host}?`}
-        description="New jobs run on T3. Its bypass secret is deleted from Keychain."
+        description={words.mac ? 'New jobs run on T3. Its bypass secret is deleted from Keychain.' : 'New jobs run on T3.'}
         actions={(
           <>
             <Button variant="ghost" disabled={removing} onClick={() => setConfirm(false)}>Cancel</Button>

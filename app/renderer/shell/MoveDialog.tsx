@@ -13,6 +13,7 @@ import {
 import { serverPath } from '../servers.logic.ts';
 import { Button, cx, Dialog, useToast } from '../ui/index.ts';
 import { useProfiles } from './profiles.tsx';
+import { words as hostWords } from '../platform.ts';
 
 export type MoveRequest =
   | { kind: 'move'; ref: string; to: string }
@@ -76,7 +77,7 @@ const Confirm = ({ request, onClose, onStarted }: { request: MoveRequest; onClos
     catch (failure) { setError(message(failure)); setBusy(false); }
   };
   const name = check?.name ?? '';
-  const words = request.kind === 'move' ? moveTitle(name, check?.toName ?? '') : restoreTitle(name, request.backup);
+  const words = request.kind === 'move' ? moveTitle(name, check?.toName ?? '', hostWords) : restoreTitle(name, request.backup);
   const promises = request.kind === 'move' ? movePromises(check?.fromName ?? '') : restorePromises(name);
   const icons = request.kind === 'move' ? [Clock, ShieldCheck, Archive] : [Archive, ShieldCheck];
   const block = check?.blocks[0] ?? null;

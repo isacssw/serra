@@ -13,6 +13,7 @@ import { BrandMark, Button, Input, useToast } from '../ui/index.ts';
 import { Alert, Card, errorText, StateIcon, StepFooter, StepHeader } from './parts.tsx';
 import { DONE_PATH, firstTry, flowFor, nextPath, previousPath } from './setup.logic.ts';
 import { setupChanged, useSetup } from './SetupState.tsx';
+import { words } from '../platform.ts';
 
 type OtherChat = Exclude<SetupChat, 'slack'>;
 
@@ -109,7 +110,7 @@ export const ChatTokenStep = ({ chat }: { chat: OtherChat }) => {
         {!connected && (
           <form className="flex items-start gap-2 pl-8" noValidate onSubmit={(event) => { event.preventDefault(); void connect(); }}>
             <Input aria-label="Bot token" type="password" autoComplete="off" spellCheck={false} className="min-w-0 flex-1" inputClassName="font-mono"
-              placeholder={ask.placeholder} value={token} disabled={busy} error={error ?? (tried ? problem : null)} hint="Kept in your Keychain"
+              placeholder={ask.placeholder} value={token} disabled={busy} error={error ?? (tried ? problem : null)} hint={`Kept in ${words.tokenStore}`}
               onChange={(event) => { setToken(event.target.value); setError(null); }} />
             <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</Button>
           </form>

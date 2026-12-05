@@ -290,20 +290,22 @@ const start = async (): Promise<void> => {
   if (!smoke) health.sync();
   // After sleep the streams are stale: connect again now instead of waiting out the backoff.
   powerMonitor.on('resume', () => health.retry());
-  // Moves and restores (SB-34): this Mac's side, and the runner that spans it and the servers.
+  // Moves and restores (SB-34): this Mac's side, and the runner that spans it and the servers. The window names this
+  // side the same way (app/renderer/platform.logic.ts).
+  const here = process.platform === 'darwin' ? 'this Mac' : 'this computer';
   const moves = movesRunner({
     root: profileRoot,
     pairing,
     health,
     local: localMoveHost({
       root: profileRoot,
-      name: 'this Mac',
+      name: here,
       install: async (dir) => {
         const node = await findNode(dir);
         // launchd's plist and pnpm both find Node beside it, as the bot's own updates do.
         if (!(process.env.PATH ?? '').split(delimiter).includes(dirname(node))) process.env.PATH = `${dirname(node)}${delimiter}${process.env.PATH ?? ''}`;
         const outcome = await installService(dir, { node, log: (line) => console.log(`[serra] ${basename(dir)}: ${line}`) });
-        if (!outcome.ok) throw new Error(`It didn’t start on this Mac: ${outcome.error}`);
+        if (!outcome.ok) throw new Error(`It didn’t start on ${here}: ${outcome.error}`);
       },
       trash: (path) => shell.trashItem(path),
       secrets: secretPort({ keychain: process.platform === 'darwin' }),

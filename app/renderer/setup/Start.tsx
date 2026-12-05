@@ -13,6 +13,7 @@ import serraIcon from '../../../assets/brand/serra-icon.png';
 import { Alert, Card, errorText, StateIcon } from './parts.tsx';
 import { CHAT_CHOICES, FLOW, foundLine, hasProfile, pickable, resumePath, shortPath, slackRefused, startView, summaryRows, type StartView } from './setup.logic.ts';
 import { setupChanged, useSetup } from './SetupState.tsx';
+import { words } from '../platform.ts';
 
 const Found = ({ summary, home }: { summary: ProfileSummary; home: string }) => {
   // A row with something to fix (a refused token, a bot not connected to Slack) says so, done or not.
@@ -43,7 +44,7 @@ const Found = ({ summary, home }: { summary: ProfileSummary; home: string }) => 
 
 const Picker = ({ profiles, chosen, onChoose }: { profiles: ProfileSummary[]; chosen: string | null; onChoose: (dir: string) => void }) => (
   <fieldset className="flex flex-col gap-2">
-    <legend className="mb-2 text-[13px] text-muted">Pick your bot. Serra found {profiles.length === 1 ? 'one' : profiles.length} on this Mac.</legend>
+    <legend className="mb-2 text-[13px] text-muted">Pick your bot. Serra found {profiles.length === 1 ? 'one' : profiles.length} on {words.here}.</legend>
     {profiles.map((profile) => {
       const id = `pick-${profile.bot?.id ?? profile.profileDir}`;
       const selected = chosen === profile.profileDir;

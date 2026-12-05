@@ -183,7 +183,7 @@ export const Sidebar = ({ status, counts }: { status: BotStatus | null; counts: 
   const inJobs = pathname.startsWith('/jobs/') && pathname !== '/jobs/new';
   const settingsRoutes: readonly Route[] = routes.filter((route) => route.section === 'settings');
   const { view: profiles, servers } = useProfiles();
-  const active = showsSwitcher(profiles, servers) ? profileRows(profiles, status, '⌘', servers).find((row) => row.active) : undefined;
+  const active = showsSwitcher(profiles, servers) ? profileRows(profiles, status, mod, servers).find((row) => row.active) : undefined;
   const appUpdate = useAppUpdate();
   const updateBadge = settingsUpdateBadge(appUpdate);
   // Settings › Servers shows from the first paired server (UX rule D4).

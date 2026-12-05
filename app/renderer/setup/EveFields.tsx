@@ -4,7 +4,8 @@
 import { useId, useState } from 'react';
 import { Cloud } from 'lucide-react';
 import { Input } from '../ui/index.ts';
-import { EVE_DETAILS, eveHost, eveNotice } from './eve.logic.ts';
+import { eveDetails, eveHost, eveNotice, eveSecretHint } from './eve.logic.ts';
+import { words } from '../platform.ts';
 
 export interface EveForm { url: string; team: string; secret: string }
 
@@ -43,7 +44,7 @@ export const EveFields = ({ form, onChange, error, savedSecret = false, autoFocu
           <Input label="Vercel team" placeholder="acme" spellCheck={false} autoComplete="off" hint="Only if you’re in several teams."
             value={form.team} onChange={(event) => onChange({ ...form, team: event.target.value })} />
           <Input label="Bypass secret" type="password" placeholder={savedSecret ? 'Saved' : 'Optional'} spellCheck={false} autoComplete="off"
-            hint="Stored in Keychain." value={form.secret} onChange={(event) => onChange({ ...form, secret: event.target.value })} />
+            hint={eveSecretHint(words)} value={form.secret} onChange={(event) => onChange({ ...form, secret: event.target.value })} />
         </div>
       ) : (
         <div><LinkButton open={false} controls={moreId} onClick={() => setMore(true)}>More</LinkButton></div>
@@ -56,7 +57,7 @@ export const EveFields = ({ form, onChange, error, savedSecret = false, autoFocu
           </p>
           {details && (
             <ul id={detailsId} className="ml-[22px] flex list-disc flex-col gap-1 pl-4 text-xs text-muted marker:text-faint">
-              {EVE_DETAILS.map((line) => <li key={line}>{line}</li>)}
+              {eveDetails(words).map((line) => <li key={line}>{line}</li>)}
             </ul>
           )}
         </div>
