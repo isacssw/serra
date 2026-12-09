@@ -31,6 +31,7 @@ import type { RunChat } from './agent/runs-view.ts';
 import type { MeetingProvider, ProviderStatus } from './meeting-sources.ts';
 import type { T3Providers } from './t3-providers.ts';
 import type { SearchHit, Suggestion } from './knowledge-suggest.ts';
+import type { OrcaModel } from './orca.ts';
 import type { PairOutcome, PairProbe, ServerView } from './gateway/pairing.ts';
 import type { ServerHealth } from './gateway/health.ts';
 import type { DetectedProject, OwnerConfirmed, ProfileDraft, ProfileSummary, SetupProgress, SlackManifest } from './setup.ts';
@@ -266,6 +267,9 @@ export interface OrcaRuntimeStatus {
   agents: { id: string; name: string; default: boolean }[];
   error?: string;
 }
+
+/** One model Orca's catalog offers for an inner agent, as Settings › Worker's Model picker lists it. */
+export type { OrcaModel };
 
 /** The result of allowing a Slack member (APP-16). `changed` is false when they already had access. */
 interface PersonAdded { slackUserId: string; changed: boolean; applies: AppliesWhen }
@@ -674,6 +678,11 @@ export interface SerraApi {
     setAgentBackend(choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string; orca?: OrcaConfig }): AgentBackendView;
     /** Live Orca runtime status and launchable inner agents when Orca is installed. */
     orcaStatus(): OrcaRuntimeStatus;
+    /**
+     * The models Orca reports for an inner agent (`agent`, or the saved or Orca's default one) for the Model picker.
+     * Empty when Orca is closed, has no agent, or its answer can't be read: the screen then takes a typed model id.
+     */
+    orcaModels(agent?: string): OrcaModel[];
     /** Adds a custom ACP agent to `agent-backend.json` and returns the refreshed view. */
     addAcpAgent(input: CustomAcpAgentInput): AgentBackendView;
     /** Removes a custom ACP agent from `agent-backend.json` and returns the refreshed view. */
@@ -766,7 +775,7 @@ export const bridgeMethods = {
   diagnostics: methods<'diagnostics'>()(['run', 'logTail']),
   people: methods<'people'>()(['add']),
   tasks: methods<'tasks'>()(['preview', 'start', 'previewInterview', 'startInterview']),
-  meetings: methods<'meetings'>()(['settings', 'setEnabled', 'sources', 'testSource', 'list', 'history', 'approve', 'discard', 'discardMeeting', 'forget', 'agentBackend', 'setAgentBackend', 'orcaStatus', 'addAcpAgent', 'removeAcpAgent', 'checkEve', 'connectEve', 'disconnectEve', 'openAgentBackendConfig']),
+  meetings: methods<'meetings'>()(['settings', 'setEnabled', 'sources', 'testSource', 'list', 'history', 'approve', 'discard', 'discardMeeting', 'forget', 'agentBackend', 'setAgentBackend', 'orcaStatus', 'orcaModels', 'addAcpAgent', 'removeAcpAgent', 'checkEve', 'connectEve', 'disconnectEve', 'openAgentBackendConfig']),
 } satisfies { [N in Namespace]: readonly (keyof SerraApi[N])[] };
 
 /**

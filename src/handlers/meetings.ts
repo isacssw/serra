@@ -14,7 +14,7 @@ import { createMeetingRuns, meetingRunner, runnerIdentity } from '../meeting-run
 import { saveSourceTest, sourceStatuses } from '../meeting-source-tests.ts';
 import { PROVIDER_IDS, type MeetingProvider } from '../meeting-sources.ts';
 import { needsNewerBot } from '../older-release.ts';
-import { installedOrcaAgents, orcaStatus as probeOrcaStatus, type OrcaCallOptions, type OrcaRunner } from '../orca.ts';
+import { installedOrcaAgents, listOrcaModels, orcaStatus as probeOrcaStatus, ORCA_READ_TIMEOUT_MS, type OrcaCallOptions, type OrcaModel, type OrcaRunner } from '../orca.ts';
 import { readT3Providers } from '../t3-providers.ts';
 import {
   addCustomAcpAgent, agentBackendConfigError, agentBackendPath, agentChoices, ensureAgentBackendFile,
@@ -203,6 +203,29 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
           agents: [],
           error: shortError(error),
         };
+      }
+    },
+    orcaModels: async (agent?: string): Promise<OrcaModel[]> => {
+      if (agent !== undefined && typeof agent !== 'string') throw new Error('Pick an Orca agent first.');
+      const view = await orcaView(readAgentBackend(context.profileDir()), await searchPath(), viewOptions);
+      if (!view.installed || !view.bin) return [];
+      const callOptions: OrcaCallOptions = {
+        ...(view.environment ? { environment: view.environment } : {}),
+        ...(options.orcaExec ? { exec: options.orcaExec } : {}),
+        timeoutMs: ORCA_READ_TIMEOUT_MS,
+      };
+      try {
+        let chosen = (agent ?? '').trim() || view.agent || '';
+        if (!chosen) {
+          // "Orca default" in the picker: list what the agent Orca would launch offers.
+          const installed = await installedOrcaAgents(view.bin, callOptions);
+          chosen = installed.find((entry) => entry.default)?.id ?? installed[0]?.id ?? '';
+        }
+        if (!chosen) return [];
+        return await listOrcaModels(chosen, view.bin, callOptions);
+      } catch {
+        // Orca may be closed, or the agent may list no models: the screen falls back to a typed model id.
+        return [];
       }
     },
     addAcpAgent: async (input): Promise<AgentBackendView> => {

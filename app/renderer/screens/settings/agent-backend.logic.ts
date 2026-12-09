@@ -1,7 +1,7 @@
 // Pure rules for Settings › Worker › Agent backend: parsing an ACP command line, deriving a stable agent ID, and
 // validating the "Add ACP agent" dialog before saving. Free of React, Electron and Node so `node --test` tests it directly.
 import type { AcpAgentChoice } from '../../../../src/agent/acp-agents.ts';
-import type { OrcaRuntimeStatus } from '../../../../src/api.ts';
+import type { OrcaModel, OrcaRuntimeStatus } from '../../../../src/api.ts';
 
 export interface ParsedCommand {
   command: string;
@@ -156,6 +156,24 @@ export const orcaEffortOptions = (current: string): { value: string; label: stri
   current && !ORCA_EFFORT_OPTIONS.some((option) => option.value === current)
     ? [...ORCA_EFFORT_OPTIONS, { value: current, label: current }]
     : [...ORCA_EFFORT_OPTIONS];
+
+/**
+ * Model options for the Select control: Orca's default, each model Orca lists for the chosen agent, and a saved or
+ * typed model it no longer lists, so a catalog refresh never silently clears the owner's choice.
+ */
+export const orcaModelOptions = (
+  models: readonly OrcaModel[],
+  current: string,
+): { value: string; label: string; detail?: string }[] => {
+  const options: { value: string; label: string; detail?: string }[] = [
+    { value: '', label: 'Default' },
+    ...models.map((model) => ({ value: model.id, label: model.id })),
+  ];
+  if (current && !models.some((model) => model.id === current)) {
+    options.push({ value: current, label: current, detail: 'Saved' });
+  }
+  return options;
+};
 
 /** One-line description for the Model section when Orca is picked. */
 export const orcaModelDescription = (status: OrcaRuntimeStatus | null, loading = false): string => {

@@ -12,8 +12,11 @@ import {
   installedOrcaAgents,
   listOrcaAgents,
   listOrcaRepos,
+  ORCA_READ_TIMEOUT_MS,
+  ORCA_SEND_TIMEOUT_MS,
   ORCA_START_TIMEOUT_MS,
   OrcaError,
+  orcaSlug,
   orcaStatus,
   readOrcaAgent,
   sendOrcaMessage,
@@ -229,6 +232,9 @@ export const createOrcaBackend = ({
     ...(environment ? { environment } : {}),
     ...(exec ? { exec } : {}),
   };
+  // A read asks what happened and a send delivers one message: neither should hold a poll or a job for a minute.
+  const readOptions: OrcaCallOptions = { ...callOptions, timeoutMs: ORCA_READ_TIMEOUT_MS };
+  const sendOptions: OrcaCallOptions = { ...callOptions, timeoutMs: ORCA_SEND_TIMEOUT_MS };
   // A turn whose only entry is the user's message is in progress, but not forever: when Orca never flips its state
   // and never writes a reply, this is when it starts counting. Keyed by thread, reset when a real reply arrives.
   const userOnlySince = new Map<string, { runId: string; at: number }>();
@@ -283,8 +289,8 @@ export const createOrcaBackend = ({
     // Always the same window: turn ids are content-based, and a caller asking for 3 messages must still see the
     // same turns as one asking for 40.
     const [shown, transcript] = await Promise.all([
-      showOrcaAgent(threadId, bin, callOptions),
-      readOrcaAgent(threadId, 100, bin, callOptions),
+      showOrcaAgent(threadId, bin, readOptions),
+      readOrcaAgent(threadId, 100, bin, readOptions),
     ]);
     const progress = orcaProgress(shown, transcript);
     const allMessages = progress.turns.flatMap((turn) => turn.messages);
@@ -356,7 +362,7 @@ export const createOrcaBackend = ({
   };
 
   const send: AgentBackend['send'] = async (threadId, message) => {
-    await sendOrcaMessage(threadId, message, bin, callOptions);
+    await sendOrcaMessage(threadId, message, bin, sendOptions);
   };
 
   const interrupt: AgentBackend['interrupt'] = async () => {
@@ -364,19 +370,28 @@ export const createOrcaBackend = ({
   };
 
   const list: AgentBackend['list'] = async ({ project, title, since }) => {
-    const repos = await listOrcaRepos(bin, callOptions);
+    const from = Date.parse(since);
+    if (Number.isNaN(from)) return [];
+    const repos = await listOrcaRepos(bin, readOptions);
     const canonicalProject = safeRealpath(project);
     const matchedRepo = repos.find((repo) => repo.path === project || safeRealpath(repo.path) === canonicalProject);
     if (!matchedRepo) return [];
 
-    const from = Date.parse(since);
-    const agents = await listOrcaAgents(bin, callOptions);
+    const configuredAgent = agent?.trim() || null;
+    const agents = await listOrcaAgents(bin, readOptions);
+    // Before the rename lands, the session carries Orca's worktree name rather than Serra's title. Match either, and
+    // the worktree id too, so a restart between Orca's create and Serra's save still finds the chat. Skip the slug
+    // fallback when the title has no ASCII slug characters (avoiding collisions on the generic `task` fallback).
+    const slug = /[a-z0-9]/i.test(title) ? orcaSlug(title) : null;
     const matched = agents
       .filter((entry): entry is OrcaAgentSummary & { updatedAt: string } =>
         belongsToRepo(entry, matchedRepo, canonicalProject)
-        && entry.title === title
+        && (!configuredAgent || !entry.agent || entry.agent === configuredAgent)
+        && (entry.title === title
+          || (slug !== null && (entry.workspace === slug
+            || (entry.worktreeId !== null && entry.worktreeId.endsWith(`/${slug}`)))))
         && entry.updatedAt !== null
-        && (Number.isNaN(from) || Date.parse(entry.updatedAt) >= from))
+        && Date.parse(entry.updatedAt) >= from)
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 
     const seen = new Set<string>();
@@ -393,7 +408,7 @@ export const createOrcaBackend = ({
   const settle: AgentBackend['settle'] = async (threadId) => {
     let worktreeId: string | null = null;
     try {
-      const shown = await showOrcaAgent(threadId, bin, callOptions);
+      const shown = await showOrcaAgent(threadId, bin, readOptions);
       worktreeId = shown.place?.worktreeId ?? null;
     } catch (error) {
       if (isMissingOrcaEntity(error)) return;
@@ -409,7 +424,7 @@ export const createOrcaBackend = ({
   };
 
   const check: NonNullable<AgentBackend['check']> = async () => {
-    const status = await orcaStatus(bin, callOptions);
+    const status = await orcaStatus(bin, readOptions);
     if (!status.reachable) {
       throw new Error("Orca isn't running. Open Orca and try again.");
     }

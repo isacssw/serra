@@ -15,7 +15,7 @@ import { createDiscordApi, createDiscordRest } from '../src/discord/api.ts';
 import { createDiscordChat } from '../src/discord/chat.ts';
 import { createKnowledge } from '../src/knowledge.ts';
 import { IDLE, step } from '../src/lifecycle.ts';
-import { OrcaError, orcaWorktreesDir, type OrcaReadEntry, type OrcaRunner } from '../src/orca.ts';
+import { OrcaError, ORCA_READ_TIMEOUT_MS, ORCA_SEND_TIMEOUT_MS, ORCA_START_TIMEOUT_MS, orcaWorktreesDir, type OrcaReadEntry, type OrcaRunner } from '../src/orca.ts';
 import { createSlackChat } from '../src/slack/chat.ts';
 import { createStore } from '../src/state.ts';
 import { createTelegramApi } from '../src/telegram/api.ts';
@@ -56,7 +56,7 @@ interface FakeSessionState {
 const createFakeOrcaCli = () => {
   const repos: { id: string; path: string; displayName: string; kind: 'git' | 'folder' }[] = [];
   const sessions = new Map<string, FakeSessionState>();
-  const calls: { args: string[]; input?: string }[] = [];
+  const calls: { args: string[]; input?: string; timeoutMs?: number }[] = [];
   let seq = 0;
   let status = { running: true, reachable: true, state: 'ready', appVersion: '1.4.278' as string | null };
   let installed = [
@@ -73,7 +73,11 @@ const createFakeOrcaCli = () => {
   };
 
   const exec: OrcaRunner = async (_cmd, args, options) => {
-    calls.push({ args, ...(options?.input !== undefined ? { input: options.input } : {}) });
+    calls.push({
+      args,
+      ...(options?.input !== undefined ? { input: options.input } : {}),
+      ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    });
     const [sub, action] = args;
 
     if (sub === 'status') {
@@ -629,17 +633,79 @@ test('list() supports crash recovery matching repo, title, and since (newest fir
     worktreeId: 'repo-a::/Users/you/orca/workspaces/w5', workspace: '/Users/you/orca/workspaces/w5',
     state: 'done', entries: [], updatedAt: '2026-12-04T18:07:00.000Z',
   });
+  // A restart between Orca's create and Serra's save, before the chat rename: the title is still Orca's, but the
+  // worktree carries the slug of the title Serra will save.
+  fake.sessions.set('s-slug-workspace', {
+    sessionId: 's-slug-workspace', agent: 'claude', title: 'Untitled task', repoId: 'repo-a',
+    worktreeId: 'repo-a::/Users/you/orca/workspaces/w6', workspace: 'serra-crash-recovery',
+    state: 'working', entries: [], updatedAt: '2026-12-04T18:08:00.000Z',
+  });
+  fake.sessions.set('s-slug-worktree', {
+    sessionId: 's-slug-worktree', agent: 'claude', title: 'Untitled task', repoId: 'repo-a',
+    worktreeId: 'repo-a::/Users/you/orca/workspaces/serra-crash-recovery', workspace: '/Users/you/orca/workspaces/w7',
+    state: 'working', entries: [], updatedAt: '2026-12-04T18:03:00.000Z',
+  });
+  fake.sessions.set('s-other-agent', {
+    sessionId: 's-other-agent', agent: 'codex', title: 'Serra: deploy', repoId: 'repo-a',
+    worktreeId: 'repo-a::/Users/you/orca/workspaces/serra-deploy', workspace: 'serra-deploy',
+    state: 'working', entries: [], updatedAt: '2026-12-04T18:09:00.000Z',
+  });
+  fake.sessions.set('s-generic-task', {
+    sessionId: 's-generic-task', agent: 'claude', title: 'Untitled task', repoId: 'repo-a',
+    worktreeId: 'repo-a::/Users/you/orca/workspaces/task', workspace: 'task',
+    state: 'working', entries: [], updatedAt: '2026-12-04T18:09:00.000Z',
+  });
 
   const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
   assert.deepEqual(
     await backend.list({ project: '/Users/you/acme/project', title: 'Serra: deploy', since: '2026-12-04T18:00:00.000Z' }),
     ['s-newer', 's-older'],
   );
+  // With no rename yet, the session's Orca worktree name (or the worktree id's last segment) still finds the chat.
+  assert.deepEqual(
+    await backend.list({ project: '/Users/you/acme/project', title: 'Serra: crash recovery', since: '2026-12-04T18:00:00.000Z' }),
+    ['s-slug-workspace', 's-slug-worktree'],
+  );
+  // A title with no ASCII slug characters doesn't match unrelated generic `task` worktrees; invalid `since` returns [].
+  assert.deepEqual(
+    await backend.list({ project: '/Users/you/acme/project', title: '???', since: '2026-12-04T18:00:00.000Z' }),
+    [],
+  );
+  assert.deepEqual(
+    await backend.list({ project: '/Users/you/acme/project', title: 'Serra: deploy', since: 'not-a-date' }),
+    [],
+  );
   // Missing repo never throws
   assert.deepEqual(
     await backend.list({ project: '/Users/you/acme/unregistered', title: 'Serra: deploy', since: '2026-12-04T18:00:00.000Z' }),
     [],
   );
+});
+
+test('read and show get a 15s timeout, send 30s, and a start keeps its 180s launch budget', async () => {
+  const fake = createFakeOrcaCli();
+  const backend = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec: fake.exec });
+
+  assert.equal(ORCA_START_TIMEOUT_MS, 180_000);
+  assert.equal(ORCA_READ_TIMEOUT_MS, 15_000);
+  assert.equal(ORCA_SEND_TIMEOUT_MS, 30_000);
+
+  const threadId = await backend.start({
+    workspace: { kind: 'worktree', project: '/Users/you/acme/project', baseRef: 'origin/main', branch: 'serra/timeouts' },
+    title: 'Timeout test',
+    brief: 'Start',
+  });
+  await backend.read(threadId);
+  await backend.send(threadId, 'Follow-up');
+
+  const startCreate = fake.calls.find((call) => call.args[0] === 'worktree' && call.args[1] === 'create');
+  assert.equal(startCreate?.timeoutMs, ORCA_START_TIMEOUT_MS);
+  const show = fake.calls.find((call) => call.args[0] === 'agent' && call.args[1] === 'show');
+  const read = fake.calls.find((call) => call.args[0] === 'agent' && call.args[1] === 'read');
+  const send = fake.calls.find((call) => call.args[0] === 'agent' && call.args[1] === 'send');
+  assert.equal(show?.timeoutMs, ORCA_READ_TIMEOUT_MS);
+  assert.equal(read?.timeoutMs, ORCA_READ_TIMEOUT_MS);
+  assert.equal(send?.timeoutMs, ORCA_SEND_TIMEOUT_MS);
 });
 
 test('settle(), interrupt(), and check() meet backend contract', async () => {
