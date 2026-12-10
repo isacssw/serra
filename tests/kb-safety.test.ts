@@ -4,7 +4,7 @@
 // fixture (evals/fixture: an invented owner, Robin, and invented colleagues).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -1167,4 +1167,46 @@ test('a contributor is named even when a start was replayed, and the starter is 
   stampProposalsFolder(knowledgeDir, 'from-slack/C-1', start);
   addThreadSpeakers(knowledgeDir, 'from-slack/C-1', ['Priya'], start);
   assert.deepEqual(JSON.parse(readFileSync(join(knowledgeDir, 'proposals/from-slack/C-1/.from.json'), 'utf8')).others, ['Priya']);
+});
+
+test('a kernel thread gets its standing context again with every third follow-up, from a file outside the worktree', async (t) => {
+  const profileDir = fixture(t);
+  const profile = JSON.parse(readFileSync(join(profileDir, 'profile.json'), 'utf8')) as Record<string, unknown>;
+  writeFileSync(join(profileDir, 'profile.json'), JSON.stringify({ ...profile, knowledge: { pull: true, pullAboveChars: 0 } }));
+  const { createBot } = await import('../src/bot.ts');
+  const { loadConfig } = await import('../src/config.ts');
+  const { createStore } = await import('../src/state.ts');
+  const config = loadConfig({ profileDir, env: { SLACK_BOT_TOKEN: 'xoxb-t', SLACK_APP_TOKEN: 'xapp-t' } });
+  const knowledge = createKnowledge(config.knowledgeDir);
+  knowledge.seedApproved();
+  const started: string[] = []; const sent: string[] = [];
+  const { client } = createFakeSlack({ botUserId: 'UMOSS' });
+  const clock = fakeClock(); clocks.push(clock);
+  const quiet = (): void => {};
+  const store = createStore(config.statePath);
+  const bot = createBot({
+    config, ...slackChat(client, config, { botUserId: 'UMOSS', clock, receive: async () => '', loadKnowledge: (visibility) => knowledge.briefKnowledge(visibility) }), store, loadIndex: () => knowledge.loadIndex(),
+    loadKnowledge: (visibility) => knowledge.briefKnowledge(visibility), logger: { info: quiet, warn: quiet, error: quiet, debug: quiet },
+    t3: {
+      startThread: async (input: { brief: string }) => { started.push(input.brief); return `t3-${started.length}`; },
+      sendToThread: async (_id: string, message: string) => { sent.push(message); },
+      showThread: async (id: string) => ({ thread: { threadId: id, link: 'https://t3/x', status: 'idle', latestRunId: null, activeRunId: null, pendingRequestCount: 0 }, messages: [] }),
+    } as never,
+    questions: { listQuestions: async () => [], answerQuestion: async () => {} },
+    fetchBase: async () => {}, share: async (text) => text, reviewRequest: async (text) => ({ reply: text, postedFor: null }),
+    timing: { quietMs: 5, retryMs: 5 }, events: () => {}, clock,
+  });
+  await bot.handle({ channel: 'CTEAM', threadTs: '1.1', messageTs: '1.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+  assert.match(started[0]!, /kb search/, 'the brief carries the kernel');
+  for (const [index, text] of ['first', 'second', 'third', 'fourth'].entries()) {
+    await bot.handle({ channel: 'CTEAM', threadTs: '1.1', messageTs: `1.${index + 2}`, user: PRIYA, text: `<@UMOSS> ${text} follow-up`, direct: true });
+    await settle(60);
+  }
+  assert.equal(sent.length, 4);
+  assert.deepEqual(sent.map((message) => message.startsWith('Standing context for this thread, repeated by Serra.')), [false, false, true, false]);
+  assert.match(sent[2]!, /<request>\n[^]*how do I cut a release\?[^]*<\/request>[^]*## Limits[^]*<about-owner>[^]*Search them before you answer[^]*third follow-up$/);
+  const job = store.allJobs()[0]![1];
+  assert.ok(job.standing?.startsWith(join(profileDir, '.standing')), 'kept in the profile, never in a worktree');
+  assert.equal(statSync(job.standing!).mode & 0o777, 0o600);
+  assert.equal(job.followUps, 4);
 });

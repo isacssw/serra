@@ -1,8 +1,8 @@
 import { homedir } from 'node:os';
-import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fillBrief, needsOwner, NO_THREAD } from './brief.ts';
+import { fillBriefWithStanding, needsOwner, NO_THREAD } from './brief.ts';
 import { kindOf } from './chat/connection.ts';
 import type { Deliver, Delivery, Refused } from './chat/deliver.ts';
 import { freshStale, mayFollowOwner, refuseCopyPress, STALE_COPY_RETRY_MS, type StaleCopy } from './chat/mirrors.ts';
@@ -10,7 +10,7 @@ import { MAX_ATTACHMENTS, MessageGone, type Audience as Visibility, type ChatPor
 import { addThreadSpeakers, stampProposalsFolder, threadProposalsFolder } from './proposals.ts';
 import type { BriefKnowledge } from './knowledge.ts';
 import { revokedAt, type Heard } from './hearing.ts';
-import type { Config, MessageTrigger } from './config.ts';
+import { writeFileAtomic, type Config, type MessageTrigger } from './config.ts';
 import { audienceOf, createBatcher, followUpMessage, isPing, ownerNotice, speakerName, type Audience, type ThreadLine } from './conversation.ts';
 import { shareImages, type Upload } from './images.ts';
 import { meetingRequest } from './meeting-sources.ts';
@@ -20,7 +20,7 @@ import { createProfileReloader } from './profile-reload.ts';
 import { handleReviewRequest, type PostReview } from './review.ts';
 import { recordKnowledgeUse, takeKnowledgeUsed } from './knowledge-usage.ts';
 import { jobKey, type createStore } from './state.ts';
-import { worktreeRun, type AgentBackend, type QuestionRequest } from './agent/backend.ts';
+import { worktreeRun, type AgentBackend, type QuestionRequest, type RunKnowledge } from './agent/backend.ts';
 import { singleBackend, type AgentBackends } from './agent/pool.ts';
 import { attachedImages } from './agent/images.ts';
 import { createT3Backend } from './agent/t3.ts';
@@ -35,6 +35,8 @@ import { errorMessage, shortError } from './lib/errors.ts';
 
 /** A job nobody is waiting on is still checked this often, so runs the worker starts itself (a PR watch) get posted. */
 const IDLE_POLL_MS = 2 * 60_000;
+/** A kernel brief's standing context goes again with every third follow-up to an agent without a compaction hook. */
+const RESEND_EVERY = 3;
 /** A worker's reply that starts with this line has nothing for the chat: a background check-in, or a message that wasn't for the bot. */
 const QUIET = /^\s*\(quiet\)\s*(\n|$)/i;
 /** How long a thread must be silent before what was said goes to the worker, so quick messages become one turn. */
@@ -180,6 +182,25 @@ export const createBot = ({
 
   /** The backend a job runs on: the one it started on. */
   const agentOf = (job: Pick<Job, 'backend'>): AgentBackend => agents.get(job.backend ?? 't3');
+
+  /**
+   * A kernel brief's knowledge for its run: the snapshot it searches, and its standing context written to a file in
+   * the profile (never the worktree), for the compaction hook and the repeats. Undefined when the brief has no kernel.
+   */
+  const kernelRun = (key: string, knowledge: BriefKnowledge | null, standing: string | null): RunKnowledge | undefined => {
+    if (!knowledge || standing === null) return undefined;
+    const dir = join(config.profileDir, '.standing');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const standingFile = join(dir, `${createHash('sha256').update(key).digest('hex').slice(0, 16)}.md`);
+    writeFileAtomic(standingFile, `${standing}\n`, { mode: 0o600 });
+    return { notesDir: knowledge.readDir, standingFile };
+  };
+
+  /** The standing context to send before this follow-up: every `RESEND_EVERY`th one, to an agent without the hook. */
+  const repeatStanding = (job: Job, sent: number): string | null => {
+    if (!job.standing || agentOf(job).compactionHook || sent % RESEND_EVERY !== 0) return null;
+    try { return readFileSync(job.standing, 'utf8').trim(); } catch { return null; }
+  };
   /** A job's questions: none on a backend that has no way to show them. */
   const questionsOf = (job: Pick<Job, 'backend'>) => agentOf(job).questions ?? { list: async (): Promise<QuestionRequest[]> => [], answer: async (): Promise<void> => {} };
 
@@ -399,14 +420,14 @@ export const createBot = ({
         logger.warn(`Could not record where ${msg.channel}:${msg.threadTs}'s proposals come from: ${errorMessage(error)}`);
       }
     }
+    const { brief, standing } = fillBriefWithStanding(config, knowledge ?? loadIndex(), { request, requester, permalink: permalink ?? 'link unavailable', thread,
+      ...(proposalsFolder ? { proposalsFolder } : {}),
+      ...(trigger ? { triggerInstructions: trigger.instructions } : {}) });
     const input = jobThreadInput(config, {
       // The branch and title come from what the person wrote, not the request with its attachment notes.
-      summary,
-      brief: fillBrief(config, knowledge ?? loadIndex(), { request, requester, permalink: permalink ?? 'link unavailable', thread,
-        ...(proposalsFolder ? { proposalsFolder } : {}),
-        ...(trigger ? { triggerInstructions: trigger.instructions } : {}) }),
-      now: new Date(now()),
+      summary, brief, now: new Date(now()),
     });
+    const kernel = kernelRun(jobKey(msg.channel, msg.threadTs), knowledge, standing);
     // A replay of a held request whose start was cut off: its thread may exist already (INTAKE-010).
     const earlier = msg.attemptedAt
       ? await earlierThread(input.title, msg.attemptedAt, permalink ?? undefined).catch((error: unknown) => {
@@ -416,7 +437,7 @@ export const createBot = ({
       : null;
     if (earlier) logger.info(`Carrying on in T3 thread ${earlier}, started for ${msg.channel}:${msg.threadTs} before a restart.`);
     const agent = agents.current();
-    const threadId = earlier ?? await agent.start(worktreeRun(input));
+    const threadId = earlier ?? await agent.start({ ...worktreeRun(input), ...(kernel ? { knowledge: kernel } : {}) });
     await warnImages(agent, msg.channel, msg.threadTs, request);
 
     putJob(jobKey(msg.channel, msg.threadTs), {
@@ -434,6 +455,7 @@ export const createBot = ({
       phase: { state: 'following' },
       ownerFollows: isOwner(msg.user),
       ...(knowledge ? { visibility, knowledgeRead: knowledge.read, knowledgeDir: knowledge.readDir, request: summary.replace(/\s+/g, ' ').trim().slice(0, 300) } : {}),
+      ...(kernel ? { standing: kernel.standingFile, followUps: 0 } : {}),
       branch: input.branch,
       createdAt: new Date(now()).toISOString(),
       lastActivityAt: new Date(now()).toISOString(),
@@ -1148,14 +1170,12 @@ export const createBot = ({
     const earlier = job.branch
       ? `\n\nEarlier work in this thread is on the branch \`${job.branch}\`, which this worktree starts from. Carry on from it, and keep using its PR if it has one.`
       : `\n\nThis thread started before Serra recorded branches, so earlier work may be on a branch this worktree doesn't start from: look for it with \`git branch --list '${config.id}/*'\` and its PR with \`gh pr list --author @me\`, and carry on from there.`;
-    const input = jobThreadInput(config, {
-      summary: 'continued with updated knowledge',
-      brief: fillBrief(config, knowledge, { proposalsFolder: threadProposalsFolder(job.channel, job.threadTs), request: `${followUpMessage(lines)}${earlier}\n\nThe thread's earlier messages from ${config.name} are left out here, because some knowledge they used is no longer available.`, requester: 'People in the thread', permalink: 'link unavailable', thread }),
-      now: new Date(now()),
-    });
+    const { brief, standing } = fillBriefWithStanding(config, knowledge, { proposalsFolder: threadProposalsFolder(job.channel, job.threadTs), request: `${followUpMessage(lines)}${earlier}\n\nThe thread's earlier messages from ${config.name} are left out here, because some knowledge they used is no longer available.`, requester: 'People in the thread', permalink: 'link unavailable', thread });
+    const input = jobThreadInput(config, { summary: 'continued with updated knowledge', brief, now: new Date(now()) });
+    const kernel = kernelRun(key, knowledge, standing);
     const agent = agentOf(job);
-    const threadId = await agent.start(worktreeRun({ ...input, ...(job.branch ? { baseRef: job.branch } : {}) }));
-    updateJob(key, () => ({ threadId, visibility, knowledgeRead: knowledge.read, knowledgeDir: knowledge.readDir, branch: input.branch, lastPostedRunId: null, nextTurnWaits: lines.some((line) => line.audience === 'bot'), delivering: undefined, phase: { state: 'following' } }));
+    const threadId = await agent.start({ ...worktreeRun({ ...input, ...(job.branch ? { baseRef: job.branch } : {}) }), ...(kernel ? { knowledge: kernel } : {}) });
+    updateJob(key, () => ({ threadId, visibility, knowledgeRead: knowledge.read, knowledgeDir: knowledge.readDir, branch: input.branch, standing: kernel?.standingFile, followUps: kernel ? 0 : undefined, lastPostedRunId: null, nextTurnWaits: lines.some((line) => line.audience === 'bot'), delivering: undefined, phase: { state: 'following' } }));
     await notify(job.channel, job.threadTs, { kind: 'fresh-session' });
     logger.info(`${folderGone ? 'The knowledge folder this thread read was cleaned up' : `Knowledge this thread used was taken back (${revoked.length} page(s))`}; continued ${key} in a fresh ${agent.label} thread ${threadId}`);
     events('knowledge_revoked', { key, t3ThreadId: threadId });
@@ -1180,8 +1200,11 @@ export const createBot = ({
       const loadingRequested = lines.some((line) => line.audience === 'bot');
       if (loadingRequested) await setLoading(job.channel, job.threadTs, true);
       if (!(await restartIfRevoked(key, job, lines))) {
+        const sent = (job.followUps ?? 0) + 1;
+        const standing = repeatStanding(job, sent);
         const message = followUpMessage(lines);
-        await agentOf(job).send(job.threadId, message);
+        await agentOf(job).send(job.threadId, standing ? `${standing}\n\n${message}` : message);
+        if (job.standing) updateJob(key, () => ({ followUps: sent }));
         await warnImages(agentOf(job), job.channel, job.threadTs, message);
       }
       // The reply just posted took every 👀 with it. These messages are only now with the worker, so they get theirs back.

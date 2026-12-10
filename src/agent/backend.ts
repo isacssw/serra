@@ -40,7 +40,14 @@ export interface StartRun {
   model?: string;
   /** Read-only: any tool that needs approval is refused and the run stops to say so. Serra can stop it. */
   readOnly?: boolean;
+  /**
+   * A kernel brief's knowledge (docs/knowledge-search.md): the snapshot it searches, served as a read-only notes
+   * MCP server where the backend can add one, and the standing context file a compaction hook prints, where it can.
+   */
+  knowledge?: RunKnowledge;
 }
+
+export interface RunKnowledge { notesDir: string; standingFile: string }
 
 /** A run's thread as Serra follows it. The same shape `t3 thread show --json` has, so T3 maps onto it directly. */
 interface RunThread {
@@ -134,6 +141,11 @@ export interface AgentBackend {
   images?: () => Promise<boolean>;
   /** Whether `threadId` (or, without one, any thread) has a turn going, a question waiting or messages queued. Absent: never. */
   busy?: (threadId?: string) => boolean;
+  /**
+   * Whether a run started with `knowledge` gets its standing context back after the agent compacts its history (a
+   * Claude Code `SessionStart` hook). Absent or false: Serra repeats it every few follow-ups instead.
+   */
+  compactionHook?: boolean;
   /** Lets go of whatever the backend holds open (a session, an agent process). Never throws. */
   close: () => Promise<void>;
 }

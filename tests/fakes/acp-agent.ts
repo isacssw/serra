@@ -8,6 +8,8 @@
 // `answer` field titled with the question). `session/load` reopens a session (writes
 // `load-<id>`). Images a prompt carries are written to `images-<n>` (their MIME types); `IMAGE_OUT` sends a PNG back.
 // `STREAM` sends part of the reply and starts a tool before the turn's text is known; the tool fails when it ends.
+// `TOOLNAME:<name>` with `ASK` names the tool in `_meta.claudeCode.toolName`, `OWN` in it the session's last server. Each session's `mcpServers` and `_meta` are
+// written to `params-<id>` (`load-params-<id>` on a load).
 // `OPTS:<kind>,<kind>` sets the permission choices `ASK` offers (default: allow_once and reject_once).
 // FAKE_ACP_NO_IMAGES: the agent says it takes no images. FAKE_ACP_MODES=none: it has no modes, like eve.
 // FAKE_ACP_NO_SET_MODE: it refuses every mode switch. FAKE_ACP_NO_LOAD: it can't reopen a session, like eve. `DROP`
@@ -55,16 +57,22 @@ const waitFor = async (file: string, sessionId: string): Promise<string | null> 
   }
 };
 
+/** Each session's last MCP server's name, for `TOOLNAME:mcp__OWN__…`. */
+const ownServer = new Map<string, string>();
+
 const app = acp.agent({ name: 'fake-acp' })
   .onRequest(acp.methods.agent.initialize, () => ({ protocolVersion: acp.PROTOCOL_VERSION, ...(process.env.FAKE_ACP_VERSION ? { agentInfo: { name: 'eve', version: process.env.FAKE_ACP_VERSION } } : {}), agentCapabilities: { loadSession: !process.env.FAKE_ACP_NO_LOAD, promptCapabilities: { image: !process.env.FAKE_ACP_NO_IMAGES } } }))
   .onRequest(acp.methods.agent.session.new, ({ params }) => {
     const session = next('session');
     put(join(dir, `session-${session}`), params.cwd);
+    put(join(dir, `params-session-${session}`), JSON.stringify({ mcpServers: params.mcpServers, _meta: params._meta ?? null }));
     put(join(dir, `process-cwd-${session}`), process.cwd());
+    ownServer.set(`session-${session}`, params.mcpServers.at(-1)?.name ?? '');
     return { sessionId: `session-${session}`, modes: modes() };
   })
   .onRequest(acp.methods.agent.session.load, ({ params }) => {
     put(join(dir, `load-${params.sessionId}`), params.cwd);
+    put(join(dir, `load-params-${params.sessionId}`), JSON.stringify({ mcpServers: params.mcpServers, _meta: params._meta ?? null }));
     return { modes: modes() };
   })
   .onRequest(acp.methods.agent.session.setMode, ({ params }) => {
@@ -98,7 +106,12 @@ const app = acp.agent({ name: 'fake-acp' })
       const kinds = (/OPTS:([\w,]+)/.exec(text)?.[1] ?? 'allow_once,reject_once').split(',') as acp.PermissionOptionKind[];
       const asking = client.request(acp.methods.client.session.requestPermission, {
         sessionId: params.sessionId,
-        toolCall: { toolCallId: `ask-${turn}`, title: ask === 'restart' ? 'restart_service' : `a ${ask} tool`, kind: (ask === 'restart' ? 'other' : ask) as acp.ToolKind },
+        toolCall: {
+          toolCallId: `ask-${turn}`, title: ask === 'restart' ? 'restart_service' : `a ${ask} tool`, kind: (ask === 'restart' ? 'other' : ask) as acp.ToolKind,
+          // TOOLNAME:<name> names the tool as Claude Code's adapter does, like `mcp__serra_notes_<id>__kb_search`.
+          ...(/TOOLNAME:(\w+)/.test(text)
+            ? { _meta: { claudeCode: { toolName: /TOOLNAME:(\w+)/.exec(text)![1]!.replace('OWN', ownServer.get(params.sessionId) ?? '') } } } : {}),
+        },
         options: kinds.map((kind): acp.PermissionOption => ({ optionId: ids[kind] ?? kind, name: kind, kind })),
       });
       if (text.includes('DROP')) {
