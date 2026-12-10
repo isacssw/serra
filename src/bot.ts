@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
-import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fillBriefWithStanding, needsOwner, NO_THREAD } from './brief.ts';
 import { kindOf } from './chat/connection.ts';
@@ -10,7 +10,7 @@ import { MAX_ATTACHMENTS, MessageGone, type Audience as Visibility, type ChatPor
 import { addThreadSpeakers, stampProposalsFolder, threadProposalsFolder } from './proposals.ts';
 import type { BriefKnowledge } from './knowledge.ts';
 import { revokedAt, type Heard } from './hearing.ts';
-import { writeFileAtomic, type Config, type MessageTrigger } from './config.ts';
+import type { Config, MessageTrigger } from './config.ts';
 import { audienceOf, createBatcher, followUpMessage, isPing, ownerNotice, speakerName, type Audience, type ThreadLine } from './conversation.ts';
 import { shareImages, type Upload } from './images.ts';
 import { meetingRequest } from './meeting-sources.ts';
@@ -19,6 +19,7 @@ import { localLinksToText } from './links.ts';
 import { createProfileReloader } from './profile-reload.ts';
 import { handleReviewRequest, type PostReview } from './review.ts';
 import { recordKnowledgeUse, takeKnowledgeUsed } from './knowledge-usage.ts';
+import { pruneStanding, writeStanding } from './standing.ts';
 import { jobKey, type createStore } from './state.ts';
 import { worktreeRun, type AgentBackend, type QuestionRequest, type RunKnowledge } from './agent/backend.ts';
 import { singleBackend, type AgentBackends } from './agent/pool.ts';
@@ -189,11 +190,21 @@ export const createBot = ({
    */
   const kernelRun = (key: string, knowledge: BriefKnowledge | null, standing: string | null): RunKnowledge | undefined => {
     if (!knowledge || standing === null) return undefined;
-    const dir = join(config.profileDir, '.standing');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const standingFile = join(dir, `${createHash('sha256').update(key).digest('hex').slice(0, 16)}.md`);
-    writeFileAtomic(standingFile, `${standing}\n`, { mode: 0o600 });
+    const standingFile = writeStanding(config.profileDir, key, standing);
+    // A new brief is also when old snapshots are cleaned up, which can leave other threads' files unused.
+    tidyStanding();
     return { notesDir: knowledge.readDir, standingFile };
+  };
+
+  /** Removes the standing files no thread can use any more. Never with `knowledge.pull` off. */
+  const tidyStanding = (): void => {
+    if (!config.profile?.knowledge?.pull) return;
+    try {
+      const removed = pruneStanding(config.profileDir, allJobs());
+      if (removed.length) logger.info(`Removed ${removed.length} standing-context file(s) no thread can use any more.`);
+    } catch (error: unknown) {
+      logger.warn(`Could not tidy the standing-context files: ${errorMessage(error)}`);
+    }
   };
 
   /** The standing context to send before this follow-up: every `RESEND_EVERY`th one, to an agent without the hook. */
@@ -1140,10 +1151,11 @@ export const createBot = ({
   const restartIfRevoked = async (key: string, job: Job, lines: HeardLine[]): Promise<boolean> => {
     if (!loadKnowledge) return false;
     const { visibility, knowledge, revoked, unknown } = await revocation(job);
-    // Not knowing who sees the thread is no reason to restart: what's said to the worker isn't posted anywhere.
-    if (unknown) return false;
     // A snapshot folder cleaned up after a long pause leaves the worker nothing to open: that thread starts fresh too.
     const folderGone = job.knowledgeDir !== undefined && !existsSync(job.knowledgeDir);
+    // Not knowing who sees the thread is no reason to restart: what's said to the worker isn't posted anywhere. Unless
+    // its standing context was tidied away with the snapshot: the old session would carry on without its rules.
+    if (unknown && !(folderGone && job.standing !== undefined && !existsSync(job.standing))) return false;
     if (revoked.length === 0 && !folderGone) {
       // A thread from before Serra recorded what its worker read keeps no record: today's pages aren't what it read.
       if (!job.visibility) updateJob(key, () => ({ visibility }));
@@ -1418,6 +1430,7 @@ export const createBot = ({
         if (job) await noticeOrcaDown(key, job, error);
       }
     }
+    tidyStanding();
   };
 
   /** Whether a plain channel message belongs to a thread the bot owns. */
