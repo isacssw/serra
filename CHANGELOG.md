@@ -4,6 +4,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- **Large knowledge bases (off by default):** with `"knowledge": { "pull": true }` in `profile.json`, once the knowledge index a reply's audience may see passes 8,700 characters (about 60 pages), a job's brief carries a small kernel instead of the whole index: About me and the off-limits rules, the notes closest to the request, and any rules that disagree. The worker searches the rest with `pnpm bot kb search`. Smaller knowledge bases keep the whole index. It halves the cost at 520 pages, but the held-out check could not rule out a small drop in answers, so it stays off until you turn it on. See `docs/knowledge-search.md`.
 - **Knowledge search for workers:** `pnpm bot kb search|read <snapshot> …` searches a worker's knowledge snapshot with SQLite FTS5 (stemmed words, page names and descriptions weighted, the best section of up to 8 pages, each with its dates and index marks), and `pnpm bot kb mcp <snapshot>` serves the same as a read-only `notes` MCP server with `kb_search` and `kb_read`. Nothing uses it yet; the next change lets large knowledge bases use it instead of sending the whole index.
 
 ## 0.1.0-alpha.13 (2026-12-09)

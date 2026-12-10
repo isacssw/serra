@@ -69,9 +69,14 @@ Optional fields:
   "t3Bin": "/absolute/path/to/t3",
   "serviceLabel": "dev.serra.friday",
   "branchPattern": "{id}/{slug}-{stamp}",
-  "updates": { "source": "/absolute/path/to/serra", "ref": "origin/main" }
+  "updates": { "source": "/absolute/path/to/serra", "ref": "origin/main" },
+  "knowledge": { "pull": true, "pullAboveChars": 8700 }
 }
 ```
+
+`knowledge` lets a brief carry a small kernel and the worker search, instead of carrying the whole knowledge index. It
+is off unless `pull` is `true`; then it applies when the index the reply's audience may see is longer than
+`pullAboveChars` characters (8,700 by default, about 60 pages). See [Large knowledge bases](knowledge-search.md).
 
 `updates` turns on developer mode for Updates, for working on Serra itself. `source` is a git checkout of the Serra repository and `ref` the branch to follow in it (`origin/main` by default). Updates then counts the commits on `ref` the running bot lacks, and **Fetch commits** fetches that branch from its remote first; **Build from checkout** copies the checkout as it is (keep it on `ref` and run `git pull` there). Without `updates`, the app updates from GitHub Releases and the bot follows the app's version on its own (see [app updates](app/install.md#updates)). Set it in the app under Settings › Worker › Developer: update from a checkout. It applies at once; the daemon doesn't read it.
 

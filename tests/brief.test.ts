@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, execSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -8,11 +9,11 @@ import { registerHandlers, type IpcRegistrar } from '../app/main/router.ts';
 import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import {
-  BRIEF_PLACEHOLDERS, briefProblems, createBriefService, fillBrief, fillBriefText, NO_THREAD, REQUIRED_PLACEHOLDERS,
+  BRIEF_PLACEHOLDERS, briefProblems, createBriefService, fillBrief, fillBriefText, kbRunner, NO_THREAD, REQUIRED_PLACEHOLDERS,
   sampleBriefInput,
 } from '../src/brief.ts';
 import { DOCUMENTS, emptyDraft, isDirty, loadedDraft, proposedLabel, replacesLine } from '../app/renderer/screens/brief.logic.ts';
-import { codeRoot, loadConfig } from '../src/config.ts';
+import { codeRoot, loadConfig, validateProfile } from '../src/config.ts';
 import { createKnowledge } from '../src/knowledge.ts';
 import { createHandlers, type AppContext } from './fakes/app-context.ts';
 
@@ -235,4 +236,107 @@ test('the Brief screen shows each waiting proposal by date and title, names the 
   draft = loadedDraft(await bridge.brief.read('policy'));
   assert.equal(isDirty(draft), false);
   assert.equal(readFileSync(join(directory, 'policy.md'), 'utf8'), '# Owner policy\n\nOpen ready PRs.\n');
+});
+
+// --- large knowledge bases ---------------------------------------------------------------------------------------
+
+/** The profile with `count` team pages in its index, and its knowledge settings. */
+const grownProfile = (t: TestContext, count: number, knowledge: Record<string, unknown> = { pull: true }): string => {
+  const directory = tempProfile(t);
+  const profile = JSON.parse(readFileSync(join(directory, 'profile.json'), 'utf8')) as Record<string, unknown>;
+  writeFileSync(join(directory, 'profile.json'), JSON.stringify({ ...profile, knowledge }, null, 2));
+  const header = (description: string) => `---\ntype: workflow\ndescription: ${description}\naudience: team\nwritten: 2026-11-02\nverified: ${new Date().toISOString().slice(0, 10)}\nsources:\n  - notes\n---\n`;
+  const rows: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    mkdirSync(join(directory, 'knowledge/teams'), { recursive: true });
+    writeFileSync(join(directory, `knowledge/teams/area-${i}.md`), `${header(`How area ${i} ships changes`)}# Area ${i}\n\n- Area ${i} deploys on weekdays after review ${i}.\n`);
+    rows.push(`| Work on area ${i} or its deploys and reviews | \`teams/area-${i}.md\` | How area ${i} ships changes |`);
+  }
+  mkdirSync(join(directory, 'knowledge/workflows'), { recursive: true });
+  writeFileSync(join(directory, 'knowledge/workflows/release.md'), `${header('How releases go out')}# Releases\n\n- Release trains leave on Tuesday, never Thursday.\n`);
+  rows.push('| Releasing | `workflows/release.md` | How releases go out |');
+  writeFileSync(join(directory, 'knowledge/index.md'), `${readFileSync(join(directory, 'knowledge/index.md'), 'utf8').trimEnd()}\n${rows.join('\n')}\n`);
+  return directory;
+};
+
+const workerBrief = (directory: string, request: string, template?: string): { brief: string; readDir: string } => {
+  const config = loadConfig({ profileDir: directory, env: {} });
+  const knowledge = createKnowledge(config.knowledgeDir).briefKnowledge('owner');
+  const input = { request, requester: 'Alex', permalink: 'link', thread: NO_THREAD };
+  return { brief: template ? fillBriefText(template, config, knowledge, input) : fillBrief(config, knowledge, input), readDir: knowledge.readDir };
+};
+
+test('a small index still goes into the brief whole', (t) => {
+  const { brief } = workerBrief(grownProfile(t, 5), 'When do release trains leave?');
+  assert.match(brief, /This is the index\. Open a page only when its row matches/);
+  assert.match(brief, /`teams\/area-3\.md`/);
+  assert.doesNotMatch(brief, /kb search/);
+});
+
+test('past the size gate the brief carries a kernel, and the search it names works', (t) => {
+  const { brief, readDir } = workerBrief(grownProfile(t, 120), 'When do release trains leave?');
+  assert.doesNotMatch(brief, /`teams\/area-3\.md`/, 'the index rows stay out');
+  assert.doesNotMatch(brief, /This is the index\./);
+  // The closest notes come with the brief, and the standing sections stay.
+  assert.match(brief, /These notes look closest to this request[^]*\[workflows\/release\.md\] How releases go out[^]*Tuesday, never Thursday/);
+  assert.match(brief, /<about-owner>/);
+  assert.match(brief, /## Limits/);
+  // The worker is told the exact commands, and they run as written.
+  const search = /run `([^`]+) <words>`/.exec(brief)?.[1];
+  const read = /open a whole page with `([^`]+) <page>`/.exec(brief)?.[1];
+  assert.ok(search?.includes(readDir) && read, 'the commands name the snapshot');
+  const found = execSync(`${search} area 17 deploys`, { encoding: 'utf8' });
+  assert.match(found, /^\[teams\/area-17\.md\]/);
+  assert.match(execSync(`${read} teams/area-17.md`, { encoding: 'utf8' }), /after review 17/);
+});
+
+test('in the packaged app the search runs the app as Node, from the release copy beside the app folder', (t) => {
+  const resources = mkdtempSync(join(tmpdir(), 'serra-resources-'));
+  t.after(() => rmSync(resources, { recursive: true, force: true }));
+  mkdirSync(join(resources, 'app'));
+  symlinkSync(codeRoot, join(resources, 'release-source'));
+  const runner = kbRunner(join(resources, 'app'), true, undefined)!;
+  assert.equal(runner.script, join(resources, 'release-source/src/manage.ts'));
+  assert.deepEqual(runner.env, { ELECTRON_RUN_AS_NODE: '1' });
+  const { readDir } = workerBrief(grownProfile(t, 120), 'When do release trains leave?');
+  const found = execFileSync(runner.node, [runner.script, 'kb', 'search', readDir, 'area 17 deploys'], { encoding: 'utf8', env: { ...process.env, ...runner.env } });
+  assert.match(found, /^\[teams\/area-17\.md\]/);
+  assert.deepEqual(kbRunner(codeRoot, false, undefined), { node: process.execPath, script: join(codeRoot, 'src/manage.ts'), env: {} });
+  assert.equal(kbRunner(join(resources, 'app'), true, '/Users/you/Serra.AppImage'), null, 'an AppImage is mounted only while it runs');
+  assert.deepEqual(kbRunner(codeRoot, false, '/Users/you/Serra.AppImage')?.script, join(codeRoot, 'src/manage.ts'), 'a bot under Node is no AppImage');
+});
+
+test('a brief that tells a teammate not to open pages keeps the index instead of the kernel', (t) => {
+  const directory = grownProfile(t, 120);
+  const config = loadConfig({ profileDir: directory, env: {} });
+  const knowledge = createKnowledge(config.knowledgeDir);
+  // An approved copy without its index (nothing approved to read from), and a page changed since.
+  knowledge.seedApproved();
+  rmSync(join(directory, '.knowledge-approved/index.md'));
+  writeFileSync(join(directory, 'knowledge/teams/area-3.md'), `${readFileSync(join(directory, 'knowledge/teams/area-3.md'), 'utf8')}- Changed by hand.\n`);
+  const input = { request: 'When do release trains leave?', requester: 'Alex', permalink: 'link', thread: NO_THREAD };
+  const team = fillBrief(config, knowledge.briefKnowledge('team'), input);
+  assert.match(team, /Don't open pages to answer this/);
+  assert.doesNotMatch(team, /kb search|Search them before you answer/);
+  assert.match(team, /`teams\/area-3\.md`/, 'the index stays, so the worker still has what the brief says');
+});
+
+test('the gate and the switch are profile settings', (t) => {
+  assert.doesNotMatch(workerBrief(grownProfile(t, 120, { pull: false }), 'When do release trains leave?').brief, /kb search/);
+  assert.match(workerBrief(grownProfile(t, 5, { pull: true, pullAboveChars: 100 }), 'When do release trains leave?').brief, /kb search/);
+  assert.doesNotMatch(workerBrief(grownProfile(t, 120, { pull: true, pullAboveChars: 1_000_000 }), 'When do release trains leave?').brief, /kb search/);
+  assert.doesNotMatch(workerBrief(grownProfile(t, 120, {}), 'When do release trains leave?').brief, /kb search/, 'off unless the profile turns it on');
+});
+
+test('a brief without the index line gets the search rule above the kernel', (t) => {
+  const template = TEMPLATE.replace(/This is the index\. Open a page only when its row matches what you are doing, and only pages listed here\./, 'Pages:');
+  const { brief } = workerBrief(grownProfile(t, 120), 'When do release trains leave?', template);
+  assert.match(brief, /Pages:\n\n<knowledge-index>\nSearch them before you answer anything about Alex/);
+});
+
+test('a profile refuses knowledge settings that are not a switch and a size', () => {
+  const base = JSON.parse(JSON.stringify({ version: 1, bot: { id: 'friday', name: 'Friday' }, owner: { name: 'Alex', slackUserId: 'U0123456789', githubLogin: 'alex' }, project: { path: '/Users/you/project', remote: 'origin', baseRef: 'origin/main', githubRepo: 'acme/project' }, allowedUsers: [] })) as Record<string, unknown>;
+  assert.throws(() => validateProfile({ ...base, knowledge: { pull: 'yes' } }), /knowledge\.pull/);
+  assert.throws(() => validateProfile({ ...base, knowledge: { pullAboveChars: -1 } }), /pullAboveChars/);
+  assert.doesNotThrow(() => validateProfile({ ...base, knowledge: { pull: true, pullAboveChars: 8700 } }));
 });

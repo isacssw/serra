@@ -48,6 +48,7 @@ const fullProfile = (): Required<Profile> => ({
   branchPattern: '{id}/{slug}-{stamp}',
   updates: { source: '/Users/you/git/serra', ref: 'origin/main' },
   channels: { telegram: { bot: { id: '1111111', username: 'friday_serra_bot' }, ownerId: '2222222' } },
+  knowledge: { pull: true, pullAboveChars: 8700 },
 });
 
 const forms: SectionForm[] = [botForm, ownerForm, reviewForm, serviceLabelForm, projectForm, workerForm, branchPatternForm, t3BinForm, updatesForm] as SectionForm[];

@@ -49,6 +49,7 @@ export const sectionTitles: Record<ProfileSection, string> = {
   branchPattern: 'Task branches',
   updates: 'Developer: update from a checkout',
   channels: 'Channels',
+  knowledge: 'Large knowledge bases',
 };
 
 // ---------------------------------------------------------------------------------------------------------------

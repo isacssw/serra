@@ -8,7 +8,7 @@ import { createMeetingStore } from './meeting-store.ts';
 import { AUDIENCES, compileAboutMe, filterIndex, mayUse, pageAudience, type AboutMe, type Audience, type Visibility } from './owner-model.ts';
 import type { KnowledgePage, Profile } from './contracts.ts';
 import { dismissedPairs } from './knowledge-dismissals.ts';
-import { AREA_LABELS, assessKnowledge, markIndexRows, pageArea, pageCards, type PageCard } from './knowledge-health.ts';
+import { AREA_LABELS, assessKnowledge, DISAGREE_HEADING, markIndexRows, pageArea, pageCards, type PageCard } from './knowledge-health.ts';
 import {
   ARCHIVE_DIR, DATE, daysSince, frontmatter, INDEX_MAX_LINES, lineCount, normalizePageText, NOT_PAGES, pageBadge, pageProblems, PROPOSALS_DIR,
   isOfflimits, offlimitsBudgetProblem, pageBody, saveProblems, saveRefusal, setHeaderField, STALE_DAYS,
@@ -65,6 +65,10 @@ export const knowledgePagePath = (root: string, relativePath: string, what: stri
 /** The knowledge a brief carries for one reply. */
 export interface BriefKnowledge {
   index: string;
+  /** What the index says after its rows (rules that disagree, files waiting for review): kept when the rows are left out. */
+  cautions?: string;
+  /** False when the brief tells the worker not to open pages (unapproved changes and no approved copy): no kernel then. */
+  mayOpenPages?: boolean;
   aboutMe: AboutMe;
   visibility: Visibility;
   /** Every page this brief let the worker use or open, so a later restriction can be noticed. */
@@ -222,14 +226,20 @@ export const createKnowledge = (knowledgeDir: string, { backupDir }: KnowledgeOp
     // Only pages this reply may use are compared, so a note never quotes a page the audience may not hear.
     const mayRead = pages.filter(({ path }) => mayUse(audiences.get(path)!, visibility));
     let index = markIndexRows(filterIndex(indexText.trim(), (page) => (audiences.has(page) ? { audience: audiences.get(page)!, description: descriptions.get(page) ?? '' } : null), visibility), mayRead, now, { dismissed: dismissedPairs(dirname(root)) });
+    const detailAt = index.indexOf(`\n\n${DISAGREE_HEADING}`);
+    let cautions = detailAt === -1 ? '' : index.slice(detailAt);
+    const indexBefore = index.length;
     // Every worker reads a snapshot of approved pages, so an edit waiting for review needs no note for teammates. The
     // owner hears which files are waiting. Before the approved copy exists, nobody opens pages.
     if (drifted && visibility === 'owner') {
       index += `\n\nSome knowledge files changed outside Serra and the owner hasn't approved them yet (unreviewed changes): ${[...changed, ...removed].map((path) => `\`${path}\``).join(', ')}. `
         + `The folder you read has the approved versions; don't use any other copy.`;
-    } else if (drifted && !fromApproved) {
+    }
+    const mayOpenPages = !(drifted && !fromApproved && visibility !== 'owner');
+    if (!mayOpenPages) {
       index += `\n\nSome knowledge files changed and the owner hasn't approved them yet. Don't open pages to answer this: use only what this brief says.`;
     }
+    cautions += index.slice(indexBefore);
     const usable = [...audiences].filter(([, audience]) => mayUse(audience, visibility)).map(([path]) => path).sort();
     // Every worker reads a snapshot folder named after its contents, which never changes: a page approved or shared
     // after a thread started never appears in that thread's folder. Anyone but the owner gets only the pages they may
@@ -238,7 +248,7 @@ export const createKnowledge = (knowledgeDir: string, { backupDir }: KnowledgeOp
     const files = new Map([['index.md', `${index}\n`], ...usable.map((path) => [path, texts.get(path)!] as const)]);
     const readable = Object.fromEntries(usable.map((path) => [path, audiences.get(path)!]));
     const cards = pageCards(index, pages.filter(({ path }) => usable.includes(path)));
-    return { index, aboutMe, visibility, pages: usable, read: readable, readDir: snapshot(audienceDir(root, visibility), files, now), cards };
+    return { index, cautions: cautions.trim(), mayOpenPages, aboutMe, visibility, pages: usable, read: readable, readDir: snapshot(audienceDir(root, visibility), files, now), cards };
   };
 
   /**
