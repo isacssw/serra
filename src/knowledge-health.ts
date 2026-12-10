@@ -855,7 +855,7 @@ export interface PageCard { path: string; when: string; description: string; hea
  * The page an index row opens: the cell that is only a backticked path. A note added to another cell (one that quotes
  * another page) doesn't count. Null for headings, notes and rows that open no page or several.
  */
-const rowPage = (line: string): string | null => {
+export const rowPage = (line: string): string | null => {
   if (!line.trim().startsWith('|')) return null;
   const pages = line.split(/(?<!\\)\|/).map((cell) => /^\s*`([^`\s]+\.md)`\s*$/.exec(cell)?.[1]).filter((path): path is string => path !== undefined);
   return pages.length === 1 ? pages[0]! : null;
@@ -1008,8 +1008,8 @@ export const markIndexRows = (index: string, files: KnowledgeFile[], now: Date, 
   const add = (path: string, note: string): void => { notes.set(path, [...(notes.get(path) ?? []), note]); };
   for (const { path, text } of files) {
     const verified = frontmatter(text)?.get('verified')?.trim() ?? '';
-    if (!DATE.test(verified)) add(path, 'draft: not confirmed');
-    else if (daysSince(verified, now) > STALE_DAYS) add(path, `confirmed ${verified}; may be out of date`);
+    if (!DATE.test(verified)) add(path, DRAFT_MARK);
+    else if (daysSince(verified, now) > STALE_DAYS) add(path, staleMark(verified));
   }
   // Two current rules that disagree: the worker is told which, so it says which it followed instead of picking one silently.
   const pages = describePages(files, index, now);
@@ -1023,7 +1023,7 @@ export const markIndexRows = (index: string, files: KnowledgeFile[], now: Date, 
   const ended = endedRules(facts, confirmed).filter((pair) => !said.has([pair.a.text, pair.b.text].sort().join('\n')));
   // Each conflicted row gets a short mark; the two rules and what to do are said once, below the index.
   const listed = [...conflicts, ...ended].slice(0, 16);
-  for (const pair of listed) for (const path of new Set([pair.a.page, pair.b.page])) add(path, 'two rules disagree: see below');
+  for (const pair of listed) for (const path of new Set([pair.a.page, pair.b.page])) add(path, DISAGREE_MARK);
   const where = (page: string): string => `\`${page}\`, confirmed ${confirmed.get(page) || 'never'}`;
   const detail = listed.length === 0 ? '' : [
     '', '', 'Rules that disagree. Follow the current one and say the other is out of date; ask the owner only where it says Serra can\'t tell.',
@@ -1046,6 +1046,14 @@ export const markIndexRows = (index: string, files: KnowledgeFile[], now: Date, 
     return end.endsWith('|') ? `${end.slice(0, -1).trimEnd()} (${note}) |` : `${end} (${note})`;
   }).join('\n') + detail;
 };
+
+const DRAFT_MARK = 'draft: not confirmed';
+const staleMark = (verified: string): string => `confirmed ${verified}; may be out of date`;
+const DISAGREE_MARK = 'two rules disagree: see below';
+const ROW_MARKS = new RegExp(`\\(((?:${DRAFT_MARK}|${staleMark('\\d{4}-\\d{2}-\\d{2}')}|${DISAGREE_MARK})(?:; [^)]*)?)\\)\\s*\\|?\\s*$`);
+
+/** The marks `markIndexRows` put on an index row, like `draft: not confirmed`; null when it has none. */
+export const rowMarks = (line: string): string | null => ROW_MARKS.exec(line)?.[1] ?? null;
 
 /** What the brief adds after the index: the pages that look closest to the request, and how to say which were used. */
 export const relevanceNote = (request: string, cards: PageCard[], ignore: string[] = []): string => {

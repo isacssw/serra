@@ -58,6 +58,7 @@ export const commands: CommandTable = {
   task: () => import('./commands/task.ts'),
   interview: () => import('./commands/interview.ts'),
   server: () => import('./commands/server.ts'),
+  kb: () => import('./commands/kb.ts'),
 };
 
 export const helpText = async (table: CommandTable = commands): Promise<string> => {
