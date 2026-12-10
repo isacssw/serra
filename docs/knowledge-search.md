@@ -53,6 +53,38 @@ Without `pull: true` every brief keeps the whole index, whatever its size. An ol
 In the Linux AppImage the app's files are only mounted while it runs, so jobs the app starts itself keep the whole
 index; the bot runs from its own release and isn't affected.
 
+On an ACP agent (Settings › Worker › Agent) on this computer, a kernel job's session gets this server over its own
+snapshot, on top of the agent's own servers, under a name made for that session (`serra_notes_` and 12 random hex
+digits), so no server in your settings or a project's `.mcp.json` can stand in for it. A job for a teammate never
+searches the owner's snapshot. On Claude Code, a read-only run may call these two tools, by their exact names, and
+nothing else. T3 has no way to add a server to a thread, so T3 jobs use the command.
+Eve on a server gets no notes server and can't run the command either, so keep `pull` off for an eve profile.
+
+## Keeping the kernel for the whole run
+
+When an agent compacts a long thread, its summary keeps what the thread is about and drops the standing rules the brief
+carried once: off-limits topics, release days. Those rules faded late in long threads
+without help. So a kernel job keeps its standing context in a file in the profile, `.standing/<job>.md`, never in the
+worktree: the first request, the Limits section, About the owner with the off-limits rules, and how to search. It
+starts by saying that later messages in the thread win, so an old request never brings back something the owner has
+since taken back.
+
+- **Claude Code over ACP:** the session gets a `SessionStart` hook for `compact` that prints that file, passed with
+  the session as settings (Claude Code's `--settings` tier), never as a `.claude/settings.json` in the worktree. The
+  context is back after every compaction.
+- **Every other agent** (T3, Codex, other ACP agents, Orca): Serra sends the same text again before every third
+  follow-up.
+
+Checked against this code (Claude Haiku, 12-turn threads on a 227-page base with many compactions, 2 threads each,
+probes graded blind by Claude Sonnet), the score late in a thread (turns 9 and 12):
+
+| Kernel alone | Repeated every third follow-up | Compaction hook |
+| --- | --- | --- |
+| 0.62 | 0.79 (+0.17 [+0.02, +0.31]) | 0.83 (+0.21 [+0.08, +0.33]) |
+
+Off-limits questions late in a thread went from 0.50 to 1.00 with either fix, and the hook ran on every one of 44
+compactions.
+
 ## Measured
 
 From the knowledge-access spike (Haiku workers, 27 cases, 3 repetitions, a blind Sonnet judge), kernel and FTS5

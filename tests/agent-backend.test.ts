@@ -953,6 +953,17 @@ test('the pool applies an agent\'s edited command or model to the next job, and 
   assert.equal(made.length, 3, 'no new instance while the setup is unchanged');
 });
 
+test('the pool says whether its agent takes the compaction hook, as the agent\'s own backend does', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'serra-pool-hook-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pool = createBackendPool({ profileDir: dir, t3: createT3Backend({ bin: '/Users/you/.t3/bin/t3', cli: createFakeT3().t3, session: fakeSession([]) }) });
+  t.after(() => pool.close());
+  addCustomAcpAgent(dir, { name: 'Harness', command: 'harness', args: ['acp'] });
+  assert.equal(pool.get('acp:claude').compactionHook, true, 'Claude Code gets the hook, so Serra doesn\'t repeat the standing context');
+  assert.equal(pool.get('acp:harness').compactionHook, false);
+  assert.equal(pool.get('t3').compactionHook, undefined);
+});
+
 test('a model change while a job runs leaves that job on its instance: reads, follow-ups, answers and stop all reach it', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'serra-pool-running-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -1303,4 +1314,84 @@ test('chosenBackend falls back to T3 when backend is orca, and older-release gua
   writeAgentBackend(dir, { backend: 'orca', orca: { agent: 'claude', model: 'sonnet' } });
   assert.doesNotThrow(() => needsNewerBot(dir, 'orca'));
   assert.deepEqual(rollbackPauses(dir, oldRelease), []);
+});
+
+test('ACP: a kernel run gets its own notes server and, on Claude Code, the compaction hook, again after a restart', async (t) => {
+  const fake = fakeAcp(t);
+  const runsDir = join(fake.dir, 'runs');
+  const knowledge = { notesDir: '/Users/you/profile/.knowledge-team/abc', standingFile: "/Users/you/profile/.standing/it's.md" };
+  const backend = fake.backend({ agent: { ...fake.agent, id: 'claude' }, runsDir });
+  assert.equal(backend.compactionHook, true);
+  const kernel = await backend.start({ workspace: { kind: 'folder', path: fake.dir, name: 'x' }, title: 'k', brief: 'x', knowledge });
+  const plain = await backend.start({ workspace: { kind: 'folder', path: fake.dir, name: 'x' }, title: 'p', brief: 'x' });
+  const sent = JSON.parse(fake.read(`params-${kernel}`)!) as { mcpServers: { name: string; args: string[] }[]; _meta: { claudeCode: { options: { settings: { hooks: { SessionStart: { matcher: string; hooks: { command: string }[] }[] } } } } } };
+  const [own] = sent.mcpServers;
+  assert.match(own!.name, /^serra_notes_[0-9a-f]{12}$/);
+  assert.deepEqual(own!.args.slice(-3), ['kb', 'mcp', knowledge.notesDir]);
+  const [hook] = sent._meta.claudeCode.options.settings.hooks.SessionStart;
+  assert.equal(hook?.matcher, 'compact');
+  assert.equal(hook?.hooks[0]?.command, `cat '/Users/you/profile/.standing/it'"'"'s.md'`);
+  assert.deepEqual(JSON.parse(fake.read(`params-${plain}`)!), { mcpServers: [], _meta: null }, 'another run never gets this run\'s notes');
+  fake.reply('done', 1);
+  await backend.wait(kernel, { ...fast, after: null });
+  await backend.close();
+
+  // After a restart, the reopened session gets the same server and hook.
+  const again = fake.backend({ agent: { ...fake.agent, id: 'claude' }, runsDir });
+  try {
+    await again.read(kernel);
+    assert.deepEqual(JSON.parse(fake.read(`load-params-${kernel}`)!), sent);
+  } finally { await again.close(); }
+});
+
+test('ACP: other agents get the notes server but no hook, so Serra repeats the standing context instead', async (t) => {
+  const fake = fakeAcp(t);
+  const owners = [{ name: 'serra_notes', command: 'node', args: [], env: [] }, { name: 'github', command: 'gh', args: [], env: [] }];
+  const backend = fake.backend({ mcpServers: owners });
+  try {
+    assert.equal(backend.compactionHook, false);
+    const knowledge = { notesDir: '/Users/you/n', standingFile: '/Users/you/s.md' };
+    const first = await backend.start({ workspace: { kind: 'folder', path: fake.dir, name: 'x' }, title: 'k', brief: 'x', knowledge });
+    const second = await backend.start({ workspace: { kind: 'folder', path: fake.dir, name: 'x' }, title: 'k', brief: 'x', knowledge });
+    const names = [first, second].map((threadId) => {
+      const sent = JSON.parse(fake.read(`params-${threadId}`)!) as { mcpServers: { name: string }[]; _meta: unknown };
+      assert.equal(sent._meta, null);
+      return sent.mcpServers.map((server) => server.name);
+    });
+    assert.deepEqual(names.map((list) => list.slice(0, 2)), [['serra_notes', 'github'], ['serra_notes', 'github']], 'the owner\'s servers stay as they are');
+    assert.notEqual(names[0]![2], names[1]![2], 'each session\'s notes server has its own name');
+  } finally { await backend.close(); }
+});
+
+test('ACP: an agent at a URL gets neither the notes server nor the hook', async (t) => {
+  const fake = fakeAcp(t);
+  const backend = fake.backend({ agent: { ...fake.agent, id: 'claude', remote: { host: 'eve.example.com', consented: true, bypass: null, secretSavedAt: null } } });
+  try {
+    assert.equal(backend.compactionHook, false);
+    const threadId = await backend.start({ workspace: { kind: 'folder', path: fake.dir, name: 'x' }, title: 'k', brief: 'x', knowledge: { notesDir: '/Users/you/n', standingFile: '/Users/you/s.md' } });
+    assert.deepEqual(JSON.parse(fake.read(`params-${threadId}`)!), { mcpServers: [], _meta: null });
+  } finally { await backend.close(); }
+});
+
+test('ACP: a read-only run on Claude Code may use its own two notes tools, by exact name, and nothing else', async (t) => {
+  const fake = fakeAcp(t);
+  const owners = [{ name: 'serra_notes', command: 'node', args: [], env: [] }];
+  const claude = fake.backend({ agent: { ...fake.agent, id: 'claude' }, mcpServers: owners });
+  const other = fake.backend({ mcpServers: owners });
+  const knowledge = { notesDir: '/Users/you/n', standingFile: '/Users/you/s.md' };
+  try {
+    const cases = [
+      [claude, 'mcp__OWN__kb_search', knowledge, 'yes'], [claude, 'mcp__OWN__kb_read', knowledge, 'yes'],
+      [claude, 'mcp__OWN__kb_write', knowledge, 'no'], [claude, 'mcp__serra_notes__kb_search', knowledge, 'no'],
+      [claude, 'mcp__notes__kb_search', knowledge, 'no'], [claude, 'Bash', knowledge, 'no'],
+      [claude, 'mcp__serra_notes__kb_search', undefined, 'no'], [other, 'mcp__OWN__kb_search', knowledge, 'no'],
+    ] as const;
+    for (const [backend, tool, given, answer] of cases) {
+      const threadId = await backend.start({ workspace: { kind: 'folder', path: fake.dir, name: 'x' }, title: tool, brief: `ASK:other TOOLNAME:${tool}`, readOnly: true, ...(given ? { knowledge: given } : {}) });
+      const turn = Number(threadId.split('-')[1]);
+      await until(() => fake.read(`permission-${turn}`) !== null);
+      assert.equal(fake.read(`permission-${turn}`), answer, `${tool}${given ? '' : ' without a notes server'} on ${backend === claude ? 'Claude Code' : 'another agent'} is ${answer === 'yes' ? 'allowed' : 'refused'}`);
+      await backend.interrupt(threadId, 'stop');
+    }
+  } finally { await Promise.all([claude.close(), other.close()]); }
 });

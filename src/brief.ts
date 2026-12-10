@@ -112,8 +112,34 @@ const kernelText = (knowledge: BriefKnowledge, request: string, ownerName: strin
   ].filter(Boolean).join('\n\n');
 };
 
+/** A template's `## ` section whose heading starts with `heading`, heading included; empty when it has none. */
+const section = (brief: string, heading: string): string => {
+  const start = brief.indexOf(`\n## ${heading}`);
+  if (start === -1) return '';
+  const end = brief.indexOf('\n## ', start + 1);
+  return brief.slice(start + 1, end === -1 ? undefined : end).trim();
+};
+
+/** The template's request lines, `{{REQUESTER}} asked …` through `</request>`. */
+const REQUEST_BLOCK = /^[^\n]*\{\{REQUESTER\}\}[^\n]*\n\n<request>\n\{\{REQUEST\}\}\n<\/request>/m;
+
+const STANDING_INTRO = 'Standing context for this thread, repeated by Serra. It is not a new request: what people said in the thread after it comes first wherever the two differ.';
+
 /** `fillBrief` on a template that may not be saved yet, so the app can preview a draft exactly as a worker gets it. */
-export const fillBriefText = (template: string, config: Config, knowledge: string | BriefKnowledge, input: BriefInput): string => {
+export const fillBriefText = (template: string, config: Config, knowledge: string | BriefKnowledge, input: BriefInput): string =>
+  fillBriefParts(template, config, knowledge, input).brief;
+
+/** `fillBrief`, and the standing context a kernel brief's worker keeps for the whole thread (null without a kernel). */
+export const fillBriefWithStanding = (config: Config, knowledge: string | BriefKnowledge, input: BriefInput): { brief: string; standing: string | null } =>
+  fillBriefParts(readFileSync(config.briefPath, 'utf8'), config, knowledge, input);
+
+/**
+ * The brief, and for a kernel brief its standing context: repeated after the agent compacts the history (a Claude Code
+ * hook) or every few follow-ups (other agents), since compaction keeps what a thread is about and drops these rules.
+ * It is the template's own request lines, Limits and About sections and the search rule, cut from the template before
+ * anything is filled in, so nothing a message or a page says can move where a section ends; then filled like the brief.
+ */
+const fillBriefParts = (template: string, config: Config, knowledge: string | BriefKnowledge, input: BriefInput): { brief: string; standing: string | null } => {
   const runner = kbRunner();
   const pull = runner !== null && typeof knowledge !== 'string' && knowledge.mayOpenPages !== false && pullsKnowledge(config.profile, knowledge.index.length);
   const { index, about, visibility, readDir } = typeof knowledge === 'string'
@@ -126,15 +152,13 @@ export const fillBriefText = (template: string, config: Config, knowledge: strin
   // A brief the owner kept from before this release still gets the knowledge rules that matter now: About me, pages
   // read from the approved copy, proposals written to knowledge/proposals, and approval left to the owner, in the app.
   let text = template.includes('{{PROPOSALS_DIR}}') ? template : template.replaceAll('{{KNOWLEDGE_DIR}}/proposals', '{{PROPOSALS_DIR}}');
-  if (pull && runner && readDir) {
-    const rule = searchRule(config.ownerName, readDir, runner).replaceAll('{{', '{ {');
-    text = text.includes(INDEX_LINE) ? text.replace(INDEX_LINE, () => rule) : text.replace('{{KNOWLEDGE_INDEX}}', () => `${rule}\n\n{{KNOWLEDGE_INDEX}}`);
-  }
+  const rule = pull && runner && readDir ? searchRule(config.ownerName, readDir, runner).replaceAll('{{', '{ {') : null;
+  if (rule) text = text.includes(INDEX_LINE) ? text.replace(INDEX_LINE, () => rule) : text.replace('{{KNOWLEDGE_INDEX}}', () => `${rule}\n\n{{KNOWLEDGE_INDEX}}`);
   // Pages are read from a snapshot folder now, so a path relative to it no longer reaches the profile's policy.md.
   text = text.replaceAll('{{KNOWLEDGE_DIR}}/../policy.md', '{{POLICY_PATH}}');
   if (!text.includes('{{OWNER_PROFILE}}')) text = `${text.trimEnd()}\n\n${ABOUT_SECTION}\n`;
   if (!/Never promote, merge or undo/.test(text)) text = `${text.trimEnd()}\n\n${APPROVAL_RULES}\n`;
-  return renderBrief(text, {
+  const values = {
     BOT_NAME: config.name, BOT_ID: config.id, OWNER_NAME: config.ownerName,
     OWNER_GITHUB: config.githubLogin ?? 'the authenticated GitHub account',
     BASE_REF: config.baseRef, PROJECT_PATH: config.project,
@@ -151,7 +175,8 @@ export const fillBriefText = (template: string, config: Config, knowledge: strin
     VISIBILITY: visibilityText(visibility, config.ownerName),
     THREAD_CONTEXT: input.thread,
     REQUEST: input.request.replaceAll('</request>', '&lt;/request&gt;'),
-  }) + (input.triggerInstructions === undefined ? '' : `
+  };
+  const trigger = input.triggerInstructions === undefined ? '' : `
 
 ## Automatic alert investigation
 
@@ -165,7 +190,13 @@ This turn was started by an owner-configured message trigger. The source message
 The owner configured this investigation task:
 
 ${input.triggerInstructions}
-`);
+`;
+  const standing = rule && [
+    STANDING_INTRO,
+    REQUEST_BLOCK.exec(text)?.[0] ?? '{{REQUESTER}} asked:\n\n<request>\n{{REQUEST}}\n</request>',
+    section(text, 'Limits'), section(text, 'About '), rule,
+  ].filter(Boolean).join('\n\n');
+  return { brief: renderBrief(text, values) + trigger, standing: standing ? renderBrief(standing, values) + trigger : null };
 };
 
 export const needsOwner = (text: string, ownerName: string): boolean => {

@@ -27,11 +27,13 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
+import { kbRunner } from '../brief.ts';
+import { NOTES_TOOLS } from '../commands/kb.ts';
 import { writeFileAtomic } from '../config.ts';
 import { isRecord, parseJson } from '../json-guards.ts';
 import type { T3Question } from '../t3-questions.ts';
 import {
-  pollUntilSettled, type AgentBackend, type BackendCapabilities, type QuestionAnswers, type QuestionRequest, type RunDetail, type RunToolCall, type StartRun,
+  pollUntilSettled, type AgentBackend, type BackendCapabilities, type QuestionAnswers, type QuestionRequest, type RunDetail, type RunKnowledge, type RunToolCall, type StartRun,
 } from './backend.ts';
 import { launchFor, type AcpAgent } from './acp-agents.ts';
 import { eveProblemOf, eveSentence, REMOTE_CWD } from './eve-cloud.ts';
@@ -87,7 +89,12 @@ export interface RunRecord {
   live?: LiveTurn | null;
   /** Why the latest turn failed, as a fixed sentence (`turnFailure`); null or absent when it didn't. */
   failed?: string | null;
+  /** A kernel brief's knowledge: the session gets its notes server, and its standing context after compaction. */
+  knowledge?: SessionKnowledge;
 }
+
+/** A kernel run's knowledge as its session holds it: plus its notes server's name, new for each session. */
+interface SessionKnowledge extends RunKnowledge { server: string }
 
 export interface AcpBackendOptions {
   agent: AcpAgent;
@@ -291,8 +298,40 @@ export const readRunRecord = (runsDir: string, sessionId: string): RunRecord | n
     }),
     live: liveOf(value.live),
     failed: typeof value.failed === 'string' && value.failed ? value.failed : null,
+    ...(isRecord(value.knowledge) && typeof value.knowledge.notesDir === 'string' && typeof value.knowledge.standingFile === 'string'
+      && typeof value.knowledge.server === 'string' && NOTES_SERVER.test(value.knowledge.server)
+      ? { knowledge: { notesDir: value.knowledge.notesDir, standingFile: value.knowledge.standingFile, server: value.knowledge.server } } : {}),
   };
 };
+
+/**
+ * A session's own notes server's name: random, so no server in the owner's settings or a project's `.mcp.json` can
+ * take it, and read-only runs can trust its tools by name.
+ */
+const NOTES_SERVER = /^serra_notes_[0-9a-f]{12}$/;
+const notesServerName = (): string => `serra_notes_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+
+/** The tools of a session's own notes server, as Claude Code names them: the only tools a read-only run may use. */
+const notesToolNames = (server: string): Set<string> => new Set(NOTES_TOOLS.map((tool) => `mcp__${server}__${tool.name}`));
+
+/** The read-only notes MCP server over one run's snapshot (`pnpm bot kb mcp`), run as the brief's search is. */
+const notesServer = ({ server, notesDir }: SessionKnowledge): acp.McpServer[] => {
+  const runner = kbRunner();
+  return runner === null ? [] : [{
+    name: server, command: runner.node, args: [runner.script, 'kb', 'mcp', notesDir],
+    env: Object.entries(runner.env).map(([name, value]) => ({ name, value })),
+  }];
+};
+
+const shellQuote = (value: string): string => `'${value.split("'").join("'\"'\"'")}'`;
+
+/**
+ * Claude Code's settings for a kernel run, passed with the session (its `--settings` tier, never a file in the
+ * worktree): a `SessionStart` hook for `compact` that prints the standing context, so it is back after every compaction.
+ */
+const compactionSettings = (standingFile: string) => ({
+  hooks: { SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command: `cat ${shellQuote(standingFile)}` }] }] },
+});
 
 const ASK_OUTCOMES: readonly AskOutcome[] = ['allowed', 'denied', 'answered', 'cancelled'];
 
@@ -313,6 +352,11 @@ export const createAcpBackend = ({
   agent, env = async () => process.env, worktreeRoot, runsDir, attachmentsDir, model, spawnAgent = defaultSpawn, log = () => {}, mcpServers = [], now = () => new Date(),
 }: AcpBackendOptions): AgentBackend => {
   const sessions = new Map<string, Session>();
+  /**
+   * Only Claude Code takes settings with a session (`_meta.claudeCode.options`), so only it gets the hook, and only it
+   * asks before a read-only MCP tool. An agent at a URL gets neither the notes server nor the hook: both are local.
+   */
+  const hooked = agent.id === 'claude' && !agent.remote;
   /** Sessions being reopened after a restart, so two reads don't load one twice. */
   const reopening = new Map<string, Promise<Session>>();
   let child: ChildProcess | null = null;
@@ -455,6 +499,15 @@ export const createAcpBackend = ({
         return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
       };
       const title = params.toolCall.title ?? kind;
+      // A read-only run may search its own notes: Claude Code asks even for read-only MCP tools, and a refusal leaves
+      // the run waiting. Only these two tools, by exact name, and only on a run that has the server.
+      const meta: unknown = params.toolCall._meta?.claudeCode;
+      const toolName = isRecord(meta) && typeof meta.toolName === 'string' ? meta.toolName : '';
+      const knowledge = current?.record.access === 'read-only' && hooked ? current.record.knowledge : undefined;
+      if (knowledge && notesToolNames(knowledge.server).has(toolName)) {
+        log(`${agent.name} asked to use ${toolName} in a read-only run: allowed once.`);
+        return pick(['allow_once']);
+      }
       if (!current || current.record.access === 'read-only') {
         if (current) { current.refused += 1; changed(); }
         log(`${agent.name} asked to use ${title} (${kind}) in a read-only run: refused.`);
@@ -638,6 +691,15 @@ export const createAcpBackend = ({
     }
   };
 
+  /**
+   * What `session/new` and `session/load` carry beyond the folder: the owner's servers plus this run's own notes
+   * server, never another run's (each run is one audience's snapshot), and for Claude Code the compaction hook.
+   */
+  const sessionParams = (knowledge: SessionKnowledge | undefined) => ({
+    mcpServers: knowledge ? [...mcpServers, ...notesServer(knowledge)] : mcpServers,
+    ...(knowledge && hooked ? { _meta: { claudeCode: { options: { settings: compactionSettings(knowledge.standingFile) } } } } : {}),
+  });
+
   const newSession = (record: RunRecord): Session => ({
     sessionId: record.sessionId, record, active: null, refused: 0, waiting: new Map(), failed: record.failed ?? null, reply: '', tools: new Map(), queue: [], cost: null, saveTimer: null,
   });
@@ -662,7 +724,7 @@ export const createAcpBackend = ({
         throw new Error(why);
       }
       let loaded: acp.LoadSessionResponse;
-      try { loaded = await open.agent.request(acp.methods.agent.session.load, { sessionId: threadId, cwd: record.cwd, mcpServers }); } catch (error) { throw plain(error); }
+      try { loaded = await open.agent.request(acp.methods.agent.session.load, { sessionId: threadId, cwd: record.cwd, ...sessionParams(record.knowledge) }); } catch (error) { throw plain(error); }
       await configure(open, threadId, loaded.modes, loaded.configOptions, record.access);
       const current = newSession({ ...record, waiting: [] });
       sessions.set(threadId, current);
@@ -680,15 +742,19 @@ export const createAcpBackend = ({
     const cwd = agent.remote ? REMOTE_CWD : agent.cwd ?? (input.workspace.kind === 'folder'
       ? input.workspace.path
       : await makeWorktree({ ...input.workspace, ...(worktreeRoot ? { root: worktreeRoot } : {}) }));
+    const knowledge = input.knowledge && !agent.remote ? { ...input.knowledge, server: notesServerName() } : undefined;
     let created: acp.NewSessionResponse;
     let open: acp.ClientConnection;
     try {
       open = await connect();
-      created = await open.agent.request(acp.methods.agent.session.new, { cwd, mcpServers });
+      created = await open.agent.request(acp.methods.agent.session.new, { cwd, ...sessionParams(knowledge) });
     } catch (error) { throw plain(error); }
     const { sessionId } = created;
     await configure(open, sessionId, created.modes, created.configOptions, access);
-    const record: RunRecord = { version: 1, agent: agent.id, sessionId, title: input.title, cwd, access, createdAt: now().toISOString(), runs: 0, active: null, entries: [] };
+    const record: RunRecord = {
+      version: 1, agent: agent.id, sessionId, title: input.title, cwd, access, createdAt: now().toISOString(), runs: 0, active: null, entries: [],
+      ...(knowledge ? { knowledge } : {}),
+    };
     const current = newSession(record);
     sessions.set(sessionId, current);
     turn(current, input.brief);
@@ -720,6 +786,7 @@ export const createAcpBackend = ({
     key: `acp:${agent.id}`,
     label: agent.name,
     capabilities: { steer: false, worktrees: false, persistentRuns: runsDir !== undefined, transcriptLink: false, readOnly: true, toolResults: true } satisfies BackendCapabilities,
+    compactionHook: hooked,
     start,
     send: async (threadId, message) => {
       const current = await session(threadId);

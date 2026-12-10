@@ -45,7 +45,8 @@ const OPTIONAL: { [K in OptionalKeys<Job>]: (value: unknown) => boolean } = {
     && (x.ownerFollows === undefined || isBoolean(x.ownerFollows)) && (x.ownerAskOpen === undefined || isBoolean(x.ownerAskOpen)),
   visibility: isAudience,
   knowledgeRead: (x) => isRecord(x) && Object.values(x).every(isAudience),
-  knowledgeDir: isString, branch: isString, request: isString, backend: isString,
+  knowledgeDir: isString, branch: isString, request: isString, backend: isString, standing: isString,
+  followUps: (x) => Number.isSafeInteger(x) && Number(x) >= 0,
   staleCopies: (x) => Array.isArray(x) && x.every((copy) => isRef(copy) && ['answered', 'over', 'closed'].includes(String(copy.shows)) && typeof copy.since === 'number'),
 };
 

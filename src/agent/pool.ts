@@ -156,6 +156,7 @@ export const createBackendPool = ({
       id: first.id,
       key,
       get label() { return latest(key).label; },
+      get compactionHook() { return latest(key).compactionHook; },
       capabilities: first.capabilities,
       start: (input) => latest(key).start(input),
       send: (threadId, message, options) => on(threadId).send(threadId, message, options),

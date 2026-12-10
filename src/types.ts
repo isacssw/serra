@@ -25,6 +25,13 @@ export interface T3ThreadDetail {
 
 /** One chat thread the bot owns, keyed `${channel}:${threadTs}` in state.json (`jobKey`). */
 export interface Job {
+  /**
+   * A kernel brief's standing context (`fillBriefWithStanding`): a file outside any worktree, which a Claude Code hook prints
+   * after compaction, or Serra repeats every `RESEND_EVERY` follow-ups to agents without that hook. Absent below the gate.
+   */
+  standing?: string;
+  /** Follow-ups sent since the brief, for the repeat. */
+  followUps?: number;
   /** The agent thread the job follows: a T3 thread, or an ACP session. Saved as `t3ThreadId` before agent backends. */
   threadId: string;
   /** Which backend runs it (`t3`, `acp:<agent>`), as the job started. Absent: T3, like every job before agent backends. */
