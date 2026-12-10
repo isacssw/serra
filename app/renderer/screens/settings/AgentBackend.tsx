@@ -1,11 +1,11 @@
-// Settings › Worker › Agent: which agent new work runs on, T3 (the default), Orca, or an ACP agent found on this Mac, picked
+// Settings › Worker › Agent: which agent new work runs on, T3 (the default), Orca, Capy, or an ACP agent found on this Mac, picked
 // from cards with each agent's mark; that agent's model; and custom ACP harnesses added from the app or
 // `agent-backend.json`. The choice is a draft saved by the page's save bar. Reloads live when `agent-backend.json`
 // changes on disk or when the window regains focus.
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { Boxes, Cloud, Code2, FileCode2, Layers, MousePointer2, Plus, Rocket, Sparkle, SquareTerminal, Terminal, X } from 'lucide-react';
+import { Boxes, Cloud, CloudCog, Code2, FileCode2, Layers, MousePointer2, Plus, Rocket, Sparkle, SquareTerminal, Terminal, X } from 'lucide-react';
 import type { AgentBackendView } from '../../../../src/agent/acp-agents.ts';
-import type { OrcaModel, OrcaRuntimeStatus } from '../../../../src/api.ts';
+import type { CapyStatus, OrcaModel, OrcaRuntimeStatus } from '../../../../src/api.ts';
 import { serra } from '../../bridge.ts';
 import { BrandMark, Button, cx, Dialog, Input, useToast } from '../../ui/index.ts';
 import {
@@ -22,6 +22,7 @@ export const AgentGlyph = ({ mark, size = 16 }: { mark: AgentMark; size?: number
   const glyphs: Record<AgentMark, ReactNode> = {
     t3: <Layers {...props} />,
     orca: <Boxes {...props} />,
+    capy: <CloudCog {...props} />,
     claude: <BrandMark brand="claude" size={size - 1} />,
     codex: <Code2 {...props} />,
     opencode: <SquareTerminal {...props} />,
@@ -48,6 +49,9 @@ export const useAgentBackend = () => {
   const [orcaModels, setOrcaModels] = useState<OrcaModel[]>([]);
   const [orcaModelsLoading, setOrcaModelsLoading] = useState(false);
   const [probeTick, setProbeTick] = useState(0);
+  const [capyStatus, setCapyStatus] = useState<CapyStatus | null>(null);
+  const [capyLoading, setCapyLoading] = useState(false);
+  const [capyKeySaving, setCapyKeySaving] = useState(false);
 
   const load = useCallback((silent = false) => {
     const bridge = serra();
@@ -106,9 +110,49 @@ export const useAgentBackend = () => {
     return () => { live = false; };
   }, [orcaInstalled, orcaBin, probeTick, wantsOrca, orcaAgentForModels]);
 
+  // Capy is asked for its projects and models only while it is (or is about to be) the choice, and has a key.
+  const wantsCapy = draft.choice === 'capy' || view?.backend === 'capy';
+  const capyKey = view?.capy.key ?? null;
+  useEffect(() => {
+    const bridge = serra();
+    if (!bridge || !wantsCapy || !capyKey) {
+      setCapyStatus(null);
+      setCapyLoading(false);
+      return undefined;
+    }
+    let live = true;
+    setCapyLoading(true);
+    bridge.meetings.capyStatus().then(
+      (status) => { if (live) setCapyStatus(status); },
+      () => { if (live) setCapyStatus(null); },
+    ).finally(() => { if (live) setCapyLoading(false); });
+    return () => { live = false; };
+  }, [wantsCapy, capyKey, probeTick]);
+
+  /** Checks a key with Capy and keeps it. Throws Capy's sentence when it refuses, so the field can show it. */
+  const saveCapyKey = async (key: string): Promise<void> => {
+    const bridge = serra();
+    if (!bridge) return;
+    setCapyKeySaving(true);
+    try {
+      setCapyStatus(await bridge.meetings.saveCapyKey(key));
+      load(true);
+      toast({ message: 'Capy key saved.', tone: 'success' });
+    } finally { setCapyKeySaving(false); }
+  };
+  const forgetCapyKey = async (): Promise<void> => {
+    const bridge = serra();
+    if (!bridge) return;
+    try {
+      setView(await bridge.meetings.forgetCapyKey());
+      setCapyStatus(null);
+      toast({ message: 'Capy key removed.' });
+    } catch (failure) { toast({ message: message(failure), tone: 'error' }); }
+  };
+
   // What is saved replaces the draft whenever it changes (a save, or an edit on disk).
   const saved = view ? savedAgentDraft(view) : emptyAgentDraft();
-  const savedKey = `${saved.choice}\n${saved.model}\n${saved.orcaAgent}\n${saved.orcaModel}\n${saved.orcaEffort}`;
+  const savedKey = `${saved.choice}\n${saved.model}\n${saved.orcaAgent}\n${saved.orcaModel}\n${saved.orcaEffort}\n${saved.capyProject}\n${saved.capyModel}\n${saved.capyDock}`;
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on what is saved, so a reload that changes nothing keeps the draft.
   useEffect(() => { setDraft(saved); }, [savedKey]);
 
@@ -127,6 +171,7 @@ export const useAgentBackend = () => {
 
   return {
     view, setView, draft, saving, orcaStatus, orcaLoading, orcaModels, orcaModelsLoading,
+    capyStatus, capyLoading, capyKeySaving, saveCapyKey, forgetCapyKey,
     /** Picks an option; an ACP agent brings back its saved model, and Orca brings back its saved config. */
     pick: (choice: string) => setDraft((current) => ({
       choice,
@@ -134,11 +179,15 @@ export const useAgentBackend = () => {
       orcaAgent: choice === 'orca' ? view?.orca.agent ?? '' : current.orcaAgent,
       orcaModel: choice === 'orca' ? view?.orca.model ?? '' : current.orcaModel,
       orcaEffort: choice === 'orca' ? view?.orca.effort ?? '' : current.orcaEffort,
+      capyProject: choice === 'capy' ? view?.capy.project ?? '' : current.capyProject,
+      capyModel: choice === 'capy' ? view?.capy.model ?? '' : current.capyModel,
+      capyDock: choice === 'capy' ? view?.capy.dock ?? '' : current.capyDock,
     })),
     setModel: (model: string) => setDraft((current) => ({ ...current, model })),
     setOrcaAgent: (orcaAgent: string) => setDraft((current) => ({ ...current, orcaAgent })),
     setOrcaModel: (orcaModel: string) => setDraft((current) => ({ ...current, orcaModel })),
     setOrcaEffort: (orcaEffort: string) => setDraft((current) => ({ ...current, orcaEffort })),
+    setCapy: (field: 'capyProject' | 'capyModel' | 'capyDock', value: string) => setDraft((current) => ({ ...current, [field]: value })),
   };
 };
 
@@ -216,7 +265,7 @@ export const AgentPicker = ({ backend, children }: { backend: AgentBackend; chil
   const [busy, setBusy] = useState(false);
   const group = useRef<HTMLDivElement>(null);
   if (!view) return <p className="text-[13px] text-muted">Looking for agents…</p>;
-  const options = agentOptions(view.agents, view.orca);
+  const options = agentOptions(view.agents, view.orca, view.capy);
   const enabled = options.filter((option) => !option.disabled);
   const checkedIndex = options.findIndex((option) => option.value === draft.choice);
   const focusValue = checkedIndex >= 0 && !options[checkedIndex]!.disabled ? draft.choice : enabled[0]?.value;

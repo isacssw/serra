@@ -80,11 +80,13 @@ export type Notice =
   | { kind: 'fresh-session' }
   /** The owner asked for a test message (`serra channel test`), in their own conversation with the bot. */
   | { kind: 'test' }
-  /** The worker waits for something only T3, Orca, or the app can show (a token, an approval, a form too big for the chat). */
-  /** `where`: the app's Jobs screen (ACP) or Orca, for a backend with no web link to answer in; absent: T3. */
-  | { kind: 'waiting-in-t3'; link: T3Link | null; where?: 'app' | 'orca' }
+  /** The worker waits for something only T3, Orca, Capy, or the app can show (a token, an approval, a form too big for the chat). */
+  /** `where`: the app's Jobs screen (ACP), Orca or Capy, for a backend with no web link to answer in; absent: T3. */
+  | { kind: 'waiting-in-t3'; link: T3Link | null; where?: 'app' | 'orca' | 'capy' }
   /** The job's Orca runtime can't be reached: it resumes when Orca is opened, so the thread is told once. */
   | { kind: 'orca-unavailable' }
+  /** Capy can't be reached, refuses the key, or wants billing: the job resumes once it's fixed, so the thread is told once. */
+  | { kind: 'capy-unavailable'; reason: 'offline' | 'key' | 'billing' }
   /** An image someone sent reached an agent that can't see images: it only has the file's path. */
   | { kind: 'images-unsupported'; agent: string }
   /** Feedback on an answer to a question card. */
@@ -196,3 +198,13 @@ export interface ChatPort {
   /** Shows or clears the chat's own "working on it" status in the thread. Best effort. */
   setWorking(target: Target, on: boolean): Promise<void>;
 }
+
+/** What every chat says when a Capy run waits on the owner: Capy's own app is where it's answered. */
+export const CAPY_WAITING = 'I\'m waiting for you in Capy: open the thread in Capy to answer. Messages here reach me once it\'s answered.';
+
+/** What every chat says, once, when Capy can't carry a job on, and what fixes it. */
+export const capyUnavailableText = (reason: 'offline' | 'key' | 'billing'): string => ({
+  offline: 'Capy can’t be reached right now. This job carries on once it can.',
+  key: 'Capy refused Serra’s API key. Add a new key in Settings › Worker and this job will continue.',
+  billing: 'Capy needs a paid plan or credits to carry on. Check billing in Capy and this job will continue.',
+})[reason];

@@ -24,6 +24,7 @@ import { worktreeRun, type AgentBackend, type QuestionRequest } from './agent/ba
 import { singleBackend, type AgentBackends } from './agent/pool.ts';
 import { attachedImages } from './agent/images.ts';
 import { createT3Backend } from './agent/t3.ts';
+import { CapyError } from './capy.ts';
 import { OrcaError, orcaWorktreesDir } from './orca.ts';
 import { findThreads, jobThreadInput, run, sendToThread, showThread, startThread } from './t3.ts';
 import { answerQuestion, listQuestions, type T3QuestionRequest } from './t3-questions.ts';
@@ -310,15 +311,28 @@ export const createBot = ({
   const notify = (channel: string, threadTs: string, notice: Notice): Promise<unknown> =>
     chat.notice({ conversation: channel, thread: threadTs }, notice);
 
-  /** Jobs whose thread was told Orca is down during this outage, so a 15 s poll doesn't repeat it. */
-  const orcaDownNotified = new Set<string>();
-  /** Tells the thread once that Orca can't be reached; a later successful read clears the mark for the next outage. */
+  /** Jobs whose thread was told Orca or Capy is down during this outage, and why, so a 15 s poll doesn't repeat it. */
+  const orcaDownNotified = new Map<string, string>();
+  /**
+   * Tells the thread once that its backend can't be reached (Orca closed; Capy offline, refusing the key, or out of
+   * credits); a later successful read clears the mark for the next outage.
+   */
   const noticeOrcaDown = async (key: string, job: Pick<Job, 'channel' | 'threadTs'>, error: unknown): Promise<void> => {
-    if (!(error instanceof OrcaError) || (error.code !== 'runtime_unavailable' && error.code !== 'missing_binary')
-      || orcaDownNotified.has(key)) return;
-    orcaDownNotified.add(key);
-    await notify(job.channel, job.threadTs, { kind: 'orca-unavailable' })
-      .catch((failure: unknown) => logger.warn(`Couldn't say Orca isn't running in ${key}: ${errorMessage(failure)}`));
+    const notice: Notice | null = error instanceof OrcaError && (error.code === 'runtime_unavailable' || error.code === 'missing_binary')
+      ? { kind: 'orca-unavailable' }
+      : error instanceof CapyError && (error.code === 'offline' || error.code === 'server')
+        ? { kind: 'capy-unavailable', reason: 'offline' }
+        : error instanceof CapyError && (error.code === 'unauthorized' || error.code === 'no_key')
+          ? { kind: 'capy-unavailable', reason: 'key' }
+          : error instanceof CapyError && error.code === 'payment'
+            ? { kind: 'capy-unavailable', reason: 'billing' }
+            : null;
+    // The same outage is said once; a different reason (Capy back but refusing the key) is news.
+    const why = JSON.stringify(notice);
+    if (!notice || orcaDownNotified.get(key) === why) return;
+    orcaDownNotified.set(key, why);
+    await notify(job.channel, job.threadTs, notice)
+      .catch((failure: unknown) => logger.warn(`Couldn't say the agent can't be reached in ${key}: ${errorMessage(failure)}`));
   };
 
   const refuse = (msg: IncomingMessage): Promise<void> => notify(msg.channel, msg.threadTs, { kind: 'refused' }).then(() => undefined);
@@ -1012,7 +1026,7 @@ export const createBot = ({
     });
   };
 
-  /** Secrets, approvals and forms the chat cannot display stay in T3, Orca, or the app. Queued follow-ups wait for their resolution. */
+  /** Secrets, approvals and forms the chat cannot display stay in T3, Orca, Capy, or the app. Queued follow-ups wait for their resolution. */
   const postWaitingNotice = async (key: string, job: Job, thread: T3Thread): Promise<void> => {
     await setLoading(job.channel, job.threadTs, false, job.loadingRequested === true);
     const agent = agentOf(job);
@@ -1021,7 +1035,7 @@ export const createBot = ({
       job.threadTs,
       agent.capabilities.transcriptLink
         ? { kind: 'waiting-in-t3', link: t3LinkOf(thread.link) }
-        : { kind: 'waiting-in-t3', link: null, where: agent.id === 'orca' ? 'orca' : 'app' },
+        : { kind: 'waiting-in-t3', link: null, where: agent.id === 'orca' ? 'orca' : agent.id === 'capy' ? 'capy' : 'app' },
     );
     updateJob(key, (latest) => ({ phase: waitFor(latest.phase), ownerFollows: true, lastActivityAt: new Date(now()).toISOString() }));
     logger.info(`T3 thread ${job.threadId} is waiting on a request; told the owner in ${key}`);

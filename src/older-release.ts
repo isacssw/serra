@@ -20,15 +20,17 @@ export const installedRelease = (directory: string): string | null => {
   return isString(release) ? release : null;
 };
 
-/** The code a release needs to run eve on Vercel or Orca. */
+/** The code a release needs to run eve on Vercel, Orca or Capy. */
 const EVE_PART = 'agent/eve-cloud.ts';
 const ORCA_PART = 'agent/orca.ts';
+const CAPY_PART = 'agent/capy.ts';
 const FEATURES = {
   telegram: ['telegram', 'Telegram'],
   discord: ['discord', 'Discord'],
   clickup: ['clickup', 'ClickUp'],
   eve: [EVE_PART, 'eve on Vercel'],
   orca: [ORCA_PART, 'Orca'],
+  capy: [CAPY_PART, 'Capy'],
 } as const;
 
 /**
@@ -62,12 +64,19 @@ export const rollbackPauses = (directory: string, release: string): string[] => 
       lines.push('Jobs on Orca won’t run until the bot is updated again.');
       warnedOrca = true;
     }
+    if (agent.backend === 'capy' && releaseLacks(release, CAPY_PART)) lines.push('New work runs on T3 until the bot is updated again.');
   } catch { /* a broken agent-backend.json: rollback still runs */ }
   if (!warnedOrca && releaseLacks(release, ORCA_PART)) {
     try {
       const hasOrcaJobs = Object.values(readState(join(directory, 'state.json')).jobs)
         .some((job) => job.backend === 'orca' || job.backend?.startsWith('orca:'));
       if (hasOrcaJobs) lines.push('Saved Orca threads can’t be followed until the bot is updated again.');
+    } catch { /* a broken state.json: rollback still runs */ }
+  }
+  if (releaseLacks(release, CAPY_PART)) {
+    try {
+      const hasCapyJobs = Object.values(readState(join(directory, 'state.json')).jobs).some((job) => job.backend === 'capy');
+      if (hasCapyJobs) lines.push('Saved Capy threads can’t be followed until the bot is updated again.');
     } catch { /* a broken state.json: rollback still runs */ }
   }
   return lines;

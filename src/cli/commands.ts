@@ -145,8 +145,9 @@ const rowLine = (row: ChannelRow): string => {
   return `${CHAT_NAMES[row.chat].padEnd(9)} ${state}${who}${live}${row.paused ? ' (update the bot to serve it)' : ''}`;
 };
 
-const agentSummary = (view: AgentBackendView): { backend: 't3' | 'acp' | 'orca'; agent: string | null; name: string; model: string | null } => {
+const agentSummary = (view: AgentBackendView): { backend: 't3' | 'acp' | 'orca' | 'capy'; agent: string | null; name: string; model: string | null } => {
   if (view.backend === 't3') return { backend: 't3', agent: null, name: 'T3 Code', model: null };
+  if (view.backend === 'capy') return { backend: 'capy', agent: null, name: 'Capy', model: view.capy.model };
   if (view.backend === 'orca') {
     const agent = view.orca.agent;
     return { backend: 'orca', agent, name: agent ? `Orca (${agent})` : 'Orca', model: view.orca.model };
@@ -479,11 +480,13 @@ const agentList: CommandSpec = {
     const choices = [
       { id: 't3', name: 'T3 Code', installed: true, current: view.backend === 't3' },
       ...(view.orca.supported ? [{ id: 'orca', name: 'Orca', installed: view.orca.installed, current: view.backend === 'orca' }] : []),
+      // Capy runs in its cloud: "installed" means Serra has its API key.
+      { id: 'capy', name: 'Capy', installed: view.capy.key !== null, current: view.backend === 'capy' },
       ...view.agents.filter((each) => !each.host).map((each) => ({ id: each.id, name: each.name, installed: each.installed, current: view.backend === 'acp' && view.agent === each.id })),
     ];
     return {
       data: { current, agents: choices },
-      text: choices.map((each) => `${each.current ? '*' : ' '} ${each.id.padEnd(14)} ${each.name}${each.installed ? '' : ' (not installed)'}`),
+      text: choices.map((each) => `${each.current ? '*' : ' '} ${each.id.padEnd(14)} ${each.name}${each.installed ? '' : each.id === 'capy' ? ' (no API key)' : ' (not installed)'}`),
     };
   },
 };
@@ -493,21 +496,36 @@ const agentSet: CommandSpec = {
   args: '<backend>',
   min: 1,
   max: 1,
-  summary: 'Pick the coding agent new work uses: `t3`, `orca`, or an installed agent’s ID from `agent list`. Work already running keeps its agent.',
+  summary: 'Pick the coding agent new work uses: `t3`, `orca`, `capy`, or an installed agent’s ID from `agent list`. Work already running keeps its agent.',
+  details: [
+    'Capy runs each job as a thread in its cloud, on the Capy project that holds the job’s GitHub repo. Its API key comes from stdin (--key-stdin) or CAPY_API_KEY, and is kept in the Keychain (the profile’s .env off macOS); an op:// reference works too.',
+  ],
   flags: {
     model: { value: true, help: 'The model the agent uses, when it offers a choice.' },
     agent: { value: true, help: 'Orca only: the inner coding agent ID (like claude, codex or cursor).' },
     effort: { value: true, help: 'Orca only: the reasoning effort passed with --model.' },
+    project: { value: true, help: 'Capy only: the project id jobs run in. Empty matches the job’s repository.' },
+    dock: { value: true, help: 'Capy only: a Dock id, to run threads on your own machine.' },
+    'key-stdin': { value: false, help: 'Capy only: read the API key (or an op:// reference) from stdin.' },
   },
   profile: true,
-  examples: ['serra agent set t3', 'serra agent set claude --model sonnet', 'serra agent set orca --agent claude --model claude-sonnet-4-5'],
-  async run({ handlers, positionals, flag }) {
+  examples: [
+    'serra agent set t3', 'serra agent set claude --model sonnet', 'serra agent set orca --agent claude --model claude-sonnet-4-5',
+    'pbpaste | serra agent set capy --key-stdin',
+  ],
+  async run(context) {
+    const { handlers, positionals, flag } = context;
     const wanted = positionals[0]!.toLowerCase();
     const model = flag('model');
     const innerAgent = flag('agent');
     const effort = flag('effort');
+    const project = flag('project');
+    const dock = flag('dock');
     if ((innerAgent !== undefined || effort !== undefined) && wanted !== 'orca') {
       throw new CliError('usage', '--agent and --effort apply only to Orca.', 'Use `serra agent set orca --agent <id> [--model <model>] [--effort <level>]`.');
+    }
+    if ((project !== undefined || dock !== undefined || flag('key-stdin') !== undefined) && wanted !== 'capy') {
+      throw new CliError('usage', '--project, --dock and --key-stdin apply only to Capy.', 'Use `serra agent set capy [--project <id>] [--model <id>] [--dock <id>] [--key-stdin]`.');
     }
     const view = await handlers.meetings.agentBackend();
     if (wanted === 'orca' && typeof effort === 'string') {
@@ -518,7 +536,25 @@ const agentSet: CommandSpec = {
     let next: AgentBackendView;
     try {
       if (wanted === 't3') next = await handlers.meetings.setAgentBackend({ backend: 't3' });
-      else if (wanted === 'orca') {
+      else if (wanted === 'capy') {
+        // A key on stdin always replaces the saved one; CAPY_API_KEY only fills in a missing one.
+        const key = flag('key-stdin')
+          ? (await context.readStdin('the Capy API key')).trim()
+          : view.capy.key === null ? context.env.CAPY_API_KEY?.trim() ?? '' : '';
+        if (flag('key-stdin') && !key) throw new CliError('usage', 'Nothing came on stdin.', 'Pipe the key in, like: pbpaste | serra agent set capy --key-stdin. Or set CAPY_API_KEY.');
+        if (key) {
+          context.secret(key);
+          await handlers.meetings.saveCapyKey(key);
+        } else if (view.capy.key === null) {
+          throw new CliError('needs_user', 'Capy needs an API key first.', 'Make one in Capy › Settings › API, then: pbpaste | serra agent set capy --key-stdin');
+        }
+        const capy = {
+          ...(typeof project === 'string' ? { project } : {}),
+          ...(typeof model === 'string' ? { model } : {}),
+          ...(typeof dock === 'string' ? { dock } : {}),
+        };
+        next = await handlers.meetings.setAgentBackend({ backend: 'capy', ...(Object.keys(capy).length ? { capy } : {}) });
+      } else if (wanted === 'orca') {
         if (!view.orca.supported) throw new CliError('needs_user', 'Orca is only supported on macOS today.', 'Pick t3 or another installed agent from `serra agent list`.');
         if (!view.orca.installed) throw new CliError('needs_user', 'Orca isn’t installed on this Mac.', 'Install Orca, then run this again.');
         const hasOrcaFlags = typeof innerAgent === 'string' || typeof model === 'string' || typeof effort === 'string';
@@ -532,7 +568,7 @@ const agentSet: CommandSpec = {
         next = await handlers.meetings.setAgentBackend({ backend: 'orca', ...(orca ? { orca } : {}) });
       } else {
         const choice = view.agents.find((each) => each.id === wanted && !each.host);
-        if (!choice) throw new CliError('usage', 'No agent has that ID.', `Use t3 or one of: ${[...(view.orca.supported ? ['orca'] : []), ...view.agents.filter((each) => !each.host).map((each) => each.id)].join(', ')}.`);
+        if (!choice) throw new CliError('usage', 'No agent has that ID.', `Use t3 or one of: ${[...(view.orca.supported ? ['orca'] : []), 'capy', ...view.agents.filter((each) => !each.host).map((each) => each.id)].join(', ')}.`);
         if (!choice.installed) throw new CliError('needs_user', `${choice.name} isn’t installed on this computer.`, `Install it (${choice.command}), then run this again.`);
         next = await handlers.meetings.setAgentBackend({ backend: 'acp', agent: choice.id, ...(typeof model === 'string' ? { model } : {}) });
       }

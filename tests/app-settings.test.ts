@@ -360,6 +360,9 @@ test('Orca in Settings › Worker: card placement, draft hydration, dirty check,
     orcaAgent: 'cursor',
     orcaModel: 'gpt-5',
     orcaEffort: 'high',
+    capyProject: '',
+    capyModel: '',
+    capyDock: '',
   });
   assert.equal(agentDraftChanged(savedOrca, { ...savedOrca, orcaAgent: ' cursor ', orcaModel: ' gpt-5 ', orcaEffort: ' high ' }), false);
   assert.equal(agentDraftChanged(savedOrca, { ...savedOrca, orcaAgent: 'claude' }), true);

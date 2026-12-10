@@ -21,8 +21,8 @@ export const startedText = (task: Pick<StartedTask, 'title' | 'branch'>): string
 export const isT3Task = (task: Pick<StartedTask, 'backend'>): boolean => (task.backend ?? 't3') === 't3';
 
 /** Where New task says the worker's replies appear, based on the profile's chosen backend. */
-export const taskRepliesLabel = (backend: 't3' | 'acp' | 'orca'): string =>
-  backend === 'orca' ? 'Replies in Orca' : backend === 'acp' ? 'Replies in Jobs' : 'Replies in T3';
+export const taskRepliesLabel = (backend: 't3' | 'acp' | 'orca' | 'capy'): string =>
+  backend === 'orca' ? 'Replies in Orca' : backend === 'acp' || backend === 'capy' ? 'Replies in Jobs' : 'Replies in T3';
 
 /** A T3 link the window may open: `https:` only, as on the Jobs screen. */
 export const taskLink = (task: Pick<StartedTask, 'link'>): string | undefined =>

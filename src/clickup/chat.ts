@@ -6,7 +6,7 @@
  * reply with the number or the label; a file the worker attaches is named in the reply instead.
  */
 import { chatName } from '../chat/connection.ts';
-import { MessageGone, type Audience, type ChatPort, type HistoryLine, type InPlaceOf, type Notice, type OwnerNotify, type PersonId, type Replacement, type Target, type WorkerOut } from '../chat/port.ts';
+import { MessageGone, type Audience, type ChatPort, type HistoryLine, type InPlaceOf, type Notice, type OwnerNotify, type PersonId, type Replacement, type Target, type WorkerOut, CAPY_WAITING, capyUnavailableText } from '../chat/port.ts';
 import type { ThreadStore } from '../chat/threads.ts';
 import { clearedFor, type Cleared, type WorkerWriter } from '../chat/writer.ts';
 import type { Clock } from '../clock.ts';
@@ -48,12 +48,15 @@ const noticeText = (notice: Notice): string => {
       : 'I can\'t check who can see this conversation: I\'m missing access here. I\'ve told my owner how to fix it.';
     case 'fresh-session': return 'Some knowledge this conversation used has changed, so I\'m carrying on in a fresh session.';
     case 'test': return 'Test message from Serra: this chat works.';
-    case 'waiting-in-t3': return notice.where === 'orca'
+    case 'waiting-in-t3': return notice.where === 'capy'
+        ? CAPY_WAITING
+        : notice.where === 'orca'
       ? 'I\'m waiting for you in Orca: open Orca to answer. Messages here reach me once it\'s answered.'
       : notice.where === 'app'
       ? 'I\'m waiting for you in the Serra app: answer it in Jobs › Transcript. Messages here reach me once it\'s answered.'
       : 'I\'m waiting for you in T3: it needs an action there, such as a token, an approval, or a question ClickUp can\'t show. Messages here reach me once it\'s answered.';
     case 'orca-unavailable': return 'Orca isn’t running. Open Orca and this job will continue.';
+    case 'capy-unavailable': return capyUnavailableText(notice.reason);
     case 'images-unsupported': return `${notice.agent} can't see images, so it only got the file's path.`;
     case 'question-hint': return QUESTION_HINTS[notice.hint];
   }

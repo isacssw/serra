@@ -1,4 +1,4 @@
-// A job's run as a chat (Jobs › Chat), across T3, Orca and ACP: what was asked, what the agent said and did (tool calls and
+// A job's run as a chat (Jobs › Chat), across T3, Orca, Capy and ACP: what was asked, what the agent said and did (tool calls and
 // permissions as compact rows), its images, the turn streaming now, and a box to follow up or answer. It reads the
 // run through the bridge (an ACP run's record; a T3 or Orca run through its backend) while open, faster while a turn runs.
 // A T3 run keeps its T3 link in the header: T3 holds its tool calls. Replies and answers go through the bot.
@@ -16,11 +16,11 @@ import { chatItems, composer, contentSize, follow, statusLabel, type ChatItem, t
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export interface ChatRun { threadId: string; backend: 'acp' | 't3' | 'orca'; title: string }
+export interface ChatRun { threadId: string; backend: 'acp' | 't3' | 'orca' | 'capy'; title: string }
 
-/** How often the open chat reads the run: often while a turn streams, less when it's idle. T3 and Orca are a CLI call each time. */
+/** How often the open chat reads the run: often while a turn streams, less when it's idle. T3 and Orca are a CLI call each time, Capy an API call. */
 const pollMs = (chat: Chat | null, backend: ChatRun['backend']): number => {
-  if (backend === 't3' || backend === 'orca') return 4000;
+  if (backend === 't3' || backend === 'orca' || backend === 'capy') return 4000;
   return chat?.status === 'running' ? 800 : 2500;
 };
 
@@ -238,12 +238,12 @@ export const RunChat = ({ run, onClose }: { run: ChatRun | null; onClose: () => 
                 they show a generic icon. Add them here once an official mark is licensed for use. */}
             {run.backend === 't3'
               ? <ToolIcon brand={null} fallback={<Layers size={14} />} label="T3" className="size-8 bg-raised!" />
-              : run.backend === 'orca'
+              : run.backend === 'orca' || run.backend === 'capy'
                 ? <ToolIcon brand={brand} fallback={<Boxes size={15} />} label={chat?.agent ?? 'Orca'} className="size-8 bg-raised!" />
                 : <ToolIcon brand={brand} fallback={<Bot size={15} />} label={chat?.agent ?? 'Agent'} className="size-8 bg-raised!" />}
             <div className="flex min-w-0 flex-1 flex-col">
               <h2 className="truncate text-[15px] leading-5 font-semibold" title={run.title || chat?.title}>{run.title || chat?.title || 'Untitled'}</h2>
-              <p className="truncate text-xs leading-4 text-muted">{chat?.agent ?? (run.backend === 't3' ? 'T3' : run.backend === 'orca' ? 'Orca' : 'Agent')}</p>
+              <p className="truncate text-xs leading-4 text-muted">{chat?.agent ?? (run.backend === 't3' ? 'T3' : run.backend === 'orca' ? 'Orca' : run.backend === 'capy' ? 'Capy' : 'Agent')}</p>
             </div>
             {chat && <StatusPill chat={chat} />}
             {run.backend === 't3' && chat?.link && (
