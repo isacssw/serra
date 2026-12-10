@@ -57,6 +57,11 @@ export interface Profile {
    * owner's ClickUp user ID and that DM.
    */
   channels?: { telegram?: TelegramChannel; discord?: DiscordChannel; clickup?: ClickUpChannel };
+  /**
+   * Large knowledge bases (docs/knowledge-search.md). With `pull: true`, when the index a brief would carry is longer
+   * than `pullAboveChars` characters, the brief carries a small kernel instead and the worker searches the notes. Defaults: `KNOWLEDGE_PULL` in src/brief.ts.
+   */
+  knowledge?: { pull?: boolean; pullAboveChars?: number };
 }
 
 /** A Telegram bot the owner connected. IDs are Telegram's own numbers, as text. */
@@ -233,6 +238,13 @@ export const validateProfile = (value: unknown): Profile => {
       if (!CLICKUP_ID.test(string(clickup, 'workspaceId'))) throw new Error('Invalid ClickUp workspace ID');
       if (clickup.ownerId !== undefined && !CLICKUP_USER.test(string(clickup, 'ownerId'))) throw new Error('Invalid ClickUp owner ID');
       if (clickup.ownerDm !== undefined && !CLICKUP_ID.test(string(clickup, 'ownerDm'))) throw new Error('Invalid ClickUp DM ID');
+    }
+  }
+  if (value.knowledge !== undefined) {
+    const knowledge = object('knowledge');
+    if (knowledge.pull !== undefined && typeof knowledge.pull !== 'boolean') throw new Error('knowledge.pull must be true or false');
+    if (knowledge.pullAboveChars !== undefined && !(Number.isSafeInteger(knowledge.pullAboveChars) && Number(knowledge.pullAboveChars) >= 0)) {
+      throw new Error('knowledge.pullAboveChars must be a whole number of characters, 0 or more');
     }
   }
   if (value.branchPattern !== undefined) {

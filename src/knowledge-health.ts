@@ -999,6 +999,9 @@ const endedRules = (facts: Fact[], confirmed: Map<string, string>): FactPair[] =
   });
 };
 
+/** The line that starts the index's list of rules that disagree. */
+export const DISAGREE_HEADING = 'Rules that disagree. Follow the current one and say the other is out of date; ask the owner only where it says Serra can\'t tell.';
+
 /**
  * The index with a note on each row whose page a worker should weigh with care: `(draft: not confirmed)` or
  * `(confirmed 2026-08-01; may be out of date)`. Rows of fresh pages are left as they are.
@@ -1026,7 +1029,7 @@ export const markIndexRows = (index: string, files: KnowledgeFile[], now: Date, 
   for (const pair of listed) for (const path of new Set([pair.a.page, pair.b.page])) add(path, DISAGREE_MARK);
   const where = (page: string): string => `\`${page}\`, confirmed ${confirmed.get(page) || 'never'}`;
   const detail = listed.length === 0 ? '' : [
-    '', '', 'Rules that disagree. Follow the current one and say the other is out of date; ask the owner only where it says Serra can\'t tell.',
+    '', '', DISAGREE_HEADING,
     ...listed.map((pair) => {
       // When the dates or the words settle it, say which rule is current, so the worker doesn't have to weigh it.
       const newer = ended.includes(pair) ? 'a' : newerOf(pair, confirmed, now.toISOString().slice(0, 10));

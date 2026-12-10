@@ -40,6 +40,8 @@ export const PROFILE_SETTINGS = {
   updates: { appliesWhen: 'now', required: false },
   // Connected and paired from Settings › Channels, which restarts the bot.
   channels: { appliesWhen: 'after restart', required: false },
+  // When a brief carries a kernel and the worker searches (docs/knowledge-search.md).
+  knowledge: { appliesWhen: 'after restart', required: false },
 } as const satisfies Record<ProfileSection, SectionSetting>;
 
 export const PROFILE_SECTIONS = Object.keys(PROFILE_SETTINGS) as ProfileSection[];
