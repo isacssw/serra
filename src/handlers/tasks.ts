@@ -2,6 +2,7 @@
 // T3 thread exactly as the daemon does for a Slack request. The profile's tokens are never read here: a task needs no
 // Slack, and nothing from the config but the thread's details goes back to the window.
 import { orcaView, readAgentBackend } from '../agent/acp-agents.ts';
+import { capyBackendFor } from '../agent/capy-connect.ts';
 import { createOrcaBackend } from '../agent/orca.ts';
 import { toolSearchPath } from '../shell-path.ts';
 import { requestRun } from '../status-socket.ts';
@@ -27,7 +28,9 @@ export const tasksHandlers = (context: CoreContext, deps: TaskDeps = {}, daemon:
   const onAcp = (profileDir: string): boolean => readAgentBackend(profileDir).backend === 'acp';
   const depsFor = async (profileDir: string): Promise<TaskDeps> => {
     const settings = readAgentBackend(profileDir);
-    if (settings.backend !== 'orca' || deps.agent) return deps;
+    if (deps.agent) return deps;
+    if (settings.backend === 'capy') return { ...deps, agent: capyBackendFor(profileDir, deps.capy) };
+    if (settings.backend !== 'orca') return deps;
     const path = await (deps.searchPath ?? toolSearchPath)();
     const view = await orcaView(settings, path, {
       ...(deps.orcaDefaultBin !== undefined ? { env: {}, defaultBin: deps.orcaDefaultBin } : {}),

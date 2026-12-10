@@ -16,6 +16,8 @@ import { createEngine } from '../src/handlers/index.ts';
 import { botHandlers } from '../src/handlers/bot.ts';
 import { channelsHandlers } from '../src/handlers/channels.ts';
 import { jobsHandlers } from '../src/handlers/jobs.ts';
+import type { CapyDeps } from '../src/agent/capy-connect.ts';
+import { CAPY_TEST_KEY, createFakeCapy } from './fakes/capy.ts';
 import { meetingsHandlers } from '../src/handlers/meetings.ts';
 import { secretsHandlers } from '../src/handlers/secrets.ts';
 import type { CoreContext } from '../src/handlers/context.ts';
@@ -48,7 +50,7 @@ const draft = (id: string, name: string, slackUserId = 'U0123456789') => ({
 });
 
 /** A profiles folder with the bots named, each a real profile, and a `serra` that runs over fakes. */
-const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 'Friday']], options: { binDir?: string; orcaDefaultBin?: string } = {}): World => {
+const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 'Friday']], options: { binDir?: string; orcaDefaultBin?: string; capy?: CapyDeps } = {}): World => {
   // Short: the status socket's path must fit a Unix socket.
   const root = mkdtempSync(join(tmpdir(), 'sc-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -60,11 +62,12 @@ const world = (t: TestContext, bots: [id: string, name: string][] = [['friday', 
   const tools = { ...keychain.tools, op: join(root, 'no-op') };
   const buildFor = (platform: string) => (context: CoreContext) => ({
     ...createEngine(context),
-    ...(options.binDir !== undefined || options.orcaDefaultBin !== undefined
+    ...(options.binDir !== undefined || options.orcaDefaultBin !== undefined || options.capy !== undefined
       ? {
           meetings: meetingsHandlers(context, {
             ...(options.binDir !== undefined ? { searchPath: async () => options.binDir! } : {}),
             ...(options.orcaDefaultBin !== undefined ? { orcaDefaultBin: options.orcaDefaultBin } : {}),
+            ...(options.capy !== undefined ? { capy: options.capy } : {}),
             platform: platform === 'darwin' ? 'darwin' : 'linux',
           }),
         }
@@ -383,6 +386,38 @@ test('agent list and set: T3, Orca, or an installed agent; an unknown one is a u
   assert.equal((linuxList.json!.agents as { id: string }[]).some((entry) => entry.id === 'orca'), false);
   const linuxSet = await w.run(['agent', 'set', 'orca', '--json'], { platform: 'linux' });
   assert.equal(linuxSet.code, EXIT.needsUser);
+});
+
+test('agent set capy: refused without a key, the key from stdin is checked with Capy and kept out of every file and output', async (t) => {
+  const fake = createFakeCapy();
+  const items = new Map<string, string>();
+  const capy: CapyDeps = {
+    fetch: fake.fetch, platform: 'darwin',
+    store: { get: async (service, account) => items.get(`${service}/${account}`) ?? null, set: async (service, account, value) => { items.set(`${service}/${account}`, value); }, remove: async (service, account) => { items.delete(`${service}/${account}`); } },
+    readSecret: async (source) => (source.kind === 'keychain' ? items.get(`${source.service}/${source.account}`) ?? '' : ''),
+  };
+  const w = world(t, [['friday', 'Friday']], { binDir: '', capy });
+
+  const listed = await w.run(['agent', 'list', '--json']);
+  assert.deepEqual((listed.json!.agents as { id: string }[]).find((entry) => entry.id === 'capy'), { id: 'capy', name: 'Capy', installed: false, current: false });
+  const noKey = await w.run(['agent', 'set', 'capy', '--json']);
+  assert.equal(noKey.code, EXIT.needsUser);
+  assert.match(String((noKey.json!.error as { fix: string }).fix), /--key-stdin/);
+  assert.equal((await w.run(['agent', 'set', 't3', '--project', 'project_acme', '--json'])).code, EXIT.usage, '--project is Capy’s');
+
+  const refused = await w.run(['agent', 'set', 'capy', '--key-stdin', '--json'], { stdin: `capy_${'w'.repeat(43)}\n` });
+  assert.equal(refused.code, EXIT.failed);
+  assert.match(String((refused.json!.error as { message: string }).message), /Capy refused the API key/);
+
+  const set = await w.run(['agent', 'set', 'capy', '--key-stdin', '--project', 'project_acme', '--model', 'gpt-6', '--json'], { stdin: `${CAPY_TEST_KEY}\n` });
+  assert.equal(set.code, EXIT.ok, set.out);
+  assert.deepEqual(set.json!.current, { backend: 'capy', agent: null, name: 'Capy', model: 'gpt-6' });
+  assert.equal(items.get('dev.serra.friday/capy-api-key'), CAPY_TEST_KEY);
+  assert.ok(!set.out.includes(CAPY_TEST_KEY) && !allText(w.dirs.friday!).includes(CAPY_TEST_KEY), 'never in output or in the profile');
+  const after = await w.run(['agent', 'list', '--json']);
+  assert.deepEqual((after.json!.agents as { id: string }[]).find((entry) => entry.id === 'capy'), { id: 'capy', name: 'Capy', installed: true, current: true });
+  // With a key saved, `agent set capy` changes the settings without asking for it again.
+  assert.equal((await w.run(['agent', 'set', 'capy', '--dock', 'dock_mac', '--json'])).code, EXIT.ok);
 });
 
 test('a suggestion waits in the approval queue and becomes knowledge only when the owner approves it in the app', async (t) => {

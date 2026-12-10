@@ -9,6 +9,8 @@ import { installedOrcaAgents, listOrcaRepos, orcaStatus, type OrcaCallOptions, t
 import { createStore } from './state.ts';
 import { run } from './t3.ts';
 import { orcaView, readAgentBackend } from './agent/acp-agents.ts';
+import { capyClientFor, type CapyDeps } from './agent/capy-connect.ts';
+import { capyProjectFor } from './capy.ts';
 import { acpRunner, chosenAcpAgent } from './agent/select.ts';
 import { secretSource, sourceLabel } from './secrets.ts';
 import type { SecretName } from './contracts.ts';
@@ -32,6 +34,8 @@ export interface DiagnoseOptions {
   /** Injectable Orca CLI runner, search PATH, platform and default app bundle path for deterministic tests. */
   orcaExec?: OrcaRunner;
   orcaDefaultBin?: string;
+  /** Capy's API and key reader for deterministic tests. */
+  capy?: CapyDeps;
   platform?: NodeJS.Platform;
   path?: string;
 }
@@ -63,7 +67,7 @@ export const nodeProblem = (version: string): string | null => {
 /** Read-only connectivity checks. Never opens a Socket Mode connection or starts a T3 thread. */
 export const diagnose = async (
   config: Config,
-  { offline = false, nodeBinary, slack = slackAccount, orcaExec, orcaDefaultBin, platform, path: customPath }: DiagnoseOptions = {},
+  { offline = false, nodeBinary, slack = slackAccount, orcaExec, orcaDefaultBin, platform, path: customPath, capy }: DiagnoseOptions = {},
 ): Promise<Diagnostic[]> => {
   const results: Diagnostic[] = [];
   const check = async (name: string, work: () => string | Promise<string>): Promise<void> => {
@@ -120,7 +124,7 @@ export const diagnose = async (
     if (!name) throw new Error('Set git user.name and user.email in the project');
     return 'An author identity is configured';
   });
-  // The agent the owner picked is the one checked: T3, Orca, or an ACP agent (Claude Code, Codex…).
+  // The agent the owner picked is the one checked: T3, Orca, Capy, or an ACP agent (Claude Code, Codex…).
   const settings = readAgentBackend(config.profileDir);
   let resolvedOrcaBin: string | null = null;
   if (settings.backend === 't3') {
@@ -142,6 +146,12 @@ export const diagnose = async (
       resolvedOrcaBin = view.bin;
       return view.bin;
     });
+  } else if (settings.backend === 'capy') {
+    await check('Capy API key', () => {
+      const where = settings.capy?.key?.kind;
+      if (!where) throw new Error('Capy has no API key yet. Add one in Settings › Worker, or: pbpaste | serra agent set capy --key-stdin');
+      return where === 'keychain' ? 'In the Keychain' : where === '1password' ? 'A 1Password reference' : 'CAPY_API_KEY in the profile’s .env';
+    });
   } else {
     await check('Coding agent', async () => {
       const agent = chosenAcpAgent(config.profileDir);
@@ -157,6 +167,17 @@ export const diagnose = async (
       await check('T3 connection and project', async () => {
         await run(config.t3Bin, ['thread', 'list', '--project', config.project, '--json'], { timeoutMs: 15_000 });
         return 'Server reachable; project registered';
+      });
+    } else if (settings.backend === 'capy') {
+      await check('Capy connection and project', async () => {
+        const projects = await capyClientFor(config.profileDir, capy).projects();
+        const found = capyProjectFor(projects, config.profile.project.githubRepo || null, settings.capy?.project ?? null);
+        if (!found) {
+          throw new Error(settings.capy?.project
+            ? `The API key can’t see Capy project ${settings.capy.project}.`
+            : `No single Capy project holds ${config.profile.project.githubRepo || 'this repository'}. Add it to a project in Capy, or pick one in Settings › Worker.`);
+        }
+        return `Capy reachable; jobs run in ${found.name}`;
       });
     } else if (settings.backend === 'orca') {
       await check('Orca connection and project', async () => {

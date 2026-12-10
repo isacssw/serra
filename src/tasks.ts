@@ -21,6 +21,7 @@ import { worktreeRun, type AgentBackend } from './agent/backend.ts';
 import { createT3Backend } from './agent/t3.ts';
 import { jobThreadInput, run, showThread, startThread, threadPullRequest } from './t3.ts';
 import type { OrcaRunner } from './orca.ts';
+import type { CapyDeps } from './agent/capy-connect.ts';
 import type { StartThreadInput } from './types.ts';
 
 /** The channel a task's Jobs row shows, where a Slack job shows its channel ID. Slack IDs are upper case, so it can't clash. */
@@ -126,6 +127,8 @@ export interface TaskDeps {
   /** Injectable Orca CLI runner, default bundle, platform and search PATH, for deterministic handler tests when `backend === 'orca'`. */
   orcaExec?: OrcaRunner;
   orcaDefaultBin?: string;
+  /** Capy's API and key reader, for handler tests when `backend === 'capy'`. */
+  capy?: CapyDeps;
   platform?: NodeJS.Platform;
   searchPath?: () => Promise<string>;
   /** Brings the base branch up to date first, as the daemon does before every job. */

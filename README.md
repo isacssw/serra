@@ -26,7 +26,7 @@ Git worktree, and the answer, or a draft PR, comes back to the chat.</p>
 
 - **Any chat.** Mention or DM your bot in Slack, [Telegram](docs/telegram.md), [Discord](docs/discord.md) or
   [ClickUp Chat](docs/clickup.md).
-- **Any agent.** T3 Code, Orca, Claude Code, Codex, OpenCode, Gemini CLI, any ACP agent, or eve on Vercel.
+- **Any agent.** T3 Code, Orca, Capy, Claude Code, Codex, OpenCode, Gemini CLI, any ACP agent, or eve on Vercel.
 - **Your machine, your logins.** Each job on your machine runs in a fresh Git worktree with your own GitHub and agent
   sign-in. No model API keys to hand over.
 - **Careful by default.** The default brief asks for draft PRs and never to merge, force-push or touch production.
@@ -123,6 +123,7 @@ Pick one in **Settings › Worker › Agent**; it applies to the next job, and a
 |---|---|
 | **T3 Code** (default) | [T3 Code](https://github.com/pingdotgg/t3code) running with a provider signed in. Provider and model under **Settings › Worker**. |
 | **Orca** | [Orca](https://github.com/stablyai/orca) installed and running with an agent enabled (`claude`, `codex`, `cursor`, `opencode`, etc.). |
+| **Capy** | A [Capy](https://capy.ai) API key, and the job's GitHub repo in a Capy project. Runs in Capy's cloud (or your Capy Dock). |
 | Claude Code | `claude` installed and signed in. Serra ships the ACP adapter. |
 | Codex | `codex` installed and signed in. Serra ships the ACP adapter. |
 | OpenCode | `opencode` on your `PATH`. |
@@ -139,7 +140,7 @@ Add your own with **Add ACP agent** on the same screen, or in the profile's `age
 An agent bound to one app, such as [eve](https://eve.dev), takes a `cwd` (an absolute path). Serra then starts it in
 that folder and runs every job there instead of a worktree, and every approval waits for a person.
 
-How Orca and ACP runs differ from T3 (restarts, steering, permissions, images): [docs/agent-backends.md](docs/agent-backends.md).
+How Orca, Capy and ACP runs differ from T3 (restarts, steering, permissions, images): [docs/agent-backends.md](docs/agent-backends.md).
 
 ## Privacy and security
 

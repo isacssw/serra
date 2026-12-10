@@ -18,8 +18,9 @@ import { installedOrcaAgents, listOrcaModels, orcaStatus as probeOrcaStatus, ORC
 import { readT3Providers } from '../t3-providers.ts';
 import {
   addCustomAcpAgent, agentBackendConfigError, agentBackendPath, agentChoices, ensureAgentBackendFile,
-  eveView, normalizeOrcaChoice, orcaView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AgentBackendView,
+  capyView, eveView, normalizeCapyChoice, normalizeOrcaChoice, orcaView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AgentBackendView,
 } from '../agent/acp-agents.ts';
+import { capyStatus, forgetCapyKey, saveCapyKey, type CapyDeps } from '../agent/capy-connect.ts';
 import { checkEve, connectEve, disconnectEve, eveInput, type EveDeps } from '../agent/eve-connect.ts';
 import { EVE_AGENT_ID } from '../agent/eve-cloud.ts';
 import { acpRunner, chosenAcpAgent, chosenBackend } from '../agent/select.ts';
@@ -52,6 +53,8 @@ export interface MeetingsHandlerOptions {
   searchPath?: () => Promise<string>;
   /** The Keychain, secret reader and ACP backend eve's Check runs on (tests: fakes). */
   eve?: EveDeps;
+  /** Capy's API, Keychain and secret reader (tests: fakes). */
+  capy?: CapyDeps;
   /** Injectable Orca CLI runner, default app bundle path, and platform for deterministic tests. */
   orcaExec?: OrcaRunner;
   orcaDefaultBin?: string;
@@ -86,6 +89,7 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
       configPath: agentBackendPath(profileDir), configError: agentBackendConfigError(profileDir),
       eve: eveView(current.eve),
       orca: await orcaView(current, resolvedPath, viewOptions),
+      capy: capyView(current.capy),
     };
   };
   return {
@@ -128,10 +132,24 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
     },
     agentBackend: async (): Promise<AgentBackendView> => backendView(context.profileDir()),
     setAgentBackend: async (choice): Promise<AgentBackendView> => {
-      if (!isRecord(choice) || (choice.backend !== 't3' && choice.backend !== 'acp' && choice.backend !== 'orca')) {
-        throw new Error('Pick T3, Orca or an ACP agent.');
+      if (!isRecord(choice) || (choice.backend !== 't3' && choice.backend !== 'acp' && choice.backend !== 'orca' && choice.backend !== 'capy')) {
+        throw new Error('Pick T3, Orca, Capy or an ACP agent.');
       }
       const profileDir = context.profileDir();
+      if (choice.backend === 'capy') {
+        needsNewerBot(profileDir, 'capy');
+        const current = readAgentBackend(profileDir);
+        if (!current.capy?.key) throw new Error('Add a Capy API key first.');
+        // Only what the window may set: the key has its own call, which checks it with Capy first.
+        const requested = isRecord(choice.capy) ? { project: choice.capy.project, model: choice.capy.model, dock: choice.capy.dock } : undefined;
+        const merged = requested ? normalizeCapyChoice(current.capy, requested) : undefined;
+        writeAgentBackend(profileDir, {
+          backend: 'capy',
+          ...(requested ? { capy: { project: merged?.project ?? null, model: merged?.model ?? null, dock: merged?.dock ?? null } } : {}),
+        });
+        agentChanged();
+        return backendView(profileDir);
+      }
       if (choice.backend === 'orca') {
         needsNewerBot(profileDir, 'orca');
         const path = await searchPath();
@@ -204,6 +222,19 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
           error: shortError(error),
         };
       }
+    },
+    capyStatus: async () => capyStatus(context.profileDir(), options.capy),
+    saveCapyKey: async (key) => {
+      const profileDir = context.profileDir();
+      needsNewerBot(profileDir, 'capy');
+      return saveCapyKey(profileDir, key, options.capy);
+    },
+    forgetCapyKey: async (): Promise<AgentBackendView> => {
+      const profileDir = context.profileDir();
+      await forgetCapyKey(profileDir, options.capy?.store ? { store: options.capy.store } : {});
+      // Without its key Capy can't start anything: new work goes back to T3, as when eve is disconnected.
+      if (readAgentBackend(profileDir).backend === 'capy') { writeAgentBackend(profileDir, { backend: 't3' }); agentChanged(); }
+      return backendView(profileDir);
     },
     orcaModels: async (agent?: string): Promise<OrcaModel[]> => {
       if (agent !== undefined && typeof agent !== 'string') throw new Error('Pick an Orca agent first.');

@@ -140,7 +140,7 @@ export const NewTask = () => {
               <span className="flex items-center gap-1.5">
                 {backend === 'orca'
                   ? <Boxes size={13} strokeWidth={1.75} aria-hidden />
-                  : backend === 'acp'
+                  : backend === 'acp' || backend === 'capy'
                     ? <MessageSquareText size={13} strokeWidth={1.75} aria-hidden />
                     : <Layers size={13} strokeWidth={1.75} aria-hidden />}
                 {' '}{taskRepliesLabel(backend)}

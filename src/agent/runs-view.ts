@@ -1,6 +1,6 @@
 // What the app and `pnpm bot jobs` read about a run: an ACP run's state and PR from its record in the profile
 // (src/agent/acp.ts), files only, so it works whether or not the daemon runs; and the chat view of any backend's
-// run (the record for ACP, the backend's `read` for T3 and Orca), with the images its messages name.
+// run (the record for ACP, the backend's `read` for T3, Orca and Capy), with the images its messages name.
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, sep } from 'node:path';
 import { readOrcaAgent, showOrcaAgent, type OrcaCallOptions } from '../orca.ts';
@@ -9,6 +9,7 @@ import type { TaskState, TaskStateLookup } from '../tasks.ts';
 import { readRunRecord, type LiveTurn, type TranscriptEntry } from './acp.ts';
 import { acpAgents, readAgentBackend } from './acp-agents.ts';
 import type { AgentBackend, QuestionRequest } from './backend.ts';
+import type { CapyBackend } from './capy.ts';
 import { allowedRoots } from '../images.ts';
 import { AGENT_IMAGES_DIR } from './images.ts';
 import { orcaProgress } from './orca.ts';
@@ -48,7 +49,7 @@ export const acpRunState = (profileDir: string, threadId: string): (TaskState & 
 /** A run as the app's chat view shows it, on any backend. */
 export interface RunChat {
   threadId: string;
-  backend: 'acp' | 't3' | 'orca';
+  backend: 'acp' | 't3' | 'orca' | 'capy';
   /** The agent's id (`claude`, `codex`, …, or `t3`), for its mark, and its name as copy shows it. */
   agentId: string;
   agent: string;
@@ -135,6 +136,55 @@ export const orcaChat = async (
     waiting: [],
     ...(waiting ? { replyBlocked: 'Answer in Orca' } : {}),
   };
+};
+
+/** A Capy thread's chat, read through its backend: its messages and state. What Capy asks the owner is answered in Capy. */
+export const capyChat = async (backend: Pick<AgentBackend, 'read'>, threadId: string, title = ''): Promise<RunChat> => {
+  const { thread, messages } = await backend.read(threadId, T3_CHAT_MESSAGES);
+  const waiting = (thread.pendingRequestCount ?? 0) > 0;
+  return {
+    threadId,
+    backend: 'capy',
+    agentId: 'capy',
+    agent: 'Capy',
+    title,
+    status: waiting ? 'waiting' : thread.activeRunId ? 'running' : thread.error ? 'failed' : 'idle',
+    ...(thread.error ? { error: thread.error } : {}),
+    lines: messages.flatMap((message): TranscriptEntry[] => ((message.role === 'user' || message.role === 'assistant') && message.text
+      ? [{ role: message.role, runId: message.runId ?? '', text: message.text, at: '' }] : [])),
+    live: null,
+    waiting: [],
+    ...(waiting ? { replyBlocked: 'Answer in Capy' } : {}),
+  };
+};
+
+/** A Capy thread's live state, title and PR for its Jobs row. Null when Capy can't be reached or the thread is gone. */
+export const capyRunState = async (backend: Pick<CapyBackend, 'snapshot'>, threadId: string): Promise<(TaskState & { title?: string; failed?: string }) | null> => {
+  try {
+    const { detail, title, updatedAt } = await backend.snapshot(threadId);
+    const { thread, messages } = detail;
+    // Capy puts a PR it opens in its reply's text; the thread itself has no PR field.
+    const pr = messages.filter((message) => message.role === 'assistant').flatMap((message) => message.text?.match(PR_IN_TEXT) ?? [])
+      .filter((url) => GITHUB_PR_URL.test(url)).at(-1);
+    return {
+      running: thread.activeRunId !== null && (thread.pendingRequestCount ?? 0) === 0,
+      waiting: (thread.pendingRequestCount ?? 0) > 0,
+      ...(title ? { title } : {}),
+      ...(thread.error && thread.activeRunId === null ? { failed: thread.error } : {}),
+      ...(pr ? { pr } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+      ...(thread.latestRunId ? { latestRunId: thread.latestRunId } : {}),
+    };
+  } catch {
+    return null;
+  }
+};
+
+/** A `ThreadLookup` through Capy's API: title and GitHub PR URL, or null when Capy can't be reached. */
+export const capyThreadLookup = (state: (threadId: string) => ReturnType<typeof capyRunState>): ThreadLookup => async (threadId) => {
+  const found = await state(threadId);
+  if (!found) return null;
+  return { ...(found.title ? { title: found.title } : {}), ...(found.pr ? { pr: found.pr } : {}) };
 };
 
 /** An Orca session's live state, title and PR for its Jobs row. Null when Orca is closed or the session is missing. */

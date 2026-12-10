@@ -1,7 +1,7 @@
 // Pure rules for Settings › Worker › Agent backend: parsing an ACP command line, deriving a stable agent ID, and
 // validating the "Add ACP agent" dialog before saving. Free of React, Electron and Node so `node --test` tests it directly.
 import type { AcpAgentChoice } from '../../../../src/agent/acp-agents.ts';
-import type { OrcaModel, OrcaRuntimeStatus } from '../../../../src/api.ts';
+import type { CapyStatus, OrcaModel, OrcaRuntimeStatus } from '../../../../src/api.ts';
 
 export interface ParsedCommand {
   command: string;
@@ -96,17 +96,17 @@ export const customAgents = (agents: readonly AcpAgentChoice[]): AcpAgentChoice[
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Which mark an agent or a T3 provider shows: a brand where Serra has one, else a generic glyph. */
-export type AgentMark = 't3' | 'orca' | 'claude' | 'codex' | 'opencode' | 'gemini' | 'cursor' | 'antigravity' | 'eve' | 'custom';
+export type AgentMark = 't3' | 'orca' | 'capy' | 'claude' | 'codex' | 'opencode' | 'gemini' | 'cursor' | 'antigravity' | 'eve' | 'custom';
 
 const MARKS: Record<string, AgentMark> = {
-  orca: 'orca', claude: 'claude', claudeagent: 'claude', codex: 'codex', opencode: 'opencode', gemini: 'gemini', cursor: 'cursor',
+  orca: 'orca', capy: 'capy', claude: 'claude', claudeagent: 'claude', codex: 'codex', opencode: 'opencode', gemini: 'gemini', cursor: 'cursor',
   antigravity: 'antigravity',
 };
 
 /** The mark for an ACP agent id, Orca inner agent, or a T3 driver kind (`claudeAgent`, `codex`, …). Unknown ones are `custom`. */
 export const agentMark = (id: string): AgentMark => MARKS[id.toLowerCase()] ?? 'custom';
 
-/** One choice in the Agent picker: T3, Orca, or an ACP agent. `value` is `t3`, `orca`, or `acp:<id>`. */
+/** One choice in the Agent picker: T3, Orca, Capy, or an ACP agent. `value` is `t3`, `orca`, `capy`, or `acp:<id>`. */
 export interface AgentOption {
   value: string;
   name: string;
@@ -118,10 +118,14 @@ export interface AgentOption {
   custom: boolean;
 }
 
-/** T3 first (the default), then Orca on macOS, then the built-in ACP agents and eve on Vercel (named by its host), then the owner's own. */
+/**
+ * T3 first (the default), then Orca on macOS, then Capy, then the built-in ACP agents and eve on Vercel (named by its
+ * host), then the owner's own. Capy can always be picked: its key goes in the section it opens.
+ */
 export const agentOptions = (
   agents: readonly AcpAgentChoice[],
   orca?: { installed: boolean; supported?: boolean },
+  capy?: { key: string | null },
 ): AgentOption[] => [
   { value: 't3', name: 'T3 Code', detail: 'Default · any provider', mark: 't3', disabled: false, custom: false },
   ...(orca?.supported === false ? [] : [{
@@ -132,6 +136,14 @@ export const agentOptions = (
     disabled: !(orca?.installed ?? false),
     custom: false,
   }]),
+  ...(capy ? [{
+    value: 'capy',
+    name: 'Capy',
+    detail: capy.key ? 'Cloud threads · API' : 'Needs an API key',
+    mark: 'capy' as const,
+    disabled: false,
+    custom: false,
+  }] : []),
   ...[...agents.filter((agent) => !agent.custom), ...agents.filter((agent) => agent.custom)].map((agent): AgentOption => ({
     value: `acp:${agent.id}`,
     name: agent.name,
@@ -186,13 +198,16 @@ export const orcaModelDescription = (status: OrcaRuntimeStatus | null, loading =
   return 'Open Orca to pick from installed agents. Empty uses Orca’s defaults.';
 };
 
-/** The picker's draft: the chosen option, an ACP agent's model, and Orca's inner agent, model and effort. */
+/** The picker's draft: the chosen option, an ACP agent's model, Orca's inner agent, model and effort, and Capy's project, model and Dock. */
 export interface AgentDraft {
   choice: string;
   model: string;
   orcaAgent: string;
   orcaModel: string;
   orcaEffort: string;
+  capyProject: string;
+  capyModel: string;
+  capyDock: string;
 }
 
 /** An empty T3 draft before the saved backend view loads. */
@@ -202,31 +217,44 @@ export const emptyAgentDraft = (): AgentDraft => ({
   orcaAgent: '',
   orcaModel: '',
   orcaEffort: '',
+  capyProject: '',
+  capyModel: '',
+  capyDock: '',
 });
 
 /** What is saved now, as a draft. */
 export const savedAgentDraft = (view: {
-  backend: 't3' | 'acp' | 'orca';
+  backend: 't3' | 'acp' | 'orca' | 'capy';
   agent: string | null;
   models: Record<string, string>;
   orca?: { agent?: string | null; model?: string | null; effort?: string | null };
+  capy?: { project?: string | null; model?: string | null; dock?: string | null };
 }): AgentDraft => {
-  const orca = {
+  const rest = {
     orcaAgent: view.orca?.agent ?? '',
     orcaModel: view.orca?.model ?? '',
     orcaEffort: view.orca?.effort ?? '',
+    capyProject: view.capy?.project ?? '',
+    capyModel: view.capy?.model ?? '',
+    capyDock: view.capy?.dock ?? '',
   };
-  if (view.backend === 'orca') return { choice: 'orca', model: '', ...orca };
+  if (view.backend === 'orca') return { choice: 'orca', model: '', ...rest };
+  if (view.backend === 'capy') return { choice: 'capy', model: '', ...rest };
   if (view.backend === 'acp' && view.agent) {
-    return { choice: `acp:${view.agent}`, model: view.models[view.agent] ?? '', ...orca };
+    return { choice: `acp:${view.agent}`, model: view.models[view.agent] ?? '', ...rest };
   }
-  return { choice: 't3', model: '', ...orca };
+  return { choice: 't3', model: '', ...rest };
 };
 
 /** Whether Save has something to send. */
 export const agentDraftChanged = (saved: AgentDraft, draft: AgentDraft): boolean => {
   if (saved.choice !== draft.choice) return true;
   if (draft.choice === 't3') return false;
+  if (draft.choice === 'capy') {
+    return saved.capyProject.trim() !== draft.capyProject.trim()
+      || saved.capyModel.trim() !== draft.capyModel.trim()
+      || saved.capyDock.trim() !== draft.capyDock.trim();
+  }
   if (draft.choice === 'orca') {
     const savedModel = saved.orcaModel.trim();
     const draftModel = draft.orcaModel.trim();
@@ -242,11 +270,15 @@ export const agentDraftChanged = (saved: AgentDraft, draft: AgentDraft): boolean
 export type AgentBackendChoice =
   | { backend: 't3' }
   | { backend: 'orca'; orca: { agent: string | null; model: string | null; effort: string | null } }
+  | { backend: 'capy'; capy: { project: string | null; model: string | null; dock: string | null } }
   | { backend: 'acp'; agent: string; model: string };
 
 /** The `setAgentBackend` call for a draft. */
 export const agentChoice = (draft: AgentDraft): AgentBackendChoice => {
   if (draft.choice === 't3') return { backend: 't3' };
+  if (draft.choice === 'capy') {
+    return { backend: 'capy', capy: { project: draft.capyProject.trim() || null, model: draft.capyModel.trim() || null, dock: draft.capyDock.trim() || null } };
+  }
   if (draft.choice === 'orca') {
     const agent = draft.orcaAgent.trim() || null;
     const model = draft.orcaModel.trim() || null;
@@ -254,4 +286,45 @@ export const agentChoice = (draft: AgentDraft): AgentBackendChoice => {
     return { backend: 'orca', orca: { agent, model, effort } };
   }
   return { backend: 'acp', agent: draft.choice.slice(4), model: draft.model.trim() };
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Capy
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Where the Capy key is, as the key row says it. */
+export const capyKeyLine = (key: string | null, status: CapyStatus | null, loading: boolean): string => {
+  if (!key) return 'No API key yet. Make one in Capy › Settings › API.';
+  const where = key === 'keychain' ? 'Keychain' : key === '1password' ? '1Password' : 'the profile’s .env';
+  if (loading) return `Key in ${where} · Checking with Capy…`;
+  if (status?.problem) return `Key in ${where} · ${status.problem}`;
+  if (status) return `Key in ${where} · Connected, ${status.projects.length} ${status.projects.length === 1 ? 'project' : 'projects'}.`;
+  return `Key in ${where}.`;
+};
+
+/** The project picker: match by the job's repository (the default), then each project with its repos. A saved id Capy no longer lists stays. */
+export const capyProjectOptions = (
+  projects: CapyStatus['projects'],
+  current: string,
+): { value: string; label: string; detail?: string }[] => {
+  const options: { value: string; label: string; detail?: string }[] = [
+    { value: '', label: 'Match the job’s repository' },
+    ...projects.map((project) => ({ value: project.id, label: project.name, ...(project.repos.length ? { detail: project.repos.join(', ') } : {}) })),
+  ];
+  if (current && !projects.some((project) => project.id === current)) options.push({ value: current, label: current, detail: 'Saved' });
+  return options;
+};
+
+/** The model picker: Capy's default (named when Capy says which), each model the key can use, and a saved one it no longer lists. */
+export const capyModelOptions = (
+  models: CapyStatus['models'],
+  defaultModel: string | null,
+  current: string,
+): { value: string; label: string; detail?: string }[] => {
+  const options: { value: string; label: string; detail?: string }[] = [
+    { value: '', label: defaultModel ? `Capy default (${defaultModel})` : 'Capy default' },
+    ...models.map((model) => ({ value: model.id, label: model.name, ...(model.name !== model.id ? { detail: model.id } : {}) })),
+  ];
+  if (current && !models.some((model) => model.id === current)) options.push({ value: current, label: current, detail: 'Saved' });
+  return options;
 };

@@ -1,6 +1,8 @@
 // Jobs screen (APP-12), on APP-7's read service and worktree cleanup. Only parses input and calls `src/`.
 import { join } from 'node:path';
 import { orcaView, readAgentBackend } from '../agent/acp-agents.ts';
+import { capyBackendFor, type CapyDeps } from '../agent/capy-connect.ts';
+import type { CapyBackend } from '../agent/capy.ts';
 import { createOrcaBackend } from '../agent/orca.ts';
 import { applyWorktreeCleanup, planWorktreeCleanup, profileT3Bin, runCommand, type Runner } from '../cleanup.ts';
 import { listJobs, t3ThreadLookup, type ThreadInfo, type ThreadLookup } from '../jobs.ts';
@@ -9,7 +11,7 @@ import { slackWorkspace } from '../secrets.ts';
 import { slackMentions, slackPlainText, type SlackNames } from '../slack-names.ts';
 import { readState } from '../state.ts';
 import { readTasks, t3TaskState } from '../tasks.ts';
-import { acpChat, chatImage, orcaChat, orcaRunState, t3Chat } from '../agent/runs-view.ts';
+import { acpChat, capyChat, capyRunState, capyThreadLookup, chatImage, orcaChat, orcaRunState, t3Chat } from '../agent/runs-view.ts';
 import { createT3Backend } from '../agent/t3.ts';
 import { showThread } from '../t3.ts';
 import { isRecord } from '../json-guards.ts';
@@ -34,6 +36,8 @@ export interface JobsDeps {
   daemon?: typeof requestRun;
   /** Runs the Orca CLI. Default: `run` from `src/t3.ts`, which keeps stdout and honours timeout and stdin. */
   orcaRun?: OrcaRunner;
+  /** Capy's API and key reader (tests: fakes). */
+  capy?: CapyDeps;
 }
 
 const runThread = (value: unknown): string => {
@@ -42,9 +46,9 @@ const runThread = (value: unknown): string => {
 };
 
 /** A run as the renderer names it: its thread and backend. */
-const runOf = (value: unknown): { threadId: string; backend: 'acp' | 't3' | 'orca' } => {
+const runOf = (value: unknown): { threadId: string; backend: 'acp' | 't3' | 'orca' | 'capy' } => {
   const run = isRecord(value) ? value : {};
-  if (run.backend !== 'acp' && run.backend !== 't3' && run.backend !== 'orca') throw new Error('That run is missing.');
+  if (run.backend !== 'acp' && run.backend !== 't3' && run.backend !== 'orca' && run.backend !== 'capy') throw new Error('That run is missing.');
   return { threadId: runThread(run.threadId), backend: run.backend };
 };
 
@@ -127,7 +131,18 @@ const channelNames = (profileDir: string): Map<string, string> => {
   } catch { return new Map(); }
 };
 
-export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () => new Date(), worktreesRoot, names, slackNames = {}, daemon = requestRun, orcaRun }: JobsDeps = {}): Handlers<'jobs'> => {
+export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () => new Date(), worktreesRoot, names, slackNames = {}, daemon = requestRun, orcaRun, capy }: JobsDeps = {}): Handlers<'jobs'> => {
+  // One Capy backend per profile while the app runs, so its transcripts are read on from where they were, not again.
+  let capyHeld: { profileDir: string; backend: CapyBackend } | null = null;
+  const capyFor = (profileDir: string): CapyBackend => {
+    if (capyHeld?.profileDir !== profileDir) capyHeld = { profileDir, backend: capyBackendFor(profileDir, capy) };
+    return capyHeld.backend;
+  };
+  const hasCapyRun = (profileDir: string): boolean => {
+    try { if (Object.values(readState(join(profileDir, 'state.json')).jobs).some((job) => job.backend === 'capy')) return true; } catch { /* unreadable */ }
+    try { if (readTasks(profileDir).some((task) => task.backend === 'capy')) return true; } catch { /* unreadable */ }
+    return false;
+  };
   /** The ACP backend a run is on, from its record. */
   const backendOf = (threadId: string): string => {
     const found = acpChat(context.profileDir(), threadId);
@@ -192,6 +207,16 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
         orcaStates.set(threadId, state);
         return state;
       };
+      // Capy: one thread read and one transcript read per thread, for both its row state and its title/PR.
+      const capyOn = settings.backend === 'capy' || hasCapyRun(profileDir);
+      const capyStates = new Map<string, ReturnType<typeof capyRunState>>();
+      const capyStateOf = (threadId: string): ReturnType<typeof capyRunState> => {
+        const held = capyStates.get(threadId);
+        if (held) return held;
+        const state = capyRunState(capyFor(profileDir), threadId);
+        capyStates.set(threadId, state);
+        return state;
+      };
       const { jobs } = await listJobs(profileDir, {
         now: now(),
         ...(slackUrl ? { slackUrl } : {}),
@@ -208,6 +233,7 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
           }, () => now().getTime()),
           orcaRuns: orcaStateOf,
         } : {}),
+        ...(capyOn ? { capyThreads: capyThreadLookup(capyStateOf), capyRuns: capyStateOf } : {}),
       });
       return withNames(jobs, namesFor(profileDir), channelNames(profileDir));
     },
@@ -228,6 +254,7 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
         });
         return orcaChat(orca, threadId, title, innerAgent ?? 'orca');
       }
+      if (backend === 'capy') return capyChat(capyFor(profileDir), threadId, title);
       return t3Chat(t3(), threadId, title);
     },
     image: (path) => {
@@ -241,7 +268,7 @@ export const jobsHandlers = (context: CoreContext, { run = runCommand, now = () 
       if (typeof message !== 'string' || !message.trim() || message.length > 8_000) throw new Error('Write a reply.');
       await daemon(context.profileDir(), {
         op: 'send',
-        backend: backend === 'acp' ? backendOf(threadId) : backend === 'orca' ? 'orca' : 't3',
+        backend: backend === 'acp' ? backendOf(threadId) : backend === 'orca' || backend === 'capy' ? backend : 't3',
         threadId,
         message: message.trim(),
       });

@@ -1,7 +1,7 @@
 // The agent backends a long-running Serra follows threads on: T3, Orca, and each ACP agent the owner picked (an ACP
 // agent is one process for all its runs; an edit to its setup or model starts a new one for the next job). New work
 // goes to the owner's current choice (`agent-backend.json`, read each time); a job or task keeps the backend it started
-// on, by its key (`t3`, `orca`, `orca:<agent>`, `acp:<agent>`), so changing the choice never moves a running job.
+// on, by its key (`t3`, `orca`, `orca:<agent>`, `capy`, `acp:<agent>`), so changing the choice never moves a running job.
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { passedEnv } from '../exec.ts';
@@ -10,6 +10,7 @@ import { loginEnvironment, type LoginEnvironment } from '../shell-path.ts';
 import { createAcpBackend, readRunRecord } from './acp.ts';
 import { acpAgents, readAgentBackend, resolveOrcaBinPath, type AcpAgent } from './acp-agents.ts';
 import { remoteAgentEnv, type EveSecret } from './eve-cloud.ts';
+import { capyBackendFor } from './capy-connect.ts';
 import { createOrcaBackend } from './orca.ts';
 import { readStoredSecret } from '../secrets.ts';
 import type { AgentBackend } from './backend.ts';
@@ -57,6 +58,7 @@ export const envFor = (agent: AcpAgent, readSecret: (source: EveSecret) => Promi
 
 export const createBackendPool = ({
   profileDir, t3, log = () => {}, makeAcp = createAcpBackend, makeOrca = createOrcaBackend, orcaBin, readSecret,
+  makeCapy = (directory) => capyBackendFor(directory, readSecret ? { readSecret } : {}),
 }: {
   profileDir: string;
   t3: AgentBackend;
@@ -64,6 +66,8 @@ export const createBackendPool = ({
   makeAcp?: typeof createAcpBackend;
   makeOrca?: typeof createOrcaBackend;
   orcaBin?: string;
+  /** Makes Capy's backend on the profile's settings (tests: one on a fake API). */
+  makeCapy?: (profileDir: string) => AgentBackend;
   /** Reads an agent's secret (tests: a fake); the Keychain or 1Password otherwise. */
   readSecret?: (source: EveSecret) => Promise<string>;
 }): AgentBackends => {
@@ -74,6 +78,20 @@ export const createBackendPool = ({
   const retired = new Map<string, AgentBackend[]>();
   const routers = new Map<string, AgentBackend>();
   const orcaBackends = new Map<string, { setup: string; backend: AgentBackend }>();
+  // Capy's threads live on Capy, by id: any instance can follow any of them. A new project, model or Dock only changes
+  // where new threads start, so it makes a new instance for the next one; the key is read at each request anyway.
+  let capyBackend: { setup: string; backend: AgentBackend } | null = null;
+  const latestCapy = (): AgentBackend => {
+    const capy = readAgentBackend(profileDir).capy;
+    const setup = JSON.stringify([capy?.project ?? null, capy?.model ?? null, capy?.dock ?? null]);
+    if (capyBackend?.setup === setup) return capyBackend.backend;
+    if (capyBackend) {
+      void capyBackend.backend.close();
+      log('Capy’s setup changed: new work starts on it as saved.');
+    }
+    capyBackend = { setup, backend: makeCapy(profileDir) };
+    return capyBackend.backend;
+  };
 
   const latestOrca = (key: string): AgentBackend => {
     const settings = readAgentBackend(profileDir);
@@ -182,6 +200,7 @@ export const createBackendPool = ({
 
   const get = (key: string): AgentBackend => {
     if (key === 't3') return t3;
+    if (key === 'capy') return latestCapy();
     if (key === 'orca' || (key.startsWith('orca:') && key.length > 5)) return latestOrca(key);
     if (!key.startsWith('acp:')) throw new Error(`This thread runs on ${key}, which this Serra doesn't recognize.`);
     const found = routers.get(key);
@@ -193,6 +212,7 @@ export const createBackendPool = ({
   return {
     current: () => {
       const settings = readAgentBackend(profileDir);
+      if (settings.backend === 'capy') return get('capy');
       if (settings.backend === 'orca') return get(settings.orca?.agent ? `orca:${settings.orca.agent}` : 'orca');
       if (settings.backend === 'acp' && settings.agent) return get(`acp:${settings.agent}`);
       return t3;
@@ -215,7 +235,9 @@ export const createBackendPool = ({
       await Promise.all([
         ...[...routers.values()].map((backend) => backend.close()),
         ...[...orcaBackends.values()].map(({ backend }) => backend.close()),
+        ...(capyBackend ? [capyBackend.backend.close()] : []),
       ]);
+      capyBackend = null;
       routers.clear();
       orcaBackends.clear();
       await t3.close();

@@ -13,6 +13,9 @@ import { fileURLToPath } from 'node:url';
 import { writeFileAtomic } from '../config.ts';
 import { isRecord, parseJson } from '../json-guards.ts';
 import { findOrca, isOrcaBinary, type OrcaRunner } from '../orca.ts';
+import { isCapyId } from '../capy.ts';
+import type { SecretSource } from '../contracts.ts';
+import { validateSecretSource } from '../secrets.ts';
 import { EVE_AGENT_ID, eveCloudAgent, eveSentence, parseEveCloud, type EveCheck, type EveCloud, type EveSecret } from './eve-cloud.ts';
 
 /** An adapter Serra ships: the npm package, the CLI it drives, and the variable that tells it where that CLI is. */
@@ -74,8 +77,28 @@ export interface OrcaConfig {
   environment?: string | null;
 }
 
+/** Where the Capy API key is: the Keychain, a 1Password reference, or `CAPY_API_KEY` in the profile's `.env`. */
+export type CapyKeySource = SecretSource;
+
+/** Capy (`capy` in `agent-backend.json`, src/agent/capy.ts). Never the key itself, only where it is. */
+export interface CapyConfig {
+  /** The Capy project jobs run in; absent, the one project that holds the job's GitHub repository. */
+  project?: string;
+  /** Capy's model id; absent, Capy's default. */
+  model?: string;
+  /** A Capy Dock (a machine the owner runs `capy dock` on) to run threads on; absent, Capy's cloud. */
+  dock?: string;
+  /** Where the API key is kept. */
+  key?: CapyKeySource;
+  /** When the key was last saved: a new key applies to the next request. */
+  keySavedAt?: string;
+}
+
+/** The backends `agent-backend.json` can name. An older build reads any other as `t3`. */
+export type AgentBackendId = 't3' | 'acp' | 'orca' | 'capy';
+
 export interface AgentBackendSettings {
-  backend: 't3' | 'acp' | 'orca';
+  backend: AgentBackendId;
   /** The ACP agent's id, when `backend` is `acp`. */
   agent: string | null;
   /** Agents the owner added in the file, or built-in ones they changed (same id). */
@@ -86,6 +109,8 @@ export interface AgentBackendSettings {
   eve?: EveCloud;
   /** Optional Orca configuration (`orca` in `agent-backend.json`). Absent when empty or unconfigured. */
   orca?: OrcaConfig;
+  /** Capy's settings (`capy` in `agent-backend.json`). Absent when empty. */
+  capy?: CapyConfig;
 }
 
 const DEFAULTS: AgentBackendSettings = { backend: 't3', agent: null, custom: [], models: {} };
@@ -98,6 +123,8 @@ const isModel = (value: unknown): value is string => typeof value === 'string' &
 const isOrcaAgent = (value: string): boolean => AGENT_ID.test(value) && !value.startsWith('-');
 const isOrcaEffort = (value: string): boolean => ORCA_EFFORT.test(value) && !value.startsWith('-');
 const isOrcaEnvironment = (value: string): boolean => value.length > 0 && value.length <= 80 && !/[\r\n\0]/.test(value) && !value.startsWith('-');
+/** A Capy project, model or Dock id. */
+const isCapyField = (value: string): boolean => isCapyId(value);
 
 const slugifyId = (name: string): string =>
   name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -138,6 +165,28 @@ const parseOrcaConfig = (value: unknown): OrcaConfig | undefined => {
   return Object.keys(orca).length > 0 ? orca : undefined;
 };
 
+const parseCapyKey = (value: unknown): CapyKeySource | null => {
+  try { return validateSecretSource(value); } catch { return null; }
+};
+
+const parseCapyConfig = (value: unknown): CapyConfig | undefined => {
+  if (!isRecord(value)) return undefined;
+  const field = (raw: unknown): string | null => (typeof raw === 'string' && isCapyField(raw.trim()) ? raw.trim() : null);
+  const project = field(value.project);
+  const model = typeof value.model === 'string' && isModel(value.model.trim()) ? value.model.trim() : null;
+  const dock = field(value.dock);
+  const key = value.key === undefined ? null : parseCapyKey(value.key);
+  const keySavedAt = typeof value.keySavedAt === 'string' ? value.keySavedAt : null;
+  const capy: CapyConfig = {
+    ...(project ? { project } : {}),
+    ...(model ? { model } : {}),
+    ...(dock ? { dock } : {}),
+    ...(key ? { key } : {}),
+    ...(keySavedAt ? { keySavedAt } : {}),
+  };
+  return Object.keys(capy).length > 0 ? capy : undefined;
+};
+
 export const readAgentBackend = (profileDir: string): AgentBackendSettings => {
   let text: string;
   try { text = readFileSync(agentBackendPath(profileDir), 'utf8'); } catch { return DEFAULTS; }
@@ -149,8 +198,9 @@ export const readAgentBackend = (profileDir: string): AgentBackendSettings => {
   const models = isRecord(value.models) ? Object.fromEntries(Object.entries(value.models).filter((entry): entry is [string, string] => isModel(entry[1]))) : {};
   const eve = parseEveCloud(value.eve);
   const orca = parseOrcaConfig(value.orca);
-  const backend = value.backend === 'orca' ? 'orca' : value.backend === 'acp' && agent ? 'acp' : 't3';
-  return { backend, agent, custom, models, ...(eve ? { eve } : {}), ...(orca ? { orca } : {}) };
+  const capy = parseCapyConfig(value.capy);
+  const backend = value.backend === 'orca' ? 'orca' : value.backend === 'capy' ? 'capy' : value.backend === 'acp' && agent ? 'acp' : 't3';
+  return { backend, agent, custom, models, ...(eve ? { eve } : {}), ...(orca ? { orca } : {}), ...(capy ? { capy } : {}) };
 };
 
 const isNotFound = (error: unknown): boolean => isRecord(error) && error.code === 'ENOENT';
@@ -174,6 +224,22 @@ const orcaConfigProblem = (value: Record<string, unknown>): string | null => {
   return null;
 };
 
+const capyConfigProblem = (value: Record<string, unknown>): string | null => {
+  for (const name of ['project', 'dock'] as const) {
+    const raw = value[name];
+    if (raw !== undefined && raw !== null && (typeof raw !== 'string' || (raw.trim() !== '' && !isCapyField(raw.trim())))) {
+      return `The "capy.${name}" field in ${AGENT_BACKEND_FILE} is not a valid Capy id.`;
+    }
+  }
+  if (value.model !== undefined && value.model !== null && (typeof value.model !== 'string' || (value.model.trim() !== '' && !isModel(value.model.trim())))) {
+    return `The "capy.model" field in ${AGENT_BACKEND_FILE} is not a valid model name.`;
+  }
+  if (value.key !== undefined && value.key !== null && parseCapyKey(value.key) === null) {
+    return `The "capy.key" field in ${AGENT_BACKEND_FILE} must say where the key is: keychain, 1password or env.`;
+  }
+  return null;
+};
+
 /** Reports a syntax or shape problem in an existing `agent-backend.json`, or null when missing or valid. */
 export const agentBackendConfigError = (profileDir: string): string | null => {
   let text: string;
@@ -190,6 +256,11 @@ export const agentBackendConfigError = (profileDir: string): string | null => {
   if (value.orca !== undefined) {
     if (!isRecord(value.orca)) return `The "orca" field in ${AGENT_BACKEND_FILE} must be an object.`;
     const problem = orcaConfigProblem(value.orca);
+    if (problem) return problem;
+  }
+  if (value.capy !== undefined) {
+    if (!isRecord(value.capy)) return `The "capy" field in ${AGENT_BACKEND_FILE} must be an object.`;
+    const problem = capyConfigProblem(value.capy);
     if (problem) return problem;
   }
   return null;
@@ -239,10 +310,40 @@ export const normalizeOrcaChoice = (current: OrcaConfig | undefined, input: unkn
   return Object.keys(orca).length > 0 ? orca : undefined;
 };
 
+/** What the owner can set on Capy from the app or the CLI: never the key, which `saveCapyKey` keeps. */
+export interface CapyChoice { project?: string | null; model?: string | null; dock?: string | null }
+
+/** Capy's settings with the owner's changes: `undefined` keeps a field, `null` or blank clears it. */
+export const normalizeCapyChoice = (current: CapyConfig | undefined, input: unknown): CapyConfig | undefined => {
+  if (!isRecord(input)) throw new Error('Invalid Capy settings.');
+  const project = normalizeOrcaField(input.project, current?.project, isCapyField, 'That isn’t a Capy project id.');
+  const model = normalizeOrcaField(input.model, current?.model, isModel, 'That isn’t a model name.');
+  const dock = normalizeOrcaField(input.dock, current?.dock, isCapyField, 'That isn’t a Capy Dock id.');
+  const capy: CapyConfig = {
+    ...(project ? { project } : {}),
+    ...(model ? { model } : {}),
+    ...(dock ? { dock } : {}),
+    ...(current?.key ? { key: current.key } : {}),
+    ...(current?.keySavedAt ? { keySavedAt: current.keySavedAt } : {}),
+  };
+  return Object.keys(capy).length > 0 ? capy : undefined;
+};
+
+/** Saves where the Capy key is (or, with null, forgets it), keeping Capy's other settings. */
+export const writeCapyKey = (profileDir: string, key: CapyKeySource | null, savedAt: string | null): void => {
+  const raw = readRawConfig(profileDir);
+  const current = readAgentBackend(profileDir).capy;
+  const { key: _key, keySavedAt: _at, ...rest } = current ?? {};
+  const capy: CapyConfig = { ...rest, ...(key ? { key } : {}), ...(key && savedAt ? { keySavedAt: savedAt } : {}) };
+  const next: Record<string, unknown> = { ...raw };
+  if (Object.keys(capy).length > 0) next.capy = capy; else delete next.capy;
+  writeFileAtomic(agentBackendPath(profileDir), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+};
+
 /** Saves the owner's choice, keeping the agents they added. */
 export const writeAgentBackend = (
   profileDir: string,
-  choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string | null; orca?: OrcaConfig },
+  choice: { backend: AgentBackendId; agent?: string | null; model?: string | null; orca?: OrcaConfig; capy?: CapyChoice },
 ): AgentBackendSettings => {
   const current = readAgentBackend(profileDir);
   if (choice.backend === 'acp' && !choice.agent) throw new Error('Pick an ACP agent.');
@@ -258,6 +359,10 @@ export const writeAgentBackend = (
   if (choice.backend === 'orca' && choice.orca !== undefined) {
     const orca = normalizeOrcaChoice(current.orca, choice.orca);
     if (orca) next.orca = orca; else delete next.orca;
+  }
+  if (choice.backend === 'capy' && choice.capy !== undefined) {
+    const capy = normalizeCapyChoice(current.capy, choice.capy);
+    if (capy) next.capy = capy; else delete next.capy;
   }
   writeFileAtomic(agentBackendPath(profileDir), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   return readAgentBackend(profileDir);
@@ -448,7 +553,7 @@ export const agentChoices = (settings: AgentBackendSettings, path: string): AcpA
 
 /** Settings › Worker's agent backend card: the choice, every agent with whether it's installed, and the config file path. */
 export interface AgentBackendView {
-  backend: 't3' | 'acp' | 'orca';
+  backend: AgentBackendId;
   agent: string | null;
   agents: AcpAgentChoice[];
   models: Record<string, string>;
@@ -457,7 +562,23 @@ export interface AgentBackendView {
   /** The profile's agent on Vercel, as Settings › Worker shows it: never a secret, only where it is kept. */
   eve: EveView | null;
   orca: OrcaView;
+  capy: CapyView;
 }
+
+/** Capy for Settings and the CLI: what's picked, and where the key is kept (never the key). */
+export interface CapyView {
+  project: string | null;
+  model: string | null;
+  dock: string | null;
+  key: CapyKeySource['kind'] | null;
+}
+
+export const capyView = (capy: CapyConfig | undefined): CapyView => ({
+  project: capy?.project ?? null,
+  model: capy?.model ?? null,
+  dock: capy?.dock ?? null,
+  key: capy?.key?.kind ?? null,
+});
 
 export interface OrcaView {
   /** Whether Orca is supported on this host's operating system (macOS today). */

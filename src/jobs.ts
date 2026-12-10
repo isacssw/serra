@@ -24,8 +24,14 @@ export const isAcpBackend = (backend?: string): boolean => Boolean(backend?.star
 
 export const isOrcaBackend = (backend?: string): boolean => backend === 'orca' || Boolean(backend?.startsWith('orca:'));
 
-export const chatBackendOf = (backend?: string): 'acp' | 'orca' | 't3' =>
-  isAcpBackend(backend) ? 'acp' : isOrcaBackend(backend) ? 'orca' : 't3';
+const isCapyBackend = (backend?: string): boolean => backend === 'capy';
+
+export const chatBackendOf = (backend?: string): 'acp' | 'orca' | 'capy' | 't3' =>
+  isAcpBackend(backend) ? 'acp' : isOrcaBackend(backend) ? 'orca' : isCapyBackend(backend) ? 'capy' : 't3';
+
+/** Where a run waits on the owner, for a backend whose questions are answered in its own app. */
+const waitingIn = (backend?: string): NeedsYouReason =>
+  isOrcaBackend(backend) ? 'waiting in Orca' : isCapyBackend(backend) ? 'waiting in Capy' : 'waiting in T3';
 
 export interface ListJobsOptions {
   /** Only jobs in this Slack channel ID. */
@@ -55,6 +61,10 @@ export interface ListJobsOptions {
   runs?: TaskStateLookup;
   /** Reads live Orca state for Orca app tasks and running Orca Slack jobs. */
   orcaRuns?: TaskStateLookup;
+  /** Adds the Capy thread's title and PR link for Capy Slack jobs. */
+  capyThreads?: ThreadLookup;
+  /** Reads live Capy state for Capy app tasks and running Capy Slack jobs. */
+  capyRuns?: TaskStateLookup;
 }
 
 const GROUP_ORDER: JobGroup[] = ['needs you', 'running', 'done'];
@@ -119,7 +129,7 @@ const classify = (job: Job, last: { event: string; error?: string } | undefined)
   const card = job.phase.state === 'waiting' ? job.phase.card : undefined;
   const asked = text(card?.questions[card.index]?.question);
   if (job.phase.state === 'waiting' && !card) {
-    return { group: 'needs you', reason: isOrcaBackend(job.backend) ? 'waiting in Orca' : 'waiting in T3' };
+    return { group: 'needs you', reason: waitingIn(job.backend) };
   }
   if (asked) return { group: 'needs you', reason: 'question', ownerQuestion: asked };
   if (job.ownerAskOpen === true) return { group: 'needs you', reason: 'owner pinged' };
@@ -146,14 +156,9 @@ const idleInT3 = (live: TaskState | null, job: Record<string, unknown>, lastActi
 };
 
 /** A task's group, from what its backend says now. Nothing to read means nothing is known to run: it counts as done. */
-const taskGroup = (live: (TaskState & { failed?: string }) | null, backend: 'acp' | 'orca' | 't3' = 't3'): Pick<JobRow, 'group' | 'needsYouReason' | 'error'> => {
-  // An ACP task's question is answered in the app's transcript view; Orca and T3 questions stay in their own UI.
-  if (live?.waiting) {
-    return {
-      group: 'needs you',
-      needsYouReason: backend === 'acp' ? 'question' : backend === 'orca' ? 'waiting in Orca' : 'waiting in T3',
-    };
-  }
+const taskGroup = (live: (TaskState & { failed?: string }) | null, backend: 'acp' | 'orca' | 'capy' | 't3' = 't3'): Pick<JobRow, 'group' | 'needsYouReason' | 'error'> => {
+  // An ACP task's question is answered in the app's transcript view; Orca, Capy and T3 questions stay in their own UI.
+  if (live?.waiting) return { group: 'needs you', needsYouReason: backend === 'acp' ? 'question' : waitingIn(backend) };
   // A turn that failed (no sign-in, a usage limit, the agent gone) needs the owner, as a failed Slack job does.
   if (live?.failed && !live.running) return { group: 'needs you', needsYouReason: 'failed', error: live.failed };
   return { group: live?.running ? 'running' : 'done' };
@@ -169,13 +174,13 @@ const prLink = (job: Record<string, unknown>): string | undefined =>
  * default), newest activity first in each group, with the channels seen for the filter. Never writes a file.
  */
 export const listJobs = async (profileDir: string, {
-  channel, doneTodayOnly = true, now = new Date(), threads, orcaThreads, slackUrl, tasks, runs, orcaRuns,
+  channel, doneTodayOnly = true, now = new Date(), threads, orcaThreads, slackUrl, tasks, runs, orcaRuns, capyThreads, capyRuns,
 }: ListJobsOptions = {}): Promise<JobListing> => {
   const state = readState(join(profileDir, 'state.json')).jobs;
   const events = lastEvents(readOptional(join(profileDir, 'logs', 'events.jsonl')));
   const today = startOfDay(now);
 
-  const all = (await Promise.all(Object.entries(state).map(async ([key, value]): Promise<(JobRow & { t3ThreadId?: string; orcaThreadId?: string })[]> => {
+  const all = (await Promise.all(Object.entries(state).map(async ([key, value]): Promise<(JobRow & { t3ThreadId?: string; orcaThreadId?: string; capyThreadId?: string })[]> => {
     const job = value;
     const jobChannel = text(job.channel);
     const createdAt = text(job.createdAt);
@@ -186,9 +191,11 @@ export const listJobs = async (profileDir: string, {
     const acp = kind === 'acp' ? acpRunState(profileDir, job.threadId) : null;
     const t3ThreadId = kind === 't3' ? text(job.threadId) : undefined;
     const orcaThreadId = kind === 'orca' ? text(job.threadId) : undefined;
+    const capyThreadId = kind === 'capy' ? text(job.threadId) : undefined;
     const live = acp
       ?? (saved.group === 'running' && kind === 't3' && runs && t3ThreadId ? await runs(t3ThreadId).catch(() => null) : null)
-      ?? (saved.group === 'running' && kind === 'orca' && orcaRuns && orcaThreadId ? await orcaRuns(orcaThreadId).catch(() => null) : null);
+      ?? (saved.group === 'running' && kind === 'orca' && orcaRuns && orcaThreadId ? await orcaRuns(orcaThreadId).catch(() => null) : null)
+      ?? (saved.group === 'running' && kind === 'capy' && capyRuns && capyThreadId ? await capyRuns(capyThreadId).catch(() => null) : null);
     const lastActivityAt = later(later(createdAt, text(job.lastActivityAt)), last?.at);
     const { group, reason, ownerQuestion, error } = idleInT3(live, { ...job }, lastActivityAt, now) ? { group: 'done' as const } : saved;
     const threadTs = text(job.threadTs);
@@ -210,11 +217,14 @@ export const listJobs = async (profileDir: string, {
         ? { chat: { threadId: job.threadId, backend: 'acp' as const } }
         : orcaThreadId
           ? { chat: { threadId: orcaThreadId, backend: 'orca' as const } }
+          : capyThreadId
+            ? { chat: { threadId: capyThreadId, backend: 'capy' as const } }
           : t3ThreadId
             ? { chat: { threadId: t3ThreadId, backend: 't3' as const } }
             : {}),
       ...(t3ThreadId ? { t3ThreadId } : {}),
       ...(orcaThreadId ? { orcaThreadId } : {}),
+      ...(capyThreadId ? { capyThreadId } : {}),
     }];
   }))).flat();
 
@@ -223,7 +233,8 @@ export const listJobs = async (profileDir: string, {
     const acp = kind === 'acp' ? acpRunState(profileDir, task.threadId) : null;
     const live = acp
       ?? (kind === 't3' && tasks ? await tasks(task.threadId).catch(() => null) : null)
-      ?? (kind === 'orca' && orcaRuns ? await orcaRuns(task.threadId).catch(() => null) : null);
+      ?? (kind === 'orca' && orcaRuns ? await orcaRuns(task.threadId).catch(() => null) : null)
+      ?? (kind === 'capy' && capyRuns ? await capyRuns(task.threadId).catch(() => null) : null);
     return {
       key: `${APP_TASK_CHANNEL}:${task.threadId}`,
       ...taskGroup(live, kind),
@@ -248,8 +259,10 @@ export const listJobs = async (profileDir: string, {
     .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group)
       || Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt));
 
-  const jobs = await Promise.all(shown.map(async ({ t3ThreadId, orcaThreadId, ...job }): Promise<JobRow> => {
-    const lookup = t3ThreadId && threads ? () => threads(t3ThreadId) : orcaThreadId && orcaThreads ? () => orcaThreads(orcaThreadId) : null;
+  const jobs = await Promise.all(shown.map(async ({ t3ThreadId, orcaThreadId, capyThreadId, ...job }): Promise<JobRow> => {
+    const lookup = t3ThreadId && threads ? () => threads(t3ThreadId)
+      : orcaThreadId && orcaThreads ? () => orcaThreads(orcaThreadId)
+      : capyThreadId && capyThreads ? () => capyThreads(capyThreadId) : null;
     if (!lookup) return job;
     const info = await lookup().catch(() => null);
     return {
@@ -310,6 +323,7 @@ export const formatJobs = ({ jobs }: JobListing, { now = new Date(), doneTodayOn
 const NEEDS_YOU_TEXT: Record<NeedsYouReason, string> = {
   'waiting in T3': 'Waiting on you in T3',
   'waiting in Orca': 'Waiting on you in Orca',
+  'waiting in Capy': 'Waiting on you in Capy',
   question: 'A question is waiting for you',
   'owner pinged': 'Blocked, waiting on you in Slack',
   failed: 'Failed',

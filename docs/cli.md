@@ -28,8 +28,8 @@ app runs, in its own process, and the app shows each change as it happens.
 | `serra channel list` | Slack, Telegram, Discord and ClickUp: not set up, waiting to pair, or ready. |
 | `serra channel add <slack\|telegram\|discord\|clickup>` | Checks a chat's token, keeps it and restarts the bot. Says what a person must do. |
 | `serra channel test <slack\|telegram\|discord\|clickup>` | The running bot sends the owner a test message in that chat. |
-| `serra agent list` | The coding agent new work uses, and the others this computer has (`t3`, `orca`, and ACP agents). |
-| `serra agent set <backend>` | Pick the agent new work uses: `t3`, `orca`, or an agent ID from `agent list`. |
+| `serra agent list` | The coding agent new work uses, and the others this computer has (`t3`, `orca`, `capy`, and ACP agents). |
+| `serra agent set <backend>` | Pick the agent new work uses: `t3`, `orca`, `capy`, or an agent ID from `agent list`. |
 | `serra knowledge list` | The bot's knowledge pages. `--waiting` lists suggestions waiting for approval. |
 | `serra knowledge search <query>` | Pages that hold every word of the query, with the lines that match. |
 | `serra knowledge suggest` | Suggest a page. It waits in the app's approval queue until the owner approves it. |
@@ -57,6 +57,13 @@ serra agent set orca [--agent <id>] [--model <model>] [--effort <level>]
 ```
 
 `--agent` and `--effort` apply only to `orca`, and `--effort` requires `--model`.
+
+```sh
+pbpaste | serra agent set capy --key-stdin [--project <id>] [--model <id>] [--dock <id>]
+```
+
+`--project`, `--dock` and `--key-stdin` apply only to `capy`. The key comes from stdin (an `op://` reference works too)
+or, when none is saved yet, from `CAPY_API_KEY`; Serra checks it with Capy before keeping it.
 
 ## Example: connect Telegram and send a test message
 

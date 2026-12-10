@@ -180,7 +180,7 @@ export const composer = (chat: Pick<RunChat, 'backend' | 'status' | 'waiting' | 
   // A choice only (a permission) can't take typed words: what's typed is the next message, after the turn.
   if (question && question.allowCustomAnswer === false) return { mode: 'reply', placeholder: 'Follow up', note: 'Sends after you answer' };
   if (question) return { mode: 'answer', placeholder: 'Or type an answer', note: null };
-  // ACP and Orca can't add to a turn that's going: the message waits for it to end.
+  // A reply from here queues on every backend but T3: the message waits for the turn to end.
   const queued = chat.backend !== 't3' && chat.status === 'running';
   return { mode: 'reply', placeholder: 'Follow up', note: queued ? 'Sends after this turn' : null };
 };

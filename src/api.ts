@@ -25,7 +25,8 @@ import type { InterviewPreview, StartedTask } from './tasks.ts';
 import type { MeetingReviewed, MeetingView } from './meeting-store.ts';
 import type { MeetingSettings } from './meeting-settings.ts';
 import type { MeetingRunner } from './meeting-runs.ts';
-import type { AgentBackendView, CustomAcpAgentInput, OrcaConfig } from './agent/acp-agents.ts';
+import type { AgentBackendView, CapyChoice, CustomAcpAgentInput, OrcaConfig } from './agent/acp-agents.ts';
+import type { CapyStatus } from './agent/capy-connect.ts';
 import type { EveCheckView, EveInput } from './agent/eve-connect.ts';
 import type { RunChat } from './agent/runs-view.ts';
 import type { MeetingProvider, ProviderStatus } from './meeting-sources.ts';
@@ -268,6 +269,9 @@ export interface OrcaRuntimeStatus {
   error?: string;
 }
 
+/** What `meetings.capyStatus` answers: where the key is, whether Capy took it, and its projects and models. */
+export type { CapyStatus };
+
 /** One model Orca's catalog offers for an inner agent, as Settings › Worker's Model picker lists it. */
 export type { OrcaModel };
 
@@ -418,11 +422,11 @@ export interface SerraApi {
      * A job's run as the chat view shows it (`JobSummary.chat`): an ACP run from its record, with the turn streaming
      * and what it waits on; a T3 or Orca run's messages and state through its backend. Null when Serra has no record of it.
      */
-    chat(run: { threadId: string; backend: 'acp' | 't3' | 'orca'; title?: string }): RunChat | null;
+    chat(run: { threadId: string; backend: 'acp' | 't3' | 'orca' | 'capy'; title?: string }): RunChat | null;
     /** An image a run's messages name, as a data URL, from Serra's attachments or agent images only. Null otherwise. */
     image(path: string): string | null;
     /** Sends a follow-up to a run, through the bot. On ACP it queues behind a turn that's going. */
-    reply(run: { threadId: string; backend: 'acp' | 't3' | 'orca' }, message: string): void;
+    reply(run: { threadId: string; backend: 'acp' | 't3' | 'orca' | 'capy' }, message: string): void;
     /** Answers a question an ACP run waits on, through the bot. */
     answer(threadId: string, requestId: string, answers: Record<string, unknown>): void;
   };
@@ -674,8 +678,14 @@ export interface SerraApi {
     forget(id: string): { pages: string[]; backups: number; snapshots: number };
     /** Which agent backend new work uses (T3 by default), and the ACP agents found on this Mac. Reads files and PATH only. */
     agentBackend(): AgentBackendView;
-    /** Picks T3, Orca, or an installed ACP agent and its model, for new work. */
-    setAgentBackend(choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string; orca?: OrcaConfig }): AgentBackendView;
+    /** Picks T3, Orca, Capy, or an installed ACP agent and its model, for new work. Capy needs its key saved first. */
+    setAgentBackend(choice: { backend: 't3' | 'acp' | 'orca' | 'capy'; agent?: string | null; model?: string; orca?: OrcaConfig; capy?: CapyChoice }): AgentBackendView;
+    /** Asks Capy, with the saved key, for its projects and models. A problem is a sentence, never a throw. */
+    capyStatus(): CapyStatus;
+    /** Checks a Capy API key (or op:// reference) with Capy, then keeps it in the Keychain (or `.env` off macOS). */
+    saveCapyKey(key: string): CapyStatus;
+    /** Forgets the Capy key. New work goes back to T3 when Capy was picked. */
+    forgetCapyKey(): AgentBackendView;
     /** Live Orca runtime status and launchable inner agents when Orca is installed. */
     orcaStatus(): OrcaRuntimeStatus;
     /**
@@ -775,7 +785,7 @@ export const bridgeMethods = {
   diagnostics: methods<'diagnostics'>()(['run', 'logTail']),
   people: methods<'people'>()(['add']),
   tasks: methods<'tasks'>()(['preview', 'start', 'previewInterview', 'startInterview']),
-  meetings: methods<'meetings'>()(['settings', 'setEnabled', 'sources', 'testSource', 'list', 'history', 'approve', 'discard', 'discardMeeting', 'forget', 'agentBackend', 'setAgentBackend', 'orcaStatus', 'orcaModels', 'addAcpAgent', 'removeAcpAgent', 'checkEve', 'connectEve', 'disconnectEve', 'openAgentBackendConfig']),
+  meetings: methods<'meetings'>()(['settings', 'setEnabled', 'sources', 'testSource', 'list', 'history', 'approve', 'discard', 'discardMeeting', 'forget', 'agentBackend', 'setAgentBackend', 'capyStatus', 'saveCapyKey', 'forgetCapyKey', 'orcaStatus', 'orcaModels', 'addAcpAgent', 'removeAcpAgent', 'checkEve', 'connectEve', 'disconnectEve', 'openAgentBackendConfig']),
 } satisfies { [N in Namespace]: readonly (keyof SerraApi[N])[] };
 
 /**

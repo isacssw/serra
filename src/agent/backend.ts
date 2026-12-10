@@ -7,7 +7,7 @@
 import type { T3Answers, T3QuestionRequest } from '../t3-questions.ts';
 import type { StartThreadInput } from '../types.ts';
 
-type BackendId = 't3' | 'acp' | 'orca';
+type BackendId = 't3' | 'acp' | 'orca' | 'capy';
 
 /** What a backend can do beyond the basics. A feature checks these, and degrades or refuses, before relying on one. */
 export interface BackendCapabilities {

@@ -155,7 +155,7 @@ export interface JobSummary {
   /** Links are absent when unknown, never guessed. */
   links: { slack?: string; t3?: string; pr?: string };
   /** The agent run behind the job, which the app's chat view opens, on any backend. Absent when there's none yet. */
-  chat?: { threadId: string; backend: 'acp' | 't3' | 'orca' };
+  chat?: { threadId: string; backend: 'acp' | 't3' | 'orca' | 'capy' };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -289,7 +289,7 @@ export type { Diagnostic } from './doctor.ts';
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Why a job is in Needs you, read from `state.json` and the last event in `logs/events.jsonl`. */
-export type NeedsYouReason = 'waiting in T3' | 'waiting in Orca' | 'question' | 'owner pinged' | 'failed';
+export type NeedsYouReason = 'waiting in T3' | 'waiting in Orca' | 'waiting in Capy' | 'question' | 'owner pinged' | 'failed';
 
 /** What `listJobs` returns: the rows to show and every channel that has a job, for the channel filter. */
 export interface JobListing {

@@ -1,4 +1,4 @@
-// Worker (APP-14): the agent new work runs on (T3, Orca or an ACP agent), its provider and model, how task branches are
+// Worker (APP-14): the agent new work runs on (T3, Orca, Capy or an ACP agent), its provider and model, how task branches are
 // named (with a live example), and, under Advanced, the t3 command and the developer checkout Updates builds from.
 import { useEffect, useRef, useState } from 'react';
 import type { Profile } from '../../../../src/contracts.ts';
@@ -8,6 +8,7 @@ import { serra } from '../../bridge.ts';
 import { Input, Select } from '../../ui/index.ts';
 import { agentMark, orcaEffortOptions, orcaModelDescription, orcaModelOptions } from './agent-backend.logic.ts';
 import { AddAgentCard, AgentGlyph, AgentPicker, ConfigFileButton, useAgentBackend, type AgentBackend } from './AgentBackend.tsx';
+import { CapySection } from './CapySettings.tsx';
 import { ConnectEveCard, EveStatus } from './EveAgent.tsx';
 import { EVE_CLOUD_ID } from '../../setup/eve.logic.ts';
 import { BRANCH_TOKENS, branchPatternForm, branchPreview, t3BinForm, updatesForm, workerForm } from './settings.logic.ts';
@@ -74,8 +75,8 @@ const ModelSection = ({ backend, profile, state }: { backend: AgentBackend; prof
   const isAcp = backend.draft.choice.startsWith('acp:');
   const isT3 = backend.draft.choice === 't3';
   const agentName = isAcp ? backend.view?.agents.find((agent) => `acp:${agent.id}` === backend.draft.choice)?.name : undefined;
-  // eve on Vercel has no model choice over ACP: its deployment picks the model.
-  if (backend.draft.choice === `acp:${EVE_CLOUD_ID}`) return null;
+  // eve on Vercel has no model choice over ACP: its deployment picks the model. Capy's model is in its own section.
+  if (backend.draft.choice === `acp:${EVE_CLOUD_ID}` || backend.draft.choice === 'capy') return null;
   const orcaAgents = backend.orcaStatus?.agents ?? [];
   const hasOrcaModel = backend.draft.orcaModel.trim().length > 0;
   return (
@@ -220,6 +221,7 @@ const WorkerSections = ({ profile, state }: { profile: Profile; state: SettingsS
   const backend = useAgentBackend();
   const isAcp = backend.draft.choice.startsWith('acp:');
   const isOrca = backend.draft.choice === 'orca';
+  const isCapy = backend.draft.choice === 'capy';
   return (
     <>
       <SettingsSection title="Agent" description="Runs every new job.">
@@ -227,7 +229,9 @@ const WorkerSections = ({ profile, state }: { profile: Profile; state: SettingsS
         <EveStatus backend={backend} />
         {isAcp && <p className="text-xs text-faint">ACP agents can't be steered mid-turn.</p>}
         {isOrca && <p className="text-xs text-faint">Orca runs queue follow-ups until the turn finishes.</p>}
+        {isCapy && <p className="text-xs text-faint">Meetings and the weekly review stay on T3.</p>}
       </SettingsSection>
+      {isCapy && <CapySection backend={backend} />}
       <ModelSection backend={backend} profile={profile} state={state} />
       <BranchSection profile={profile} state={state} />
       <Advanced summary="T3 command, developer checkout, agents file">

@@ -1,6 +1,6 @@
 # Agent backends
 
-Serra runs its work on an agent backend. **T3 Code is the default.** You can switch to **Orca** or an agent that speaks the
+Serra runs its work on an agent backend. **T3 Code is the default.** You can switch to **Orca**, **Capy** or an agent that speaks the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP) in Settings › Worker › **Agent**: pick its card, then **Save**.
 Without the app, as on a Linux server, run `serra agent set <id>`; `serra agent list` shows the IDs
 ([linux.md](linux.md#run-jobs-on-claude-code-without-t3-code)).
@@ -29,6 +29,51 @@ or leave it empty for the agent's own default. The choice applies to the next jo
 - **Transcripts and follow-ups:** Orca runs have no web link; **Jobs › Chat** shows the transcript. Follow-ups queue via `orca agent send` (falling back to `orca orchestration send` on older Orca builds) while a turn runs, and waiting or blocked prompts notify in chat so you can answer in Orca.
 - **Meetings and weekly review:** these still run on T3, since Orca's CLI doesn't expose read-only mode or raw tool results yet.
 - **Rollback safety:** an older bot build ignores `"orca"` in `agent-backend.json` and falls back to T3 safely.
+
+## Capy
+
+[Capy](https://capy.ai) runs each job as a **thread on Capy's servers**: its agent checks the repository out in its own
+cloud machine (or on your own machine through a [Capy Dock](https://docs.capy.ai/dock)), works there, and opens the pull
+request itself. Serra drives it over [Capy's REST API](https://docs.capy.ai/api-reference/overview)
+(`https://api.capy.ai/api/v1`) with your API key. Nothing runs on this computer.
+
+- **What you need:** a Capy account whose organization has the job's GitHub repository in a **project**, and an API key
+  (Capy › **Settings › API**, it starts with `capy_`). The API can't run Capy's free models, so threads need a connected
+  subscription, your own model keys, or Capy credits; a thread on a Dock needs no machine time.
+- **Setup:** pick **Capy** in **Settings › Worker › Agent**, paste the key and press **Save key**. Serra checks it with
+  Capy (it must list your projects) before keeping it. Then optionally pick a **Project** (empty: the one project that
+  holds the job's repository, matched from its `origin` remote), a **Model** (empty: Capy's default) and a **Dock** id
+  (empty: Capy's cloud), and **Save**. Without the app: `pbpaste | serra agent set capy --key-stdin [--project <id>]
+  [--model <id>] [--dock <id>]`, or set `CAPY_API_KEY` for the first run.
+- **The key:** kept in the Keychain on macOS (the profile's item, account `capy-api-key`), in the profile's `.env` as
+  `CAPY_API_KEY` (mode 600) elsewhere, or as the `op://` reference you paste. `agent-backend.json` only says which, under
+  `capy.key`. It's read before each request, sent only as `Authorization: Bearer` to `api.capy.ai`, and never shown or
+  logged. **Remove** deletes it (a 1Password item stays yours) and moves new work back to T3.
+- **Branches:** Capy's API takes no branch, so the brief ends with one line asking it to start from the profile's base
+  branch and use Serra's branch name; Capy may still pick its own (`capy/<title>`).
+- **Transcripts and follow-ups:** **Jobs › Chat** shows the thread's messages; Capy's one-line tool steps aren't shown.
+  Follow-ups queue for the next turn (`delivery: "queue"`). A question Capy asks in the conversation is posted as its
+  reply, and your answer in the chat is the follow-up. A thread that waits on something only Capy can take (an
+  approval, a credential, credits: Capy's `needsYou`) shows as **Waiting in Capy**, and the chat says to answer in
+  Capy. Capy's own `waiting` (CI, a timer, a subagent) counts as still running, and a reply Capy writes after waking by
+  itself (CI, a review) or after Serra gave up on a turn is posted as a new reply. A wake Serra never saw (Capy
+  finished and woke again while Serra was stopped) reads as part of the reply already posted.
+- **Restarts:** threads live on Capy, so they carry on while Serra is stopped and Serra follows them again when it starts.
+  A start retried after a crash returns the thread Capy already made. A long thread is read to its end before Serra
+  answers from it, over a few checks if need be.
+- **Unreachable:** when Capy can't be reached, refuses the key, or wants billing, the job's thread is told once, with what
+  fixes it, and the job carries on once it's fixed.
+- **Done:** Serra leaves finished threads in Capy as they are (an archived thread no longer wakes for its PR), so archive
+  them in Capy when you're done. **Jobs › Clean up** never touches Capy threads.
+- **Meetings and the weekly review** stay on T3: Capy's API has no read-only runs and no raw tool results.
+- **Rollback safety:** an older bot build ignores `"capy"` in `agent-backend.json` and runs new work on T3; a rollback
+  warns that saved Capy threads aren't followed until the bot is updated again.
+
+What Capy can't do that Orca can: run on this computer's own checkout and worktree (`~/orca/workspaces/`) with your
+locally installed agents; share images and files the agent saved back to Slack and Jobs › Chat (a Capy machine's files
+aren't on this computer, and an image sent in arrives as its path only); use a Serra-chosen branch name; open the run
+from a web link in Serra (Capy's thread URL isn't in its API). Capy's backend can stop a running turn (`/interrupt`)
+and steer one that's going, which Orca's can't, but Serra has no control that uses either for jobs yet.
 
 ## Adding your own ACP agent
 
@@ -107,5 +152,8 @@ Serra talks to the agent over stdio and opens no server.
 
 ## Files
 
-- `agent-backend.json`: the backend you picked (`t3`, `acp`, or `orca`), the model per agent, `orca` settings, and agents you added.
+- `agent-backend.json`: the backend you picked (`t3`, `acp`, `orca` or `capy`), the model per agent, `orca` and `capy`
+  settings (for Capy, where its key is, never the key), and agents you added.
 - `agent-runs/<session>.json`: each ACP run's transcript, and what a restart needs to carry it on.
+- `capy-runs.json`: where Serra saw each Capy thread settle (message ids only), so a reply Capy writes after waking by
+  itself is posted once, by the bot and the app alike, across restarts.

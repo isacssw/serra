@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- **Capy agent backend:** run jobs on [Capy](https://capy.ai), as threads in Capy's cloud (or on your own Capy Dock), over Capy's REST API. Pick **Capy** in **Settings › Worker › Agent**, paste an API key (checked with Capy, then kept in the Keychain, or the profile's `.env` off macOS, or as an `op://` reference), and optionally a project, model and Dock; or `pbpaste | serra agent set capy --key-stdin`. Jobs run in the Capy project that holds their repository, show their transcript and take follow-ups in **Jobs › Chat**, carry on across Serra restarts, and say in chat when Capy waits on you, can't be reached, refuses the key or needs billing. Meetings and the weekly review stay on T3. `agent-backend.json` gains a `capy` entry; older bot builds ignore it and run new work on T3. See `docs/agent-backends.md`.
+
 ## 0.1.0-alpha.13 (2026-12-09)
 
 - **Serra on Linux:** each release now has the app for Linux desktops as an AppImage, for x64 and arm64, next to the Mac's `.dmg`, with one `SHA256SUMS` for all of them. Download the one for your architecture, check it, `chmod +x` it and run it. It updates itself like the Mac app: it checks the download against `SHA256SUMS`, swaps the file you started, and puts the old one back if the new one doesn't start. **Settings › Appearance › Applications menu** adds it to your desktop's app launcher. See `docs/app/install.md` and `docs/linux.md`. Nothing changes for the Mac app.

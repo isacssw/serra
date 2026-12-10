@@ -71,12 +71,13 @@ const parseThread = (raw: string): ThreadFacts => {
   };
 };
 
-const isOrcaBackend = (backend: string | undefined): boolean => backend === 'orca' || (backend?.startsWith('orca:') ?? false);
+/** Orca and Capy keep their own workspaces: their threads are never T3's to clean. */
+const isOrcaBackend = (backend: string | undefined): boolean => backend === 'orca' || backend === 'capy' || (backend?.startsWith('orca:') ?? false);
 
 /**
  * Each job's T3 thread and the time it last saw activity, then each task the app started (`tasks.json` next to
- * state.json, APP-25), whose activity T3's own date covers. Orca runs manage their own workspaces and are skipped
- * here so `t3 thread show` is never called on Orca session IDs. state.json is only read, never written.
+ * state.json, APP-25), whose activity T3's own date covers. Orca and Capy runs manage their own workspaces and are
+ * skipped here so `t3 thread show` is never called on their IDs. state.json is only read, never written.
  */
 const readJobs = (statePath: string): { threadId: string; lastActivity: string }[] => {
   const jobs = Object.values(readState(statePath).jobs)

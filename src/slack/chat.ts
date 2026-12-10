@@ -7,7 +7,7 @@ import { basename } from 'node:path';
 import type { Clock } from '../clock.ts';
 import { errorMessage } from '../lib/errors.ts';
 import { isRecord } from '../lib/guards.ts';
-import { MessageGone, type Audience, type ChatError, type ChatPort, type HistoryLine, type InPlaceOf, type Notice, type Replacement, type OwnerNotify, type PersonId, type Result, type Target, type WorkerOut } from '../chat/port.ts';
+import { MessageGone, type Audience, type ChatError, type ChatPort, type HistoryLine, type InPlaceOf, type Notice, type Replacement, type OwnerNotify, type PersonId, type Result, type Target, type WorkerOut, CAPY_WAITING, capyUnavailableText } from '../chat/port.ts';
 import { clearedFor, type Cleared, type WorkerWriter } from '../chat/writer.ts';
 import { comparableSlackText, slackErrorCode, type SlackApi } from './api.ts';
 import { receiveAttachments } from './attachments.ts';
@@ -102,13 +102,16 @@ export const createSlackChat = ({ client, owner, botUserId, botId, botToken, pro
       case 'setup-problem': return `${SETUP_NOTICE_START}: ${notice.problem === 'bad-token' ? 'my Slack app\'s token isn\'t accepted' : 'my Slack app is missing a permission'}. I've told my owner how to fix it, and I'll answer here once it's done.`;
       case 'fresh-session': return 'Some knowledge this thread used has changed, so I\'m carrying on in a fresh session.';
       case 'test': return 'Test message from Serra: this chat works.';
-      case 'waiting-in-t3': return notice.where === 'orca'
+      case 'waiting-in-t3': return notice.where === 'capy'
+        ? `${mention(owner)} ${CAPY_WAITING}`
+        : notice.where === 'orca'
         ? `${mention(owner)} I'm waiting for you in Orca: open Orca to answer. Messages here reach me once it's answered.`
         : notice.where === 'app'
         ? `${mention(owner)} I'm waiting for you in the Serra app: answer it in Jobs › Transcript. It's a question Slack cannot display. Messages here reach me once it's answered.`
         : `${mention(owner)} I'm waiting for you in T3: ${notice.link ? `<${notice.link}|answer it there>` : 'answer it there'}. `
         + 'It needs an action there, such as a token, an approval, or a question Slack cannot display. Messages here reach me once it\'s answered.';
       case 'orca-unavailable': return `${mention(owner)} Orca isn’t running. Open Orca and this job will continue.`;
+      case 'capy-unavailable': return `${mention(owner)} ${capyUnavailableText(notice.reason)}`;
       case 'images-unsupported': return `${notice.agent.replace(/[<>&*_~`|]/g, '')} can't see images, so it only got the file's path.`;
       case 'question-hint': return QUESTION_HINTS[notice.hint];
     }
