@@ -85,6 +85,10 @@ test('asked who it is or what it can do, Serra answers from the profile without 
   assert.deepEqual(parseUtterance('Who are you?'), { kind: 'about', asks: 'who' });
   assert.deepEqual(parseUtterance("Hey Serra, what's your name"), { kind: 'about', asks: 'who' });
   assert.deepEqual(parseUtterance('What can you do?'), { kind: 'about', asks: 'abilities' });
+  for (const said of ['Who you are.', 'Can you tell me who you are?', 'Hey Serra, tell me about yourself', 'Who am I talking to?', 'Okay, who is this']) {
+    assert.deepEqual(parseUtterance(said), { kind: 'about', asks: 'who' }, said);
+  }
+  assert.deepEqual(parseUtterance('Could you tell me what you can do?'), { kind: 'about', asks: 'abilities' });
   assert.equal(parseUtterance('Who are you going to ask about the deploy?').kind, 'say');
   assert.equal(lines.who({ bot: 'Atlas', owner: 'Sam Rivers' }).split('.')[0], "I'm Atlas, Sam's assistant");
   assert.equal(lines.who({ bot: null, owner: null }).split('.')[0], "I'm Serra, your assistant");

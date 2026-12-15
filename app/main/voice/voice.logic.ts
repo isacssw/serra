@@ -19,8 +19,10 @@ export type Utterance =
 
 const STATUS_NEEDS = /^(?:hey serra[,.]?\s*)?(?:what|who)(?:'s| is| does)?\s+(?:needs?|waiting on)\s+(?:me|my attention|you)\??$/i;
 const STATUS_RUNNING = /^(?:hey serra[,.]?\s*)?(?:what's|what is|whats)\s+(?:running|going on|happening)(?:\s+now)?\??$/i;
-const ABOUT_WHO = /^(?:hey serra[,.]?\s*)?(?:who (?:are|r) (?:you|u)|what(?:'s| is) your name|what are you|introduce yourself|tell me about yourself)\??$/i;
-const ABOUT_ABILITIES = /^(?:hey serra[,.]?\s*)?(?:what can (?:you|i) (?:do|say|ask)(?: here)?|how do (?:you|i) (?:work|use (?:you|this))|help(?: me)?)\??$/i;
+/** How an ask about Serra may open: a greeting, its name, "can you (please) tell me". */
+const ABOUT_LEAD = String.raw`^(?:(?:hey|hi|hello|ok(?:ay)?|so)\b[\s,.!]*)?(?:serra\b[\s,.!]*)?(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:tell me\s+|say\s+)?`;
+const ABOUT_WHO = new RegExp(`${ABOUT_LEAD}(?:who (?:are|r) (?:you|u)|who you are|who(?:'s| is) this|who am i (?:talking|speaking) (?:to|with)|what(?:'s| is) your name|what are you|introduce yourself|(?:a bit |something )?about yourself)\\??$`, 'i');
+const ABOUT_ABILITIES = new RegExp(`${ABOUT_LEAD}(?:what can (?:you|i) (?:do|say|ask)(?: here)?|what you can do|how do (?:you|i) (?:work|use (?:you|this))|how you work|help(?: me)?)\\??$`, 'i');
 const NEW_JOB_PREFIX = /^(?:hey serra[,.]?\s*)?(?:start\s+)?(?:a\s+)?new\s+(?:job|task)\b[\s,.:;-]*/i;
 
 /** What a final transcript asks for. A "New job…" prefix is taken off the words sent. */
