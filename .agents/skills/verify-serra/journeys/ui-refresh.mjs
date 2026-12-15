@@ -180,12 +180,24 @@ export default async ({ page, out, assert, need, note, shot, go }) => {
   // 7. A dialog: Settings › Add… opens and closes with motion.
   await go('/settings/appearance');
   await page.locator('[data-serra-main] h1', { hasText: 'Appearance' }).waitFor();
+  let exit = null;
   await clip('dialog', async () => {
     await page.locator('[data-serra-sidebar] [data-settings-add]').click();
     await page.waitForTimeout(700);
     await page.keyboard.press('Escape');
+    // Just after Escape the dialog is closed but still on screen, its content in place, fading out.
+    exit = await page.evaluate(() => {
+      const dialog = document.querySelector('dialog:has([data-pair-step])');
+      return {
+        kept: Boolean(dialog?.querySelector('[data-pair-step]')),
+        open: dialog?.open ?? null,
+        fading: (dialog?.getAnimations() ?? []).some((animation) => animation.transitionProperty === 'opacity'),
+      };
+    });
     await page.waitForTimeout(400);
   });
+  const gone = await page.evaluate(() => document.querySelector('dialog [data-pair-step]') === null);
+  assert('the Add dialog fades out when it closes, then lets go of its content', exit?.kept === true && exit.open === false && exit.fading === true && gone, JSON.stringify({ exit, gone }));
 
   // 8. Reduced motion: nothing travels, screen changes are instant, fades stay.
   await page.emulateMedia({ reducedMotion: 'reduce' });

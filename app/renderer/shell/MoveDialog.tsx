@@ -11,7 +11,7 @@ import {
   awayLine, moveEnding, movePromises, moveSteps, moveTitle, progressTitle, restorePromises, restoreTitle, stopLabel, type StepLine,
 } from '../moves.logic.ts';
 import { serverPath } from '../servers.logic.ts';
-import { Button, cx, Dialog, useToast } from '../ui/index.ts';
+import { Button, cx, Dialog, useLingering, useToast } from '../ui/index.ts';
 import { useProfiles } from './profiles.tsx';
 import { words as hostWords } from '../platform.ts';
 
@@ -57,7 +57,7 @@ const List = ({ children }: { children: React.ReactNode }) => (
 );
 
 /** The confirm: what it promises, what is in the way (one thing at most), and the one button. */
-const Confirm = ({ request, onClose, onStarted }: { request: MoveRequest; onClose: () => void; onStarted: (move: MoveView) => void }) => {
+const Confirm = ({ open, request, onClose, onStarted }: { open: boolean; request: MoveRequest; onClose: () => void; onStarted: (move: MoveView) => void }) => {
   const navigate = useNavigate();
   const [check, setCheck] = useState<MovePreflight | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,7 +85,7 @@ const Confirm = ({ request, onClose, onStarted }: { request: MoveRequest; onClos
   const fromKey = request.ref.split('/')[0]!;
   return (
     <Dialog
-      open
+      open={open}
       onClose={() => { if (!busy) onClose(); }}
       title={check ? words.title : 'Checking…'}
       actions={(
@@ -119,7 +119,7 @@ const Confirm = ({ request, onClose, onStarted }: { request: MoveRequest; onClos
 };
 
 /** The steps as they go. Hide keeps it running; Move later or Cancel while it still can stop. */
-const Progress = ({ move, onHide }: { move: MoveView; onHide: () => void }) => {
+const Progress = ({ open, move, onHide }: { open: boolean; move: MoveView; onHide: () => void }) => {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const stop = stopLabel(move);
@@ -132,7 +132,7 @@ const Progress = ({ move, onHide }: { move: MoveView; onHide: () => void }) => {
   };
   return (
     <Dialog
-      open
+      open={open}
       onClose={onHide}
       title={progressTitle(move)}
       actions={(
@@ -207,8 +207,12 @@ export const MoveDialog = () => {
   }, [toast, refresh]);
 
   // A move running hides its confirm: the progress takes its place.
-  if (move && (shown || request)) return <Progress move={move} onHide={() => { setShown(false); setRequest(null); }} />;
-  if (request && !move) return <Confirm request={request} onClose={() => setRequest(null)} onStarted={(started) => { setMove(started); setShown(true); setRequest(null); }} />;
+  const progress = move && (shown || request) ? move : null;
+  const confirm = request && !move ? request : null;
+  const progressShown = useLingering(progress);
+  const confirmShown = useLingering(confirm);
+  if (progressShown) return <Progress open={progress !== null} move={progressShown} onHide={() => { setShown(false); setRequest(null); }} />;
+  if (confirmShown) return <Confirm open={confirm !== null} request={confirmShown} onClose={() => setRequest(null)} onStarted={(started) => { setMove(started); setShown(true); setRequest(null); }} />;
   return null;
 };
 

@@ -4,7 +4,7 @@ export { Badge,  } from './Badge.tsx';
 export { BrandMark } from './BrandMark.tsx';
 export { Button,   } from './Button.tsx';
 export { cx } from './cx.ts';
-export { Dialog } from './Dialog.tsx';
+export { Dialog, useLingering } from './Dialog.tsx';
 export { EmptyState } from './EmptyState.tsx';
 export { GitHubMark } from './GitHubMark.tsx';
 export { Input } from './Input.tsx';

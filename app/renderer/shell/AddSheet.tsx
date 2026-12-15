@@ -6,7 +6,7 @@ import { ChevronRight, MessagesSquare, Server, SquareTerminal, UserPlus } from '
 import { useNavigate } from 'react-router';
 import { serra } from '../bridge.ts';
 import { presence } from '../presence.logic.ts';
-import { Button, Dialog, Input } from '../ui/index.ts';
+import { Button, Dialog, Input, useLingering } from '../ui/index.ts';
 import { cx } from '../ui/cx.ts';
 import { labelClass, noteClass } from '../ui/field.ts';
 import { OPEN_ADD } from './events.ts';
@@ -79,7 +79,9 @@ const Footer = ({ left, children }: { left?: ReactNode; children: ReactNode }) =
 
 export const AddSheet = () => {
   const navigate = useNavigate();
-  const [step, setStep] = useState<PairStep | null>(null);
+  const [pairing, setStep] = useState<PairStep | null>(null);
+  // The step on screen: the last one stays while the sheet fades out.
+  const step = useLingering(pairing);
   const [busy, setBusy] = useState(false);
   const probe = useRef<string | null>(null);
 
@@ -228,7 +230,7 @@ export const AddSheet = () => {
 
   return (
     <Dialog
-      open
+      open={pairing !== null}
       onClose={close}
       title={pairTitle(step)}
       description={line ? <span data-pair-line>{withCommand(line)}</span> : undefined}

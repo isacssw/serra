@@ -2,6 +2,25 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Button } from './Button.tsx';
 
+/** How long a dialog takes to fade out (styles.css). */
+const EXIT_MS = 200;
+
+/**
+ * `value` while it is set, and for a dialog's exit after it clears. A dialog shown while some value is set
+ * (`{server && <ForgetDialog … />}`) would vanish with it; render it from this instead, with `open={value !== null}`,
+ * and it fades out first.
+ */
+export const useLingering = <T,>(value: T | null): T | null => {
+  const [last, setLast] = useState(value);
+  if (value !== null && value !== last) setLast(value);
+  useEffect(() => {
+    if (value !== null) return undefined;
+    const timer = setTimeout(() => setLast(null), EXIT_MS);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return value ?? last;
+};
+
 export interface DialogProps {
   open: boolean;
   /** Called on Escape, the close button or a click on the backdrop. */
@@ -31,7 +50,7 @@ export const Dialog = ({ open, onClose, title, description, children, actions }:
     if (!open && dialog.open) {
       dialog.close();
       setClosing(true);
-      const timer = setTimeout(() => setClosing(false), 200);
+      const timer = setTimeout(() => setClosing(false), EXIT_MS);
       return () => clearTimeout(timer);
     }
     return undefined;

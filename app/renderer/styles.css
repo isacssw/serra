@@ -158,11 +158,14 @@ body {
 @keyframes serra-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /*
- * Overlays. A dialog rises into place on a spring and falls away faster than it came; its backdrop fades. Both ways run on transitions with @starting-style, so closing animates too (display and overlay stay until
- * the fade ends). A side sheet (Jobs › Chat) slides from its edge. Popovers (menus, the select list) drop in.
+ * Overlays. A dialog rises into place on a spring and falls away faster than it came; its backdrop fades. Both ways
+ * run on transitions with @starting-style, so closing animates too (display and overlay stay until the fade ends). A
+ * side sheet (Jobs › Chat) slides from its edge. Popovers (menus, the select list) drop in.
  */
 @keyframes serra-pop { from { opacity: 0; scale: var(--motion-pop); } }
 @keyframes serra-rise { from { opacity: 0; translate: 0 var(--motion-rise); } }
+/* A closing dialog fades out but no longer takes clicks. */
+dialog:not([open]) { pointer-events: none; }
 dialog {
   opacity: 0;
   /* Half the pop of a menu: a dialog carries text, and a smaller grow reads as settling rather than zooming. */
