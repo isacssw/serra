@@ -24,6 +24,7 @@ import { Proposals } from './screens/Proposals.tsx';
 import { Secrets } from './screens/Secrets.tsx';
 import { Alerts } from './screens/settings/Alerts.tsx';
 import { Appearance } from './screens/settings/Appearance.tsx';
+import { Voice } from './screens/settings/Voice.tsx';
 import { AppMenuOffer } from './screens/settings/AppMenu.tsx';
 import { CommandLine } from './screens/settings/CommandLine.tsx';
 import { BotSlack } from './screens/settings/BotSlack.tsx';
@@ -75,6 +76,7 @@ const screens: Record<RouteId, ReactElement> = {
   'settings-profiles': <Profiles />,
   'settings-servers': <Servers />,
   'settings-appearance': <Appearance />,
+  'settings-voice': <Voice />,
   'settings-command-line': <CommandLine />,
 };
 

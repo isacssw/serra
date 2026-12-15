@@ -13,6 +13,7 @@ export const defaultPrefs: AppPrefs = {
   setupDraft: null,
   starPrompt: { since: null, finished: 0, asks: 0, shownIn: null, snoozedUntil: null, done: false },
   updateNotifiedVersion: null,
+  voice: { hotkey: null, voiceId: null },
 };
 
 /** Where prefs are read from and saved to. */
@@ -88,6 +89,15 @@ const parseField = (key: string, value: unknown): Partial<AppPrefs> => {
     case 'updateNotifiedVersion':
       if (value !== null && (typeof value !== 'string' || value.length > 64)) throw new Error('updateNotifiedVersion must be a version or null.');
       return { updateNotifiedVersion: value };
+    case 'voice': {
+      if (!isRecord(value)) throw new Error('voice must be an object.');
+      const field = (text: unknown): string | null => {
+        if (text === null || text === undefined) return null;
+        if (typeof text !== 'string' || text.length > 200) throw new Error('voice settings must be text or null.');
+        return text;
+      };
+      return { voice: { hotkey: field(value.hotkey), voiceId: field(value.voiceId) } };
+    }
     case 'window': {
       if (!isRecord(value)) throw new Error('window must be an object.');
       const { width, height, x, y, maximized } = value;

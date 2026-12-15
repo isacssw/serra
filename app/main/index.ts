@@ -5,7 +5,7 @@ import { homedir, hostname, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, shell } from 'electron';
-import { defaultProfileRoot, profileArgument } from '../../src/config.ts';
+import { defaultProfileRoot, profileArgument, readProfileFile } from '../../src/config.ts';
 import { pushChannel } from './bridge.ts';
 import { createEngine } from '../../src/handlers/index.ts';
 import type { CoreContext } from '../../src/handlers/context.ts';
@@ -18,7 +18,7 @@ import { findNode } from '../../src/releases.ts';
 import { installService } from '../../src/setup.ts';
 import { serverPairing } from '../../src/gateway/pairing.ts';
 import { serverHealth } from '../../src/gateway/health.ts';
-import { DEVICE_SECRETS_FILE, fileSecretStore, keychainStore } from '../../src/secrets.ts';
+import { DEVICE_SECRETS_FILE, fileSecretStore, keychainStore, scrub } from '../../src/secrets.ts';
 import { hasServiceHost } from '../../src/service.ts';
 import { registerHandlers, routeHandlers } from './router.ts';
 import { electronPrefs } from './prefs-store.ts';
@@ -52,6 +52,7 @@ import { releasesUrl, type AppUpdateView } from '../../src/app-updates.ts';
 import { createAppUpdater, type AppUpdater } from './app-updater.ts';
 import { menuTemplate } from './menu.ts';
 import { SetupIncomplete } from '../../src/setup-incomplete.ts';
+import { startVoice, type Voice } from './voice/start.ts';
 
 // The build rewrites `import.meta.url` to this source file, so this is `app/` in the checkout (see app/build.ts).
 const appDir = fileURLToPath(new URL('..', import.meta.url));
@@ -95,6 +96,8 @@ let notifications: SerraNotifications | null = null;
 let proposals: ProposalsFollower | null = null;
 /** Watches the profile's `agent-backend.json` and tells the window when custom ACP agents change on disk. */
 let agentBackendWatch: AgentBackendFollower | null = null;
+/** The voice bubble (app/main/voice): ⌥Space, or Talk to Serra in the menubar. */
+let voice: Voice | null = null;
 /** Shares the profile in use with the `serra` command, and follows `serra profile use` (src/active-profile.ts). */
 let activeProfile: ActiveProfileFollower | null = null;
 
@@ -128,7 +131,7 @@ const start = async (): Promise<void> => {
       const before = profileDirOrNull();
       stored.set(next);
       // Each profile's notifications follow its own daemon, so a switch reports nothing.
-      if (profileDirOrNull() !== before) { push('profiles', null); refreshProfiles(); activeProfile?.record(profileDirOrNull()); }
+      if (profileDirOrNull() !== before) { push('profiles', null); refreshProfiles(); activeProfile?.record(profileDirOrNull()); voice?.profileChanged(); }
       status.follow(profileDirOrNull());
       proposals?.follow(profileDirOrNull());
       agentBackendWatch?.follow(profileDirOrNull());
@@ -356,7 +359,21 @@ const start = async (): Promise<void> => {
     if (!smoke) void moves.settleAll();
   });
   if (!smoke) void moves.settleAll();
-  const handlers = routeHandlers(appHandlers(host), serverHandlers(pairing, health, app.getVersion()), moves.handlers, createEngine(context));
+  const engine = createEngine(context);
+  voice = startVoice({
+    appDir, preload, pageUrl, isAppUrl: isAppPage, handlers: engine, quiet: smoke,
+    showAt: (route) => showAt(route),
+    scrub: (text) => scrub(text),
+    prefs: { get: () => prefs.get().voice, set: (voice) => prefs.set({ ...prefs.get(), voice }) },
+    identity: () => {
+      const dir = profileDirOrNull();
+      try {
+        const profile = dir ? readProfileFile(dir) : null;
+        return { bot: profile?.bot.name ?? null, owner: profile?.owner.name ?? null };
+      } catch { return { bot: null, owner: null }; }
+    },
+  });
+  const handlers = routeHandlers(appHandlers(host), serverHandlers(pairing, health, app.getVersion()), moves.handlers, voice.handlers, engine);
   // Stops the app causes itself don't notify; wrapped before registering so the window and menubar share it.
   expectStopsFrom(handlers, () => context.expectStop?.());
   /** Reads the list again (which also tells the presence map whom to follow), then redraws the menubar. */
@@ -468,6 +485,7 @@ const start = async (): Promise<void> => {
     stopToolChecks();
     for (const notification of shownUpdateNotifications) notification.close();
     shownUpdateNotifications.clear();
+    voice?.close(); voice = null;
     notifications?.stop(); notifications = null; tray?.destroy(); tray = null; proposals?.close(); proposals = null; agentBackendWatch?.close(); agentBackendWatch = null; activeProfile?.close(); activeProfile = null; status.close();
     health.close();
     if (healthTimer) clearTimeout(healthTimer);
@@ -482,6 +500,7 @@ const start = async (): Promise<void> => {
       profileSelected: () => profileDirOrNull() !== null,
       restart: async () => { await handlers.bot.restart(); },
       openWindow: () => { show(); app.focus({ steal: true }); },
+      talk: () => voice?.toggle(),
       profiles: trayProfiles,
       appUpdate: () => appUpdater.view(),
       openUpdates,
@@ -533,6 +552,7 @@ const start = async (): Promise<void> => {
     for (const notification of shownUpdateNotifications) notification.close();
     shownUpdateNotifications.clear();
     notifications?.stop();
+    voice?.close();
     tray?.destroy();
     proposals?.close();
     agentBackendWatch?.close();

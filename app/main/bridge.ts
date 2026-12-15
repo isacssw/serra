@@ -33,7 +33,7 @@ export type SerraBridge = { [N in Namespace]: Promisified<SerraApi[N]> } & {
 // Channels
 // ---------------------------------------------------------------------------------------------------------------
 
-const pushChannels = ['status', 'event', 'releaseLog', 'appUpdate', 'navigate', 'proposals', 'jobs', 'names', 'agentBackend', 'profiles', 'presence', 'servers', 'move'] as const satisfies readonly (keyof SerraPushes)[];
+const pushChannels = ['status', 'event', 'releaseLog', 'appUpdate', 'navigate', 'proposals', 'jobs', 'names', 'agentBackend', 'profiles', 'presence', 'servers', 'move', 'voice'] as const satisfies readonly (keyof SerraPushes)[];
 
 export const invokeChannel = (namespace: string, method: string): string => `serra:${namespace}.${method}`;
 export const pushChannel = (name: keyof SerraPushes): string => `serra:on.${name}`;

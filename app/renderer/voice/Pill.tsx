@@ -1,0 +1,308 @@
+// The voice bubble (app/main/voice): a capsule at the bottom of the screen with the orb, what was heard and where it
+// goes, and above it a card with Serra's answer, word by word as it is spoken, or the question a job waits on. It is a
+// view of the main process's `VoiceView` only; every button is a `voice.act`.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowUp, Check, ChevronDown, CornerDownLeft, ExternalLink, Keyboard, Mic, Pencil, Plus, ShieldAlert, Square, Volume2, VolumeX, X } from 'lucide-react';
+import type { VoiceAction, VoiceTarget, VoiceView } from '../../../src/api.ts';
+import { serra } from '../bridge.ts';
+import { Orb } from './Orb.tsx';
+import { activityLabel, captionPieces, elapsed, hotkeyLabel, moodOf, statusLine } from './pill.logic.ts';
+import { playCue } from './sounds.ts';
+import { Wave } from './Wave.tsx';
+import './pill.css';
+
+const act = (action: VoiceAction): void => { void serra()?.voice.act(action).catch(() => {}); };
+
+/** Re-renders every `ms` while `on`, for the card's "12s". */
+const useNow = (on: boolean, ms = 1000): number => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(timer);
+  }, [on, ms]);
+  return now;
+};
+
+/**
+ * The pointer is on the bubble: clicks reach it instead of passing through to the app behind. The window forwards
+ * pointer moves while it lets clicks through, so each move checks what is under the pointer. Enter and leave events
+ * aren't enough: a card that goes away under the pointer never sends its leave, and the bubble would stay unclickable.
+ * When the bubble hides, the app lets clicks through again, so the next time it shows, the first move tells it anew.
+ */
+const useHitTest = (shown: boolean): void => {
+  const told = useRef<boolean | null>(null);
+  useEffect(() => { if (!shown) told.current = null; }, [shown]);
+  useEffect(() => {
+    const tell = (on: boolean): void => {
+      if (told.current === on) return;
+      told.current = on;
+      void serra()?.voice.hover(on).catch(() => {});
+    };
+    const move = (event: MouseEvent): void => { tell(event.target instanceof Element && event.target.closest('.vp-hit') !== null); };
+    const out = (): void => tell(false);
+    document.addEventListener('mousemove', move);
+    document.documentElement.addEventListener('mouseleave', out);
+    return () => {
+      document.removeEventListener('mousemove', move);
+      document.documentElement.removeEventListener('mouseleave', out);
+    };
+  }, []);
+};
+
+const IconButton = ({ label, onClick, primary, tone, children, disabled }: { label: string; onClick: () => void; primary?: boolean; tone?: 'stop'; children: ReactNode; disabled?: boolean }) => (
+  <button type="button" className="vp-icon" data-primary={primary === true} data-tone={tone} aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+    {children}
+  </button>
+);
+
+/** The review ring around the orb: it closes as the send nears, picking up where it is if the page loads late. */
+const Ring = ({ ring }: { ring: NonNullable<VoiceView['ring']> }) => {
+  const [delay] = useState(() => -Math.min(ring.ms, Math.max(0, Date.now() - ring.startedAt)));
+  return (
+    <svg className="vp-ring" viewBox="0 0 56 56" aria-hidden="true">
+      <circle cx="28" cy="28" r="25" style={{ animationDuration: `${ring.ms}ms`, animationDelay: `${delay}ms` }} />
+    </svg>
+  );
+};
+
+const StatusDot = ({ state }: { state: string }) => <span className="vp-dot" data-state={state} aria-hidden="true" />;
+
+/** Serra's words, lit up as the voice reaches them. */
+const Caption = ({ caption }: { caption: NonNullable<VoiceView['caption']> }) => (
+  <p className="vp-caption" aria-live="polite">
+    {captionPieces(caption.text, caption.upTo, caption.speaking).map((piece, index) => (
+      <span key={index} data-state={piece.state}>{piece.text}</span>
+    ))}
+  </p>
+);
+
+const Question = ({ card }: { card: NonNullable<VoiceView['card']> }) => (
+  <div className="vp-question" data-permission={card.permission}>
+    <div className="vp-question-head">
+      <ShieldAlert size={15} strokeWidth={2.2} aria-hidden="true" />
+      <span>{card.permission ? 'Permission needed' : card.header || 'Question'}</span>
+    </div>
+    <p className="vp-question-text">{card.question}</p>
+    <div className="vp-options">
+      {card.options.map((option, index) => (
+        <button key={option.value} type="button" className="vp-option" data-primary={index === 0} onClick={() => act({ kind: 'answer', value: option.value })}>
+          {option.label}
+        </button>
+      ))}
+    </div>
+  </div>
+);
+
+const Notice = ({ notice }: { notice: NonNullable<VoiceView['notice']> }) => {
+  const fix: Record<string, string> = { microphone: 'Open Settings', 'start-bot': 'Start Serra', voices: 'Voices…', type: 'Type' };
+  return (
+    <div className="vp-notice" data-tone={notice.tone} role={notice.tone === 'error' ? 'alert' : 'status'}>
+      <span>{notice.text}</span>
+      {notice.action && notice.action !== 'type' ? (
+        <button type="button" className="vp-link" onClick={() => notice.action && notice.action !== 'type' && act({ kind: 'fix', what: notice.action })}>{fix[notice.action]}</button>
+      ) : null}
+    </div>
+  );
+};
+
+/** Above the capsule: the job the words went to, then what Serra says, or what the job is waiting on. */
+const Response = ({ view, now }: { view: VoiceView; now: number }) => {
+  const { activity, caption, card, elsewhere, notice } = view;
+  if (!activity && !caption && !card && !elsewhere && !notice) return null;
+  const canOpen = activity !== null || card !== null || elsewhere !== null;
+  return (
+    <section className="vp-card vp-hit" aria-label="Serra">
+      {activity || view.demo ? (
+        <header className="vp-card-head">
+          {activity ? (
+            <>
+              <StatusDot state={activity.state} />
+              <span className="vp-job" title={activity.job}>{activity.job}</span>
+              <span className="vp-state">{activityLabel[activity.state]}</span>
+              <span className="vp-time">{elapsed(activity.since, now)}</span>
+            </>
+          ) : <span className="vp-job vp-dim">Serra</span>}
+          <span className="vp-grow" />
+          {view.demo ? <span className="vp-demo" title="Simulated jobs: nothing reaches a real worker">Demo</span> : null}
+          {canOpen ? (
+            <button type="button" className="vp-link" onClick={() => act({ kind: 'open' })}>
+              {elsewhere ? `Open in ${elsewhere.where}` : 'Open'} <ExternalLink size={12} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          ) : null}
+        </header>
+      ) : null}
+      {caption ? <Caption caption={caption} /> : null}
+      {card ? <Question card={card} /> : null}
+      {elsewhere && !caption ? <p className="vp-caption vp-dim">{elsewhere.job} is waiting for you in {elsewhere.where}.</p> : null}
+      {notice ? <Notice notice={notice} /> : null}
+    </section>
+  );
+};
+
+const ROW_META: Record<NonNullable<VoiceTarget['status']>, string> = { waiting: 'needs you', running: 'working', idle: 'earlier', failed: 'stopped' };
+
+const Picker = ({ view, close }: { view: VoiceView; close: () => void }) => {
+  const pick = (target: VoiceTarget): void => { act({ kind: 'target', id: target.id }); close(); };
+  const key = hotkeyLabel(view.hotkey);
+  return (
+    <section className="vp-card vp-picker vp-hit" aria-label="Where your words go">
+      <div className="vp-picker-title">Talk to</div>
+      <ul role="listbox" aria-label="Jobs">
+        {view.targets.map((target) => (
+          <li key={target.id}>
+            <button type="button" role="option" aria-selected={target.id === view.target.id} className="vp-row" onClick={() => pick(target)}>
+              {target.kind === 'new' ? <span className="vp-row-icon"><Plus size={13} strokeWidth={2.4} /></span> : <StatusDot state={target.status ?? 'idle'} />}
+              <span className="vp-row-title">{target.kind === 'new' ? 'New job' : target.title}</span>
+              {target.status && target.kind === 'job' ? <span className="vp-row-meta">{ROW_META[target.status]}</span> : null}
+              {target.id === view.target.id ? <Check size={14} strokeWidth={2.4} className="vp-row-check" /> : null}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <footer className="vp-picker-foot">
+        <span>{view.voice ? `Voice: ${view.voice.name}` : view.available ? 'Voice' : 'Voice off: type instead'}{key ? ` · ${key} to talk` : ''}</span>
+        {view.voice?.quality === 'compact' ? <button type="button" className="vp-link" onClick={() => act({ kind: 'fix', what: 'voices' })}>Get a natural voice</button> : null}
+      </footer>
+    </section>
+  );
+};
+
+/** What is being heard: the newest words stay in view, and the start fades out only once it runs off the left. */
+const LiveTranscript = ({ text }: { text: string }) => {
+  const line = useRef<HTMLSpanElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const element = line.current;
+    // Overflow at the start isn't scrollable, so scrollWidth misses it: measure the words themselves.
+    const words = element?.firstElementChild;
+    if (element && words instanceof HTMLElement) setOverflow(words.offsetWidth > element.clientWidth + 1);
+  }, [text]);
+  return <span ref={line} className="vp-transcript vp-live" data-overflow={overflow}><span>{text}</span></span>;
+};
+
+const Capsule = ({ view, openPicker }: { view: VoiceView; openPicker: () => void }) => {
+  const input = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(view.draft);
+  useEffect(() => { if (view.typing) { setDraft(view.draft); input.current?.focus(); } }, [view.typing, view.draft]);
+
+  const { phase } = view;
+  const mood = moodOf(view);
+  const wide = phase !== 'idle' || view.typing || view.transcript !== '';
+  const key = hotkeyLabel(view.hotkey);
+
+  const onKey = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); act({ kind: 'draft', text: draft }); act({ kind: 'send' }); }
+  };
+
+  let primary: ReactNode;
+  if (view.typing) {
+    primary = (
+      <input ref={input} className="vp-input" value={draft} placeholder="Type to Serra…" aria-label="Message"
+        onChange={(event) => { setDraft(event.target.value); act({ kind: 'draft', text: event.target.value }); }} onKeyDown={onKey} />
+    );
+  } else if (phase === 'listening') {
+    primary = view.transcript ? <LiveTranscript text={view.transcript} /> : <span className="vp-shimmer">Listening…</span>;
+  } else if (phase === 'thinking' || phase === 'review' || phase === 'sending') {
+    primary = <span className="vp-transcript" data-phase={phase}>{view.transcript || '…'}</span>;
+  } else if (phase === 'speaking') {
+    primary = <span className="vp-shimmer vp-warm">Serra is answering</span>;
+  } else {
+    primary = <span className="vp-hint">{view.available ? 'Ask Serra anything' : 'Type to Serra'}</span>;
+  }
+
+  return (
+    <div className="vp-capsule vp-hit" data-wide={wide} data-mood={mood} style={{ ['--vp-level' as string]: phase === 'listening' ? view.level.toFixed(3) : '0' }}>
+      <button type="button" className="vp-orb-button" aria-label={phase === 'listening' ? 'Stop listening' : 'Talk'} onClick={() => act({ kind: 'toggle' })}>
+        <Orb mood={mood} level={phase === 'listening' ? view.level : 0} beat={view.caption?.upTo ?? 0} />
+        {view.ring ? <Ring key={view.ring.startedAt} ring={view.ring} /> : null}
+      </button>
+      <div className="vp-body">
+        <div className="vp-primary">{primary}</div>
+        <button type="button" className="vp-target" onClick={openPicker} aria-label="Choose where your words go">
+          <CornerDownLeft size={11} strokeWidth={2.4} aria-hidden="true" />
+          <span>{statusLine(view)}</span>
+          <ChevronDown size={11} strokeWidth={2.4} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="vp-actions">
+        {phase === 'listening' ? (
+          <>
+            <Wave level={view.level} />
+            <IconButton label="Stop" tone="stop" primary onClick={() => act({ kind: 'stop' })}><Square size={12} strokeWidth={0} fill="currentColor" /></IconButton>
+          </>
+        ) : phase === 'review' ? (
+          <>
+            <IconButton label="Edit" onClick={() => act({ kind: 'edit' })}><Pencil size={14} strokeWidth={2.2} /></IconButton>
+            <IconButton label="Send now" primary onClick={() => act({ kind: 'send' })}><ArrowUp size={16} strokeWidth={2.6} /></IconButton>
+          </>
+        ) : phase === 'thinking' || phase === 'sending' ? (
+          <span className="vp-spinner" aria-label={phase === 'sending' ? 'Sending' : 'Finishing'} />
+        ) : phase === 'speaking' ? (
+          <>
+            <IconButton label={view.muted ? 'Unmute' : 'Mute'} onClick={() => act({ kind: 'mute' })}>{view.muted ? <VolumeX size={15} strokeWidth={2.2} /> : <Volume2 size={15} strokeWidth={2.2} />}</IconButton>
+            <IconButton label="Stop speaking" tone="stop" primary onClick={() => act({ kind: 'hush' })}><Square size={12} strokeWidth={0} fill="currentColor" /></IconButton>
+          </>
+        ) : view.typing ? (
+          <>
+            {view.available ? <IconButton label="Talk instead" onClick={() => act({ kind: 'toggle' })}><Mic size={15} strokeWidth={2.2} /></IconButton> : null}
+            <IconButton label="Send" primary disabled={!draft.trim()} onClick={() => { act({ kind: 'draft', text: draft }); act({ kind: 'send' }); }}><ArrowUp size={16} strokeWidth={2.6} /></IconButton>
+          </>
+        ) : (
+          <>
+            {key && !wide ? <kbd className="vp-kbd">{key}</kbd> : null}
+            <IconButton label="Type instead" onClick={() => act({ kind: 'type' })}><Keyboard size={15} strokeWidth={2.2} /></IconButton>
+            {view.available ? <IconButton label="Talk" primary onClick={() => act({ kind: 'toggle' })}><Mic size={15} strokeWidth={2.4} /></IconButton> : null}
+          </>
+        )}
+        <button type="button" className="vp-close" aria-label="Close" title="Close (Esc)" onClick={() => act({ kind: 'dismiss' })}><X size={12} strokeWidth={2.6} /></button>
+      </div>
+    </div>
+  );
+};
+
+export const Pill = () => {
+  const [view, setView] = useState<VoiceView | null>(null);
+  const [picking, setPicking] = useState(false);
+  const lastCue = useRef<number | null>(null);
+
+  useEffect(() => {
+    const bridge = serra();
+    if (!bridge) return;
+    void bridge.voice.view().then(setView).catch(() => {});
+    return bridge.on.voice(setView);
+  }, []);
+
+  useEffect(() => {
+    const cue = view?.cue;
+    if (!cue || cue.at === lastCue.current) return;
+    const first = lastCue.current === null;
+    lastCue.current = cue.at;
+    // A reload shouldn't replay the last sound.
+    if (!first || Date.now() - cue.at < 1500) playCue(cue.kind);
+  }, [view?.cue]);
+
+  useEffect(() => { if (view && !view.shown) setPicking(false); }, [view]);
+
+  const onKey = useCallback((event: globalThis.KeyboardEvent) => {
+    if (event.key !== 'Escape') return;
+    if (picking) { setPicking(false); return; }
+    act({ kind: view?.phase === 'idle' && !view.typing ? 'dismiss' : 'cancel' });
+  }, [picking, view]);
+  useEffect(() => {
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onKey]);
+
+  useHitTest(view?.shown === true);
+  const now = useNow(view?.activity !== null && view?.activity !== undefined);
+  if (!view) return null;
+  return (
+    <main className="vp-stage" data-shown={view.shown}>
+      <div className="vp-stack">
+        {picking ? <Picker view={view} close={() => setPicking(false)} /> : <Response view={view} now={now} />}
+        <Capsule view={view} openPicker={() => setPicking((open) => !open)} />
+      </div>
+    </main>
+  );
+};
