@@ -17,10 +17,13 @@ export default async ({ page, out, assert, need, note, shot, go }) => {
       times.push(frame.metadata.timestamp);
       await cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
     });
-    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, everyNthFrame: 1 });
+    // One fixed viewport, the smoke screenshots' size: the window alone can report two sizes and mix frame scales.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, everyNthFrame: 1, maxWidth: 1280, maxHeight: 820 });
     try { await page.waitForTimeout(300); await act(); await page.waitForTimeout(700); }
     finally {
       await cdp.send('Page.stopScreencast').catch(() => {});
+      await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
       writeFileSync(join(dir, 'times.json'), JSON.stringify(times));
       await cdp.detach().catch(() => {});
     }
