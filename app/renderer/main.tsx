@@ -8,6 +8,15 @@ import { isSetupPath, SETUP_PATH } from './setup/setup.logic.ts';
 import { themeStore } from './theme.ts';
 import './styles.css';
 
+/** The voice bubble's own window (app/main/voice) loads this page at `#/voice-pill` and shows only the bubble. */
+const bootPill = async (): Promise<void> => {
+  document.documentElement.classList.add('voice-pill');
+  const root = document.getElementById('root');
+  if (!root) throw new Error('The page has no #root element.');
+  const { Pill } = await import('./voice/Pill.tsx');
+  createRoot(root).render(<StrictMode><Pill /></StrictMode>);
+};
+
 const boot = async (): Promise<void> => {
   const prefs = await serra()?.app.getPrefs().catch(() => null);
   if (prefs) themeStore.load(prefs.theme);
@@ -28,4 +37,4 @@ const boot = async (): Promise<void> => {
   createRoot(root).render(<StrictMode><App setup={setup} /></StrictMode>);
 };
 
-void boot();
+void (window.location.hash.startsWith('#/voice-pill') ? bootPill() : boot());

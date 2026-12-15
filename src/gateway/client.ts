@@ -397,7 +397,7 @@ export const gatewayClient = ({ endpoint, pin, token, name }: {
 export const remoteEngine = (client: GatewayClient, profile: string): EngineHandlers => {
   const engine: Record<string, Record<string, (...args: unknown[]) => Promise<unknown>>> = {};
   for (const [namespace, methods] of Object.entries(bridgeMethods)) {
-    if (namespace === 'app' || namespace === 'servers' || namespace === 'moves') continue;
+    if (namespace === 'app' || namespace === 'servers' || namespace === 'moves' || namespace === 'voice') continue;
     engine[namespace] = Object.fromEntries(methods.map((method: string) => [method, (...args: unknown[]) => client.call(profile, namespace, method, args)]));
   }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- built from bridgeMethods, which lists every engine method

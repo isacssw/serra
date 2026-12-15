@@ -48,6 +48,10 @@ mac:
   identity: "-"
   hardenedRuntime: false
   gatekeeperAssess: false
+  # The voice bubble's helper (app/out/native/serra-voice) runs as Serra's child, so macOS asks on Serra's behalf.
+  extendInfo:
+    NSMicrophoneUsageDescription: Serra listens while the voice bubble is open, and turns what you say into text on this Mac.
+    NSSpeechRecognitionUsageDescription: Serra turns what you say into text on this Mac.
 dmg:
   sign: false
   writeUpdateInfo: false
