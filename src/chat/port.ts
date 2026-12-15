@@ -87,6 +87,10 @@ export type Notice =
   | { kind: 'orca-unavailable' }
   /** An image someone sent reached an agent that can't see images: it only has the file's path. */
   | { kind: 'images-unsupported'; agent: string }
+  /** A job hit its usage or rate limit: recovered automatically, scheduled for reset, or left in Needs you. */
+  | { kind: 'usage-limit'; agent: string; outcome: 'fallback'; target: string }
+  | { kind: 'usage-limit'; agent: string; outcome: 'wait'; retryClock?: string; waitLabel: string }
+  | { kind: 'usage-limit'; agent: string; outcome: 'failed'; retried?: boolean; retryTarget?: string }
   /** Feedback on an answer to a question card. */
   | { kind: 'question-hint'; hint: 'choose' | 'invalid-answer' | 'changed' | 'not-sent' | 'unconfirmed' | 'owner-only' };
 

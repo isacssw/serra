@@ -110,6 +110,15 @@ export const createSlackChat = ({ client, owner, botUserId, botId, botToken, pro
         + 'It needs an action there, such as a token, an approval, or a question Slack cannot display. Messages here reach me once it\'s answered.';
       case 'orca-unavailable': return `${mention(owner)} Orca isn’t running. Open Orca and this job will continue.`;
       case 'images-unsupported': return `${notice.agent.replace(/[<>&*_~`|]/g, '')} can't see images, so it only got the file's path.`;
+      case 'usage-limit': {
+        const clean = (value: string): string => value.replace(/[<>&*_~`|]/g, '');
+        const agent = clean(notice.agent);
+        if (notice.outcome === 'fallback') return `${agent} hit its usage limit; retrying once on ${clean(notice.target)}.`;
+        if (notice.outcome === 'wait') return `${agent} hit its usage limit; will retry automatically ${notice.retryClock ? `at ${clean(notice.retryClock)}` : `in ${clean(notice.waitLabel)}`}.`;
+        return notice.retried
+          ? `${mention(owner)} ${agent} hit its usage limit and the retry${notice.retryTarget ? ` on ${clean(notice.retryTarget)}` : ''} also failed. Left in Needs you.`
+          : `${mention(owner)} ${agent} hit its usage limit. Left in Needs you.`;
+      }
       case 'question-hint': return QUESTION_HINTS[notice.hint];
     }
   };

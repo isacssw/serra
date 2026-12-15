@@ -63,8 +63,8 @@ export const questionMessage = (state: QuestionCard, recipient: string, copyOf?:
   const instruction = !question.options.length ? 'Reply in this thread with your answer.' : custom
     ? 'Choose an option or reply in this thread with your own answer.'
     : 'Choose an option, or reply in this thread with its label or number.';
-  // An agent's tool approval (src/agent/acp.ts) is the owner's alone (src/bot.ts).
-  const who = question.id === 'permission' ? 'Only the bot owner can answer.' : 'Only the requester or bot owner can answer.';
+  // An agent's tool approval (src/agent/acp.ts) or usage-limit recovery choice is the owner's alone (src/bot.ts).
+  const who = question.id === 'permission' || question.id === 'usage_limit' ? 'Only the bot owner can answer.' : 'Only the requester or bot owner can answer.';
   if (copyOf) {
     const link = safeLink(copyOf.link);
     blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `From ${chatName(copyOf.chat)}${link ? ` · <${link}|Open thread>` : ''}` }] });

@@ -27,6 +27,9 @@ export interface T3Providers {
   /** T3's default provider instance for new threads, when its settings name one. */
   defaultInstance: string | null;
   defaultModel: string | null;
+  /** T3's global fallback provider instance and model, when its settings name one. */
+  fallbackInstance?: string | null;
+  fallbackModel?: string | null;
 }
 
 /**
@@ -79,7 +82,10 @@ export const t3Providers = (settings: unknown): T3Providers => {
   const selection = isRecord(root.defaultModelSelection) ? root.defaultModelSelection : {};
   const defaultInstance = typeof selection.instanceId === 'string' && SAFE.test(selection.instanceId) ? selection.instanceId : null;
   const defaultModel = typeof selection.model === 'string' && SAFE.test(selection.model) ? selection.model : null;
-  return { providers, defaultInstance, defaultModel };
+  const fallback = isRecord(root.fallbackModelSelection) ? root.fallbackModelSelection : {};
+  const fallbackInstance = typeof fallback.instanceId === 'string' && SAFE.test(fallback.instanceId) ? fallback.instanceId : null;
+  const fallbackModel = typeof fallback.model === 'string' && SAFE.test(fallback.model) ? fallback.model : null;
+  return { providers, defaultInstance, defaultModel, fallbackInstance, fallbackModel };
 };
 
 /** T3's data folder: `T3CODE_HOME`, as T3's own launcher sets it, else `~/.t3`. */

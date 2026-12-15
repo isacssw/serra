@@ -356,11 +356,13 @@ test('Orca in Settings › Worker: card placement, draft hydration, dirty check,
     orca: { agent: 'cursor', model: 'gpt-5', effort: 'high' },
   });
   assert.deepEqual(savedOrca, {
+    ...emptyAgentDraft(),
     choice: 'orca',
     model: '',
     orcaAgent: 'cursor',
     orcaModel: 'gpt-5',
     orcaEffort: 'high',
+    fallbackBackend: 'orca',
   });
   assert.equal(agentDraftChanged(savedOrca, { ...savedOrca, orcaAgent: ' cursor ', orcaModel: ' gpt-5 ', orcaEffort: ' high ' }), false);
   assert.equal(agentDraftChanged(savedOrca, { ...savedOrca, orcaAgent: 'claude' }), true);
@@ -381,11 +383,11 @@ test('Orca in Settings › Worker: card placement, draft hydration, dirty check,
   );
   assert.deepEqual(
     agentChoice({ ...emptyAgentDraft(), choice: 'orca', orcaAgent: ' claude ', orcaModel: '   ', orcaEffort: 'high' }),
-    { backend: 'orca', orca: { agent: 'claude', model: null, effort: null } },
+    { backend: 'orca', orca: { agent: 'claude', model: null, effort: null }, usageLimit: { action: 'ask' } },
   );
   assert.deepEqual(
     agentChoice({ ...emptyAgentDraft(), choice: 'orca', orcaAgent: ' ', orcaModel: ' claude-sonnet-4-5 ', orcaEffort: ' xhigh ' }),
-    { backend: 'orca', orca: { agent: null, model: 'claude-sonnet-4-5', effort: 'xhigh' } },
+    { backend: 'orca', orca: { agent: null, model: 'claude-sonnet-4-5', effort: 'xhigh' }, usageLimit: { action: 'ask' } },
   );
 
   // Saved Orca values stay available when another backend is active, so picking Orca restores them.

@@ -76,10 +76,11 @@ export const ageLabel = (since: string, now: Date): string => {
  * the job running; from the files alone a running job is `paused` (the bot is stopped or hasn't reported yet). An app
  * task is only ever `running` when T3 itself reported an active run.
  */
-export type RowIcon = 'needs-you' | 'failed' | 'running' | 'paused' | 'done';
+export type RowIcon = 'needs-you' | 'failed' | 'running' | 'retrying' | 'paused' | 'done';
 
 export const rowIcon = (job: JobRow, status: BotStatus | null): RowIcon => {
   if (job.group === 'needs you') return job.needsYouReason === 'failed' ? 'failed' : 'needs-you';
+  if (job.group === 'running' && job.limitRecovery?.retryAt) return 'retrying';
   // An app task's running state comes from T3 itself, so it is really running whether or not the daemon is up.
   if (job.group === 'running') return status?.state === 'up' || isAppTask(job) ? 'running' : 'paused';
   return 'done';
@@ -89,8 +90,15 @@ export const ICON_LABELS: Record<RowIcon, string> = {
   'needs-you': 'Needs you',
   failed: 'Failed',
   running: 'Running',
+  retrying: 'Waiting to retry after usage limit',
   paused: 'Was running when the bot stopped',
   done: 'Done',
+};
+
+const retryClock = (iso: string): string => {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return 'later';
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 };
 
 const REASON_TEXT: Record<NeedsYouReason, string> = {
@@ -121,16 +129,27 @@ const REASON_PILLS: Record<NeedsYouReason, string> = {
  * is stopped, as `rowIcon` says). Done rows have none: the tab says it.
  */
 export const rowPill = (job: JobRow, icon?: RowIcon): { label: string; tone: 'warn' | 'down' | 'neutral' } | undefined => {
+  if (job.group === 'running' && job.limitRecovery?.retryAt) {
+    return { label: `Retry at ${retryClock(job.limitRecovery.retryAt)}`, tone: 'warn' };
+  }
   if (job.group === 'running') return { label: icon === 'paused' ? 'Paused' : 'Working', tone: 'neutral' };
   if (job.group !== 'needs you') return undefined;
   if (job.needsYouReason === 'failed') return { label: 'Failed', tone: 'down' };
   return { label: job.needsYouReason ? REASON_PILLS[job.needsYouReason] : 'Needs you', tone: 'warn' };
 };
 
-/** What the row's meta line adds for a Needs-you row: the owner's question or the failure, one line. The pill says why it waits. */
+/** What the row's meta line adds: the owner's question, failure, or active/completed usage-limit recovery note. */
 export const rowNote = (job: JobRow): string | undefined => {
-  if (job.group !== 'needs you') return undefined;
-  return (job.ownerQuestion ?? job.error)?.split('\n').find((line) => line.trim())?.trim();
+  if (job.group === 'needs you') {
+    return (job.ownerQuestion ?? job.error)?.split('\n').find((line) => line.trim())?.trim();
+  }
+  if (job.limitRecovery?.retryAt) {
+    return `Usage limit · retrying at ${retryClock(job.limitRecovery.retryAt)}`;
+  }
+  if (job.limitRecovery?.mode === 'fallback' && job.limitRecovery.target) {
+    return `Retried on ${job.limitRecovery.target}`;
+  }
+  return undefined;
 };
 
 const untitledTooltip = (job: JobRow): string => {

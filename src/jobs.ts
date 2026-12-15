@@ -9,6 +9,7 @@ import { GITHUB_PR_URL, threadPullRequest } from './t3.ts';
 import { readState } from './state.ts';
 import { APP_TASK_CHANNEL, readTasks, type TaskState, type TaskStateLookup } from './tasks.ts';
 import { acpRunState, type ThreadInfo, type ThreadLookup } from './agent/runs-view.ts';
+import { formatRetryClock } from './agent/limit.ts';
 
 export type { ThreadInfo, ThreadLookup };
 
@@ -123,6 +124,7 @@ const classify = (job: Job, last: { event: string; error?: string } | undefined)
   }
   if (asked) return { group: 'needs you', reason: 'question', ownerQuestion: asked };
   if (job.ownerAskOpen === true) return { group: 'needs you', reason: 'owner pinged' };
+  if (job.limitRecovery?.retryAt) return { group: 'running' };
   if (last?.event === 'failure') return { group: 'needs you', reason: 'failed', ...(last.error ? { error: last.error } : {}) };
 
   if (looksRunning(job) || text(job.pendingReactionTs) !== undefined) return { group: 'running' };
@@ -190,10 +192,18 @@ export const listJobs = async (profileDir: string, {
       ?? (saved.group === 'running' && kind === 't3' && runs && t3ThreadId ? await runs(t3ThreadId).catch(() => null) : null)
       ?? (saved.group === 'running' && kind === 'orca' && orcaRuns && orcaThreadId ? await orcaRuns(orcaThreadId).catch(() => null) : null);
     const lastActivityAt = later(later(createdAt, text(job.lastActivityAt)), last?.at);
-    const { group, reason, ownerQuestion, error } = idleInT3(live, { ...job }, lastActivityAt, now) ? { group: 'done' as const } : saved;
+    const { group, reason, ownerQuestion, error } = !job.limitRecovery?.retryAt && idleInT3(live, { ...job }, lastActivityAt, now) ? { group: 'done' as const } : saved;
     const threadTs = text(job.threadTs);
     const slack = slackUrl && threadTs ? slackThreadLink(slackUrl, jobChannel, threadTs) : undefined;
     const pr = prLink({ ...job }) ?? acp?.pr ?? live?.pr;
+    const limitRecovery = job.limitRecovery
+      ? {
+        mode: job.limitRecovery.mode,
+        ...(job.limitRecovery.retryAt ? { retryAt: job.limitRecovery.retryAt } : {}),
+        ...(job.limitRecovery.target ? { target: job.limitRecovery.target } : {}),
+        ...(job.limitRecovery.done ? { done: true } : {}),
+      }
+      : undefined;
     return [{
       key,
       group,
@@ -205,6 +215,7 @@ export const listJobs = async (profileDir: string, {
       ...(ownerQuestion ? { ownerQuestion } : {}),
       ...(reason ? { needsYouReason: reason } : {}),
       ...(error ? { error } : {}),
+      ...(limitRecovery ? { limitRecovery } : {}),
       links: { ...(slack ? { slack } : {}), ...(pr ? { pr } : {}) },
       ...(acp
         ? { chat: { threadId: job.threadId, backend: 'acp' as const } }
@@ -297,7 +308,12 @@ export const formatJobs = ({ jobs }: JobListing, { now = new Date(), doneTodayOn
     return [heading, ...rows.flatMap((job) => {
       const links = [job.links.slack, job.links.t3, job.links.pr].filter(Boolean);
       const what = [job.requester || 'unknown', job.channel, slackPlainText(job.title) || job.key].join(' · ');
-      const detail = job.ownerQuestion ?? job.error ?? (job.needsYouReason ? NEEDS_YOU_TEXT[job.needsYouReason] : undefined);
+      const recovery = job.limitRecovery?.retryAt
+        ? `Usage limit · retrying at ${formatRetryClock(job.limitRecovery.retryAt)}`
+        : job.limitRecovery?.mode === 'fallback' && job.limitRecovery.target
+          ? `Retried on ${job.limitRecovery.target}`
+          : undefined;
+      const detail = job.ownerQuestion ?? job.error ?? recovery ?? (job.needsYouReason ? NEEDS_YOU_TEXT[job.needsYouReason] : undefined);
       return [
         `  ${ageLabel(job.lastActivityAt, now).padStart(4)}  ${what}`,
         ...(detail ? [`        ${detail.split('\n')[0]}`] : []),

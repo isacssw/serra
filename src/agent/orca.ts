@@ -34,6 +34,7 @@ import {
   type OrcaRunner,
 } from '../orca.ts';
 import { pollUntilSettled, type AgentBackend, type BackendCapabilities, type RunDetail, type StartRun } from './backend.ts';
+import { classifyFailure } from './limit.ts';
 
 const ORCA_CAPABILITIES: BackendCapabilities = {
   steer: false,
@@ -348,6 +349,7 @@ export const createOrcaBackend = ({
       };
     }
 
+    const classified = progress.error ? classifyFailure({ error: progress.error, nowMs: now() }) : { isRateLimit: false };
     return {
       thread: {
         threadId,
@@ -356,6 +358,8 @@ export const createOrcaBackend = ({
         latestRunId: progress.latestRunId,
         activeRunId: null,
         ...(progress.error ? { error: progress.error } : {}),
+        ...(classified.isRateLimit ? { errorKind: 'rate_limit' as const } : {}),
+        ...(classified.resetAt ? { resetAt: classified.resetAt } : {}),
       },
       messages: recentMessages,
     };

@@ -236,12 +236,12 @@ test('agent picker: T3 first, Orca second, built-in agents, then custom ones; ma
   assert.equal(agentMark('orca'), 'orca');
   assert.equal(agentMark('somethingElse'), 'custom');
   const saved = savedAgentDraft({ backend: 'acp', agent: 'claude', models: { claude: 'opus' } });
-  assert.deepEqual(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: 'opus' });
-  assert.equal(agentDraftChanged(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: ' opus ' }), false);
-  assert.equal(agentDraftChanged(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: '' }), true);
+  assert.deepEqual(saved, { ...emptyAgentDraft(), choice: 'acp:claude', model: 'opus', fallbackBackend: 'acp' });
+  assert.equal(agentDraftChanged(saved, { ...saved, model: ' opus ' }), false);
+  assert.equal(agentDraftChanged(saved, { ...saved, model: '' }), true);
   assert.equal(agentDraftChanged(saved, emptyAgentDraft()), true);
-  assert.deepEqual(agentChoice({ ...emptyAgentDraft(), choice: 'acp:claude', model: ' sonnet ' }), { backend: 'acp', agent: 'claude', model: 'sonnet' });
-  assert.deepEqual(agentChoice({ ...emptyAgentDraft(), choice: 't3', model: 'x' }), { backend: 't3' });
+  assert.deepEqual(agentChoice({ ...emptyAgentDraft(), choice: 'acp:claude', model: ' sonnet ' }), { backend: 'acp', agent: 'claude', model: 'sonnet', usageLimit: { action: 'ask' } });
+  assert.deepEqual(agentChoice({ ...emptyAgentDraft(), choice: 't3', model: 'x' }), { backend: 't3', usageLimit: { action: 'ask' } });
 });
 
 test('setAgentBackend with orca validates binary, older-release guard, and config; orcaStatus probes runtime and handles errors', async (t) => {

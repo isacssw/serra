@@ -13,12 +13,15 @@ import { remoteAgentEnv, type EveSecret } from './eve-cloud.ts';
 import { createOrcaBackend } from './orca.ts';
 import { readStoredSecret } from '../secrets.ts';
 import type { AgentBackend } from './backend.ts';
+import type { UsageLimitFallback } from './limit.ts';
 
 export interface AgentBackends {
   /** The backend new work starts on. */
   current: () => AgentBackend;
   /** The backend a thread started on. Throws a plain sentence for one Serra can't run any more. */
   get: (key: string) => AgentBackend;
+  /** Builds or retrieves a backend configured for a usage-limit fallback target. */
+  forFallback?: (fallback: UsageLimitFallback) => AgentBackend;
   /** Stops every ACP agent. Runs with a record carry on after the next start. */
   close: () => Promise<void>;
   /** Reopens the ACP runs a stop cut off mid-turn, so they carry on without waiting to be read. Never throws. */
@@ -75,7 +78,7 @@ export const createBackendPool = ({
   const routers = new Map<string, AgentBackend>();
   const orcaBackends = new Map<string, { setup: string; backend: AgentBackend }>();
 
-  const latestOrca = (key: string): AgentBackend => {
+  const latestOrca = (key: string, overrideModel?: string): AgentBackend => {
     const settings = readAgentBackend(profileDir);
     // A saved `bin` wins (resolved against the search path when bare), then the daemon's, then the search path, which
     // includes the app bundle. A bare `orca` in `agent-backend.json` must not be resolved against the daemon's cwd.
@@ -86,11 +89,12 @@ export const createBackendPool = ({
     // A bare `orca` key means Orca's default inner agent, never the profile's current one: a job records the agent it
     // started with (`orca:<agent>`), and changing the setting must not move it.
     const agent = key.startsWith('orca:') ? key.slice(5) : undefined;
-    const model = settings.orca?.model ?? undefined;
-    const effort = settings.orca?.effort ?? undefined;
+    const model = overrideModel ?? settings.orca?.model ?? undefined;
+    const effort = overrideModel ? undefined : (settings.orca?.effort ?? undefined);
     const environment = settings.orca?.environment ?? undefined;
+    const cacheKey = overrideModel ? `${key}\0${overrideModel}` : key;
     const setup = JSON.stringify([bin ?? null, agent ?? null, model ?? null, effort ?? null, environment ?? null]);
-    const held = orcaBackends.get(key);
+    const held = orcaBackends.get(cacheKey);
     if (held?.setup === setup) return held.backend;
     if (held) {
       void held.backend.close();
@@ -103,7 +107,7 @@ export const createBackendPool = ({
       ...(effort ? { effort } : {}),
       ...(environment ? { environment } : {}),
     });
-    orcaBackends.set(key, { setup, backend });
+    orcaBackends.set(cacheKey, { setup, backend });
     return backend;
   };
 
@@ -199,6 +203,15 @@ export const createBackendPool = ({
       return t3;
     },
     get,
+    forFallback: (fallback) => {
+      if (fallback.backend === 't3') return t3;
+      if (fallback.backend === 'orca') {
+        const key = fallback.agent ? `orca:${fallback.agent}` : 'orca';
+        return latestOrca(key, fallback.model);
+      }
+      if (!fallback.agent) throw new Error('Fallback ACP agent is missing.');
+      return get(`acp:${fallback.agent}`);
+    },
     resume: async () => {
       let names: string[] = [];
       try { names = readdirSync(agentRunsDir(profileDir)).filter((name) => name.endsWith('.json')); } catch { return; }

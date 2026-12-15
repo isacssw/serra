@@ -5,11 +5,12 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Boxes, Cloud, Code2, FileCode2, Layers, MousePointer2, Plus, Rocket, Sparkle, SquareTerminal, Terminal, X } from 'lucide-react';
 import type { AgentBackendView } from '../../../../src/agent/acp-agents.ts';
+import type { UsageLimitAction } from '../../../../src/agent/limit.ts';
 import type { OrcaModel, OrcaRuntimeStatus } from '../../../../src/api.ts';
 import { serra } from '../../bridge.ts';
 import { BrandMark, Button, cx, Dialog, Input, useToast } from '../../ui/index.ts';
 import {
-  agentChoice, agentDraftChanged, agentOptions, emptyAgentDraft, savedAgentDraft, validateCustomAgentForm, type AgentDraft,
+  agentChoice, agentDraftChanged, agentOptions, emptyAgentDraft, savedAgentDraft, usageLimitDraftError, validateCustomAgentForm, type AgentDraft,
   type AgentMark, type AgentOption,
 } from './agent-backend.logic.ts';
 import { useSaveBarSection } from './SettingsKit.tsx';
@@ -108,14 +109,18 @@ export const useAgentBackend = () => {
 
   // What is saved replaces the draft whenever it changes (a save, or an edit on disk).
   const saved = view ? savedAgentDraft(view) : emptyAgentDraft();
-  const savedKey = `${saved.choice}\n${saved.model}\n${saved.orcaAgent}\n${saved.orcaModel}\n${saved.orcaEffort}`;
+  const savedKey = [
+    saved.choice, saved.model, saved.orcaAgent, saved.orcaModel, saved.orcaEffort,
+    saved.usageLimitAction, saved.fallbackBackend, saved.fallbackProvider, saved.fallbackAgent, saved.fallbackModel,
+  ].join('\n');
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on what is saved, so a reload that changes nothing keeps the draft.
   useEffect(() => { setDraft(saved); }, [savedKey]);
 
   const changed = view !== null && agentDraftChanged(saved, draft);
+  const usageLimitError = usageLimitDraftError(draft);
   const save = async (): Promise<void> => {
     const bridge = serra();
-    if (!bridge || !changed) return;
+    if (!bridge || !changed || usageLimitError) return;
     setSaving(true);
     try {
       setView(await bridge.meetings.setAgentBackend(agentChoice(draft)));
@@ -123,22 +128,29 @@ export const useAgentBackend = () => {
     } catch (failure) { toast({ message: `Not saved: ${message(failure)}`, tone: 'error' }); }
     finally { setSaving(false); }
   };
-  useSaveBarSection('agentBackend', { changed, valid: true, saving, applies: 'next job', save, reset: () => setDraft(saved), reveal: () => {} });
+  useSaveBarSection('agentBackend', { changed, valid: usageLimitError === null, saving, applies: 'next job', save, reset: () => setDraft(saved), reveal: () => {} });
 
   return {
-    view, setView, draft, saving, orcaStatus, orcaLoading, orcaModels, orcaModelsLoading,
+    view, setView, draft, saving, orcaStatus, orcaLoading, orcaModels, orcaModelsLoading, usageLimitError,
     /** Picks an option; an ACP agent brings back its saved model, and Orca brings back its saved config. */
     pick: (choice: string) => setDraft((current) => ({
+      ...current,
       choice,
       model: choice.startsWith('acp:') ? view?.models[choice.slice(4)] ?? '' : '',
       orcaAgent: choice === 'orca' ? view?.orca.agent ?? '' : current.orcaAgent,
       orcaModel: choice === 'orca' ? view?.orca.model ?? '' : current.orcaModel,
       orcaEffort: choice === 'orca' ? view?.orca.effort ?? '' : current.orcaEffort,
+      fallbackBackend: choice === 'orca' ? 'orca' : choice.startsWith('acp:') ? 'acp' : 't3',
     })),
     setModel: (model: string) => setDraft((current) => ({ ...current, model })),
     setOrcaAgent: (orcaAgent: string) => setDraft((current) => ({ ...current, orcaAgent })),
     setOrcaModel: (orcaModel: string) => setDraft((current) => ({ ...current, orcaModel })),
     setOrcaEffort: (orcaEffort: string) => setDraft((current) => ({ ...current, orcaEffort })),
+    setUsageLimitAction: (usageLimitAction: UsageLimitAction) => setDraft((current) => ({ ...current, usageLimitAction })),
+    setFallbackBackend: (fallbackBackend: 't3' | 'acp' | 'orca') => setDraft((current) => ({ ...current, fallbackBackend })),
+    setFallbackProvider: (fallbackProvider: string) => setDraft((current) => ({ ...current, fallbackProvider })),
+    setFallbackAgent: (fallbackAgent: string) => setDraft((current) => ({ ...current, fallbackAgent })),
+    setFallbackModel: (fallbackModel: string) => setDraft((current) => ({ ...current, fallbackModel })),
   };
 };
 

@@ -7,10 +7,11 @@
 // The tool endpoint's session is opened only when a call needs it, and revoked on `close()`.
 import { realpathSync } from 'node:fs';
 import { isRecord, parseJson } from '../json-guards.ts';
-import { ensureProject, findThreads, sendToThread, showThread, startFolderThread, startThread } from '../t3.ts';
+import { configureThread, ensureProject, findThreads, sendToThread, showThread, startFolderThread, startThread } from '../t3.ts';
 import { answerQuestion, listQuestions } from '../t3-questions.ts';
 import { openT3Session, type T3Session } from '../t3-session.ts';
-import { pollUntilSettled, type AgentBackend, type BackendCapabilities, type RunToolCall, type StartRun } from './backend.ts';
+import { pollUntilSettled, type AgentBackend, type BackendCapabilities, type RunDetail, type RunToolCall, type StartRun } from './backend.ts';
+import { classifyFailure } from './limit.ts';
 
 /** How much of one item T3 gives per read. */
 const ITEM_PAGE_CHARS = 20_000;
@@ -29,6 +30,7 @@ interface T3Cli {
   startFolderThread?: typeof startFolderThread;
   showThread: typeof showThread;
   sendToThread?: typeof sendToThread;
+  configureThread?: typeof configureThread;
   findThreads?: typeof findThreads;
   ensureProject?: typeof ensureProject;
 }
@@ -41,15 +43,18 @@ export interface T3BackendOptions {
   session?: () => Promise<T3Session>;
   /** T3's question bridge (Slack question cards); the real one when absent. */
   questions?: { listQuestions: typeof listQuestions; answerQuestion: typeof answerQuestion };
+  /** The clock a usage limit's reset time is checked against; `Date.now` when absent. */
+  now?: () => number;
 }
 
 const missing = (what: string): Error => new Error(`Serra's T3 layer can't ${what} here.`);
 
 export const createT3Backend = ({
   bin,
-  cli = { startThread, startFolderThread, showThread, sendToThread, findThreads, ensureProject },
+  cli = { startThread, startFolderThread, showThread, sendToThread, configureThread, findThreads, ensureProject },
   session: openSession = () => openT3Session({ bin }),
   questions = { listQuestions, answerQuestion },
+  now = Date.now,
 }: T3BackendOptions): AgentBackend => {
   let opened: Promise<T3Session> | null = null;
   const session = (): Promise<T3Session> => (opened ??= openSession());
@@ -98,7 +103,34 @@ export const createT3Backend = ({
     return cli.startFolderThread({ project: workspace.path, title, brief, ...worker }, bin);
   };
 
-  const read: AgentBackend['read'] = (threadId, messages = 1) => cli.showThread(threadId, bin, messages);
+  const read: AgentBackend['read'] = async (threadId, messages = 1): Promise<RunDetail> => {
+    const detail = await cli.showThread(threadId, bin, messages);
+    const errorText = typeof detail.error === 'string' && detail.error.trim()
+      ? detail.error.trim()
+      : typeof detail.thread.error === 'string' && detail.thread.error.trim()
+        ? detail.thread.error.trim()
+        : typeof detail.thread.lastError === 'string' && detail.thread.lastError.trim()
+          ? detail.thread.lastError.trim()
+          : undefined;
+    if (detail.thread.status !== 'failed' || detail.thread.activeRunId !== null) {
+      return detail;
+    }
+    const classified = classifyFailure({
+      ...(errorText ? { error: errorText } : {}),
+      ...(detail.thread.errorKind ? { errorKind: detail.thread.errorKind } : detail.thread.lastErrorClass ? { errorKind: detail.thread.lastErrorClass } : {}),
+      ...(detail.thread.resetAt ? { resetAt: detail.thread.resetAt } : detail.thread.usageLimitResetAt ? { resetAt: detail.thread.usageLimitResetAt } : {}),
+      nowMs: now(),
+    });
+    return {
+      ...detail,
+      thread: {
+        ...detail.thread,
+        ...(errorText ? { error: errorText } : {}),
+        ...(classified.isRateLimit ? { errorKind: 'rate_limit' as const } : {}),
+        ...(classified.resetAt ? { resetAt: classified.resetAt } : {}),
+      },
+    };
+  };
 
   /** The full text of one item, read page by page. Null when it's longer than Serra reads. */
   const itemText = async (open: T3Session, threadId: string, item: Record<string, unknown>): Promise<string | null> => {
@@ -155,6 +187,10 @@ export const createT3Backend = ({
     },
     interrupt: async (threadId, reason) => {
       await (await session()).call('t3_thread_interrupt', { threadId, stop: true, reason });
+    },
+    reconfigure: async (threadId, target) => {
+      const fn = cli.configureThread ?? configureThread;
+      await fn(threadId, target, bin);
     },
     read,
     wait: (threadId, options) => pollUntilSettled(read, threadId, options),

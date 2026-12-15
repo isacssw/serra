@@ -48,6 +48,11 @@ const OPTIONAL: { [K in OptionalKeys<Job>]: (value: unknown) => boolean } = {
   knowledgeDir: isString, branch: isString, request: isString, backend: isString, standing: isString,
   followUps: (x) => Number.isSafeInteger(x) && Number(x) >= 0,
   staleCopies: (x) => Array.isArray(x) && x.every((copy) => isRef(copy) && ['answered', 'over', 'closed'].includes(String(copy.shows)) && typeof copy.since === 'number'),
+  limitRecovery: (x) => isRecord(x) && isString(x.runId) && (x.mode === 'fallback' || x.mode === 'wait')
+    && (x.retryAt === undefined || isString(x.retryAt))
+    && (x.target === undefined || isString(x.target))
+    && (x.reason === undefined || isString(x.reason))
+    && (x.done === undefined || isBoolean(x.done)),
 };
 
 const isCard = (x: unknown): x is QuestionCard => isRecord(x) && isString(x.ts) && isString(x.requestId) && isString(x.nonce) && Array.isArray(x.questions)

@@ -79,6 +79,13 @@ const noticeText = (notice: Notice): string => {
       : 'I\'m waiting for you in T3: it needs an action there, such as a token, an approval, or a question Telegram can\'t show. Messages here reach me once it\'s answered.';
     case 'orca-unavailable': return 'Orca isn’t running. Open Orca and this job will continue.';
     case 'images-unsupported': return `${notice.agent} can't see images, so it only got the file's path.`;
+    case 'usage-limit': {
+      if (notice.outcome === 'fallback') return `${notice.agent} hit its usage limit; retrying once on ${notice.target}.`;
+      if (notice.outcome === 'wait') return `${notice.agent} hit its usage limit; will retry automatically ${notice.retryClock ? `at ${notice.retryClock}` : `in ${notice.waitLabel}`}.`;
+      return notice.retried
+        ? `${notice.agent} hit its usage limit and the retry${notice.retryTarget ? ` on ${notice.retryTarget}` : ''} also failed. Left in Needs you.`
+        : `${notice.agent} hit its usage limit. Left in Needs you.`;
+    }
     case 'question-hint': return QUESTION_HINTS[notice.hint];
   }
 };
@@ -157,7 +164,7 @@ export const createTelegramChat = ({ api, store, botId, username, owner, names, 
     const how = !question.options.length ? 'Reply with your answer.'
       : buttons ? (custom ? 'Tap an answer, or reply with your own.' : 'Tap an answer.')
         : question.multiSelect ? 'Reply with the numbers, like 1,3.' : 'Reply with a number.';
-    const who = question.id === 'permission' ? ' Only the bot owner can answer.' : '';
+    const who = question.id === 'permission' || question.id === 'usage_limit' ? ' Only the bot owner can answer.' : '';
     // A copy is answered by its buttons only: a message here would be a new request, not an answer.
     const cardHtml = (text: string, list = listed): string => {
       const top = `<b>I need your input${card.questions.length > 1 ? ` (${card.index + 1}/${card.questions.length})` : ''}.</b>\n${markdownToHtml(text)}`;

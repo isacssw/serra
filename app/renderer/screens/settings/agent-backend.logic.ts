@@ -1,6 +1,7 @@
 // Pure rules for Settings › Worker › Agent backend: parsing an ACP command line, deriving a stable agent ID, and
 // validating the "Add ACP agent" dialog before saving. Free of React, Electron and Node so `node --test` tests it directly.
 import type { AcpAgentChoice } from '../../../../src/agent/acp-agents.ts';
+import type { UsageLimitAction, UsageLimitConfig, UsageLimitFallback } from '../../../../src/agent/limit.ts';
 import type { OrcaModel, OrcaRuntimeStatus } from '../../../../src/api.ts';
 
 export interface ParsedCommand {
@@ -186,13 +187,26 @@ export const orcaModelDescription = (status: OrcaRuntimeStatus | null, loading =
   return 'Open Orca to pick from installed agents. Empty uses Orca’s defaults.';
 };
 
-/** The picker's draft: the chosen option, an ACP agent's model, and Orca's inner agent, model and effort. */
+/** The four usage-limit recovery choices shown on Settings › Worker. */
+export const USAGE_LIMIT_OPTIONS: readonly { value: UsageLimitAction; title: string; description: string }[] = [
+  { value: 'ask', title: 'Ask in chat', description: 'Post options in the thread so you can pick fallback, wait, or stop.' },
+  { value: 'fallback', title: 'Retry once on a fallback model', description: 'Switch the job to a backup provider or model and continue in the same worktree.' },
+  { value: 'wait', title: 'Wait and retry on reset', description: 'Use the reset time from the error (or 15 min) and retry once automatically.' },
+  { value: 'nothing', title: 'Leave in Needs you', description: 'Stop the job and show the usage-limit failure in Needs you.' },
+];
+
+/** The picker's draft: the chosen option, an ACP agent's model, Orca's config, and usage-limit recovery. */
 export interface AgentDraft {
   choice: string;
   model: string;
   orcaAgent: string;
   orcaModel: string;
   orcaEffort: string;
+  usageLimitAction: UsageLimitAction;
+  fallbackBackend: 't3' | 'acp' | 'orca';
+  fallbackProvider: string;
+  fallbackAgent: string;
+  fallbackModel: string;
 }
 
 /** An empty T3 draft before the saved backend view loads. */
@@ -202,6 +216,11 @@ export const emptyAgentDraft = (): AgentDraft => ({
   orcaAgent: '',
   orcaModel: '',
   orcaEffort: '',
+  usageLimitAction: 'ask',
+  fallbackBackend: 't3',
+  fallbackProvider: '',
+  fallbackAgent: '',
+  fallbackModel: '',
 });
 
 /** What is saved now, as a draft. */
@@ -210,21 +229,69 @@ export const savedAgentDraft = (view: {
   agent: string | null;
   models: Record<string, string>;
   orca?: { agent?: string | null; model?: string | null; effort?: string | null };
+  usageLimit?: UsageLimitConfig;
 }): AgentDraft => {
   const orca = {
     orcaAgent: view.orca?.agent ?? '',
     orcaModel: view.orca?.model ?? '',
     orcaEffort: view.orca?.effort ?? '',
   };
-  if (view.backend === 'orca') return { choice: 'orca', model: '', ...orca };
+  const limit = view.usageLimit;
+  const fallback = limit?.fallback;
+  const usageLimit = {
+    usageLimitAction: limit?.action ?? ('ask' as const),
+    fallbackBackend: fallback?.backend ?? view.backend,
+    fallbackProvider: fallback?.provider ?? '',
+    fallbackAgent: fallback?.agent ?? '',
+    fallbackModel: fallback?.model ?? '',
+  };
+  if (view.backend === 'orca') return { choice: 'orca', model: '', ...orca, ...usageLimit };
   if (view.backend === 'acp' && view.agent) {
-    return { choice: `acp:${view.agent}`, model: view.models[view.agent] ?? '', ...orca };
+    return { choice: `acp:${view.agent}`, model: view.models[view.agent] ?? '', ...orca, ...usageLimit };
   }
-  return { choice: 't3', model: '', ...orca };
+  return { choice: 't3', model: '', ...orca, ...usageLimit };
+};
+
+const normalizedFallback = (draft: AgentDraft): UsageLimitFallback | undefined => {
+  const provider = draft.fallbackProvider.trim();
+  const agent = draft.fallbackAgent.trim();
+  const model = draft.fallbackModel.trim();
+  if (draft.fallbackBackend === 't3') {
+    if (!provider && !model) return undefined;
+    return { backend: 't3', ...(provider ? { provider } : {}), ...(model ? { model } : {}) };
+  }
+  if (draft.fallbackBackend === 'orca') {
+    if (!agent && !model) return undefined;
+    return { backend: 'orca', ...(agent ? { agent } : {}), ...(model ? { model } : {}) };
+  }
+  if (!agent) return undefined;
+  return { backend: 'acp', agent, ...(model ? { model } : {}) };
+};
+
+export const usageLimitDraftError = (draft: AgentDraft): string | null => {
+  if (draft.usageLimitAction !== 'fallback') return null;
+  if (draft.fallbackBackend === 't3') {
+    if (!draft.fallbackProvider.trim() || !draft.fallbackModel.trim()) return 'Pick both a fallback provider and model.';
+    return null;
+  }
+  if (draft.fallbackBackend === 'acp') {
+    return draft.fallbackAgent.trim() ? null : 'Pick a fallback agent.';
+  }
+  return draft.fallbackAgent.trim() || draft.fallbackModel.trim() ? null : 'Pick a fallback agent or model.';
+};
+
+const usageLimitChanged = (saved: AgentDraft, draft: AgentDraft): boolean => {
+  if (saved.usageLimitAction !== draft.usageLimitAction) return true;
+  if (draft.usageLimitAction !== 'fallback' && saved.usageLimitAction !== 'fallback') return false;
+  return saved.fallbackBackend !== draft.fallbackBackend
+    || saved.fallbackProvider.trim() !== draft.fallbackProvider.trim()
+    || saved.fallbackAgent.trim() !== draft.fallbackAgent.trim()
+    || saved.fallbackModel.trim() !== draft.fallbackModel.trim();
 };
 
 /** Whether Save has something to send. */
 export const agentDraftChanged = (saved: AgentDraft, draft: AgentDraft): boolean => {
+  if (usageLimitChanged(saved, draft)) return true;
   if (saved.choice !== draft.choice) return true;
   if (draft.choice === 't3') return false;
   if (draft.choice === 'orca') {
@@ -240,18 +307,22 @@ export const agentDraftChanged = (saved: AgentDraft, draft: AgentDraft): boolean
 };
 
 export type AgentBackendChoice =
-  | { backend: 't3' }
-  | { backend: 'orca'; orca: { agent: string | null; model: string | null; effort: string | null } }
-  | { backend: 'acp'; agent: string; model: string };
+  | { backend: 't3'; usageLimit: UsageLimitConfig }
+  | { backend: 'orca'; orca: { agent: string | null; model: string | null; effort: string | null }; usageLimit: UsageLimitConfig }
+  | { backend: 'acp'; agent: string; model: string; usageLimit: UsageLimitConfig };
 
 /** The `setAgentBackend` call for a draft. */
 export const agentChoice = (draft: AgentDraft): AgentBackendChoice => {
-  if (draft.choice === 't3') return { backend: 't3' };
+  const fallback = normalizedFallback(draft);
+  const usageLimit: UsageLimitConfig = fallback
+    ? { action: draft.usageLimitAction, fallback }
+    : { action: draft.usageLimitAction };
+  if (draft.choice === 't3') return { backend: 't3', usageLimit };
   if (draft.choice === 'orca') {
     const agent = draft.orcaAgent.trim() || null;
     const model = draft.orcaModel.trim() || null;
     const effort = model && draft.orcaEffort.trim() ? draft.orcaEffort.trim() : null;
-    return { backend: 'orca', orca: { agent, model, effort } };
+    return { backend: 'orca', orca: { agent, model, effort }, usageLimit };
   }
-  return { backend: 'acp', agent: draft.choice.slice(4), model: draft.model.trim() };
+  return { backend: 'acp', agent: draft.choice.slice(4), model: draft.model.trim(), usageLimit };
 };

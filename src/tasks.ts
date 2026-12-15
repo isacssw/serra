@@ -209,14 +209,24 @@ export const t3TaskState = (
 ): TaskStateLookup => async (threadId) => {
   try {
     const raw = await runner(t3Bin, ['thread', 'show', '--messages', '1', '--json', threadId]);
-    const thread = record(record(JSON.parse(raw.slice(Math.max(0, raw.indexOf('{'))))).thread);
+    const parsed = record(JSON.parse(raw.slice(Math.max(0, raw.indexOf('{')))));
+    const thread = record(parsed.thread);
     const link = typeof thread.link === 'string' && thread.link ? thread.link : undefined;
     const pr = threadPullRequest(thread);
     const updatedAt = typeof thread.updatedAt === 'string' && thread.updatedAt ? thread.updatedAt : undefined;
     const latestRunId = typeof thread.latestRunId === 'string' && thread.latestRunId ? thread.latestRunId : undefined;
+    const error = typeof parsed.error === 'string' && parsed.error.trim()
+      ? parsed.error.trim()
+      : typeof thread.error === 'string' && thread.error.trim()
+        ? thread.error.trim()
+        : typeof thread.lastError === 'string' && thread.lastError.trim()
+          ? thread.lastError.trim()
+          : undefined;
+    const running = typeof thread.activeRunId === 'string' && thread.activeRunId !== '';
     return {
-      running: typeof thread.activeRunId === 'string' && thread.activeRunId !== '',
+      running,
       waiting: typeof thread.pendingRequestCount === 'number' && thread.pendingRequestCount > 0,
+      ...(thread.status === 'failed' && !running ? { failed: error ?? 'The run failed.' } : {}),
       ...(link ? { link } : {}),
       ...(pr ? { pr } : {}),
       ...(updatedAt ? { updatedAt } : {}),

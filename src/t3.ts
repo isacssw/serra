@@ -152,6 +152,18 @@ export const ensureProject = async (path: string, title: string, bin = T3_BIN): 
   }
 };
 
+/** Switches an existing T3 thread's provider and model in place. */
+export const configureThread = async (
+  threadId: string,
+  { provider, model }: { provider?: string; model?: string },
+  bin = T3_BIN,
+  exec: (cmd: string, args: string[]) => Promise<string> = run,
+): Promise<void> => {
+  const args = ['thread', 'configure', ...(provider ? ['--provider', provider] : []), ...(model ? ['--model', model] : []), threadId];
+  if (args.length === 3) return;
+  await exec(bin, args);
+};
+
 /** Queues a message on a thread. A busy thread gets it as its next turn. */
 export const sendToThread = async (threadId: string, message: string, bin = T3_BIN): Promise<void> => {
   await run(bin, ['thread', 'send', '--json', threadId, '-'], { input: message });

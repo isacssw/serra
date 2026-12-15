@@ -26,6 +26,7 @@ import type { MeetingReviewed, MeetingView } from './meeting-store.ts';
 import type { MeetingSettings } from './meeting-settings.ts';
 import type { MeetingRunner } from './meeting-runs.ts';
 import type { AgentBackendView, CustomAcpAgentInput, OrcaConfig } from './agent/acp-agents.ts';
+import type { UsageLimitConfig } from './agent/limit.ts';
 import type { EveCheckView, EveInput } from './agent/eve-connect.ts';
 import type { RunChat } from './agent/runs-view.ts';
 import type { MeetingProvider, ProviderStatus } from './meeting-sources.ts';
@@ -794,7 +795,7 @@ export interface SerraApi {
     /** Which agent backend new work uses (T3 by default), and the ACP agents found on this Mac. Reads files and PATH only. */
     agentBackend(): AgentBackendView;
     /** Picks T3, Orca, or an installed ACP agent and its model, for new work. */
-    setAgentBackend(choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string; orca?: OrcaConfig }): AgentBackendView;
+    setAgentBackend(choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string; orca?: OrcaConfig; usageLimit?: UsageLimitConfig }): AgentBackendView;
     /** Live Orca runtime status and launchable inner agents when Orca is installed. */
     orcaStatus(): OrcaRuntimeStatus;
     /**

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { useSettleWhenReady } from '../shell/screen-transition.ts';
 import { useNavigate } from 'react-router';
 import {
-  BrushCleaning, CheckCheck, CircleCheck, CirclePause, GitPullRequest, Hash, Layers, LoaderCircle, MessageSquareText, ListChecks, Play,
+  BrushCleaning, CheckCheck, CircleCheck, CirclePause, Clock, GitPullRequest, Hash, Layers, LoaderCircle, MessageSquareText, ListChecks, Play,
   Plus, RefreshCw,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router';
@@ -77,6 +77,7 @@ const ROW_ICONS: Record<RowIcon, ReactNode> = {
   failed: <span className="size-2 rounded-full bg-down" />,
   // A frozen spinner reads as broken, so Reduce Motion shows a steady dot instead.
   running: <><LoaderCircle size={14} strokeWidth={2} className="animate-spin text-ink motion-reduce:hidden" /><span className="hidden size-2 rounded-full bg-up ring-3 ring-up/25 motion-reduce:block" /></>,
+  retrying: <Clock size={14} strokeWidth={1.75} className="text-warn" />,
   paused: <CirclePause size={14} strokeWidth={1.75} className="text-muted" />,
   done: <CircleCheck size={14} strokeWidth={1.75} className="text-up" />,
 };
@@ -119,7 +120,7 @@ const JobRowView = ({ job, icon, now, kinds, onError, onChat, focused = false }:
           {note && (
             <>
               <span aria-hidden>·</span>
-              <span className={cx('min-w-0 truncate', icon === 'failed' ? 'text-down' : 'text-muted')} title={note}>{note}</span>
+              <span className={cx('min-w-0 truncate', icon === 'failed' ? 'text-down' : icon === 'retrying' ? 'text-warn' : 'text-muted')} title={note}>{note}</span>
             </>
           )}
           {age && (

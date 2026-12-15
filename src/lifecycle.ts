@@ -111,7 +111,7 @@ export const RECENT_MESSAGES = 40;
 
 /** What T3 shows for the job's thread. */
 export interface Observation {
-  thread: Pick<T3Thread, 'activeRunId' | 'latestRunId' | 'pendingRequestCount' | 'status'>;
+  thread: Pick<T3Thread, 'activeRunId' | 'latestRunId' | 'pendingRequestCount' | 'status' | 'error' | 'errorKind' | 'resetAt'>;
   messages: T3Message[];
 }
 
@@ -175,6 +175,8 @@ export type PollStep =
   | { do: 'follow'; runId: string; waits: boolean; firstSight: boolean; byWorker: boolean }
   /** The newest run ended and isn't posted: post its reply. A run the worker started that wrote nothing posts `(quiet)`. */
   | { do: 'post'; runId: string; text: string; byWorker: boolean; missed: false }
+  /** The newest run failed due to a usage or rate limit: recover or ask the owner according to policy. */
+  | { do: 'rate-limit'; runId: string; error: string; resetAt?: string }
   /** Nothing runs and every run is posted: clear what's left (progress line, loading) and stop following. */
   | { do: 'settle' };
 
@@ -193,6 +195,14 @@ export const step = (job: Followed, { thread, messages }: Observation, { missed:
   }
   const runId = thread.latestRunId;
   if (runId !== null && runId !== job.lastPostedRunId) {
+    if (thread.status === 'failed' && thread.errorKind === 'rate_limit') {
+      return {
+        do: 'rate-limit',
+        runId,
+        error: thread.error ?? 'The agent hit its usage or rate limit.',
+        ...(thread.resetAt ? { resetAt: thread.resetAt } : {}),
+      };
+    }
     const byWorker = startedByWorker(runId, messages);
     const last = messages.at(-1);
     // A run the worker started that wrote nothing has nothing to tell anyone; it mustn't overwrite the status message.
@@ -224,8 +234,9 @@ export const waitStep = (phase: Phase, requests: T3QuestionRequest[] | null, can
 };
 
 /** What the Jobs screen and the bot read as running, from the saved job alone. */
-export const looksRunning = (job: Followed & { loadingRequested?: boolean; pendingReactions?: string[] }): boolean => {
+export const looksRunning = (job: Followed & { loadingRequested?: boolean; pendingReactions?: string[]; limitRecovery?: { retryAt?: string } }): boolean => {
   const run = seenRun(job.phase);
-  return job.loadingRequested === true || (job.pendingReactions ?? []).length > 0 || (job.phase.state === 'idle' && job.phase.leftover !== undefined)
+  return job.loadingRequested === true || (job.pendingReactions ?? []).length > 0 || job.limitRecovery?.retryAt !== undefined
+    || (job.phase.state === 'idle' && job.phase.leftover !== undefined)
     || run?.progress !== undefined || (run !== undefined && run.id !== job.lastPostedRunId);
 };

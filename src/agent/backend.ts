@@ -61,6 +61,10 @@ interface RunThread {
   pendingRequestCount?: number;
   /** Why the latest run failed, as a plain sentence a backend made (never the agent's own text). */
   error?: string;
+  /** Normalized failure category when a backend recognizes a recoverable limit error. */
+  errorKind?: 'rate_limit';
+  /** ISO timestamp when a usage or rate limit resets, if the provider reported one. */
+  resetAt?: string;
 }
 
 interface RunMessage {
@@ -120,6 +124,8 @@ export interface AgentBackend {
   send: (threadId: string, message: string, options?: { mode?: 'queue' | 'steer' }) => Promise<void>;
   /** Stops the thread's running turn. Throws when the backend refuses. */
   interrupt: (threadId: string, reason: string) => Promise<void>;
+  /** Switches a thread's provider/model in place when the backend supports it (T3). */
+  reconfigure?: (threadId: string, target: { provider?: string; model?: string }) => Promise<void>;
   /** The thread's state and its latest `messages` messages, oldest first. */
   read: (threadId: string, messages?: number) => Promise<RunDetail>;
   /** Follows a thread, reading it every `pollMs`, until a run after `after` settles, it waits on a request, or time runs out. */

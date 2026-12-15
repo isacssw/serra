@@ -17,8 +17,8 @@ import { needsNewerBot } from '../older-release.ts';
 import { installedOrcaAgents, listOrcaModels, orcaStatus as probeOrcaStatus, ORCA_READ_TIMEOUT_MS, type OrcaCallOptions, type OrcaModel, type OrcaRunner } from '../orca.ts';
 import { readT3Providers } from '../t3-providers.ts';
 import {
-  addCustomAcpAgent, agentBackendConfigError, agentBackendPath, agentChoices, ensureAgentBackendFile,
-  eveView, normalizeOrcaChoice, orcaView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AgentBackendView,
+  addCustomAcpAgent, agentBackendConfigError, agentBackendPath, agentChoices, defaultUsageLimit, ensureAgentBackendFile,
+  eveView, normalizeOrcaChoice, normalizeUsageLimitChoice, orcaView, readAgentBackend, removeCustomAcpAgent, writeAgentBackend, type AgentBackendView,
 } from '../agent/acp-agents.ts';
 import { checkEve, connectEve, disconnectEve, eveInput, type EveDeps } from '../agent/eve-connect.ts';
 import { EVE_AGENT_ID } from '../agent/eve-cloud.ts';
@@ -86,6 +86,7 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
       configPath: agentBackendPath(profileDir), configError: agentBackendConfigError(profileDir),
       eve: eveView(current.eve),
       orca: await orcaView(current, resolvedPath, viewOptions),
+      usageLimit: current.usageLimit ?? defaultUsageLimit(),
     };
   };
   return {
@@ -132,6 +133,7 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
         throw new Error('Pick T3, Orca or an ACP agent.');
       }
       const profileDir = context.profileDir();
+      const usageLimit = choice.usageLimit !== undefined ? normalizeUsageLimitChoice(choice.usageLimit) : undefined;
       if (choice.backend === 'orca') {
         needsNewerBot(profileDir, 'orca');
         const path = await searchPath();
@@ -160,6 +162,7 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
                 },
               }
             : {}),
+          ...(usageLimit ? { usageLimit } : {}),
         });
         agentChanged();
         return backendView(profileDir, path);
@@ -170,7 +173,7 @@ export const meetingsHandlers = (context: CoreContext, options: MeetingsHandlerO
       const current = readAgentBackend(profileDir);
       if (agent && !agentChoices(current, path).some((entry) => entry.id === agent && entry.installed)) throw new Error('That ACP agent isn’t installed on this Mac.');
       if (choice.model !== undefined && typeof choice.model !== 'string') throw new Error('That isn’t a model name.');
-      writeAgentBackend(profileDir, { backend: choice.backend, agent, ...(typeof choice.model === 'string' ? { model: choice.model } : {}) });
+      writeAgentBackend(profileDir, { backend: choice.backend, agent, ...(typeof choice.model === 'string' ? { model: choice.model } : {}), ...(usageLimit ? { usageLimit } : {}) });
       agentChanged();
       return backendView(profileDir, path);
     },

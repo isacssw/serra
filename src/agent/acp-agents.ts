@@ -14,6 +14,7 @@ import { writeFileAtomic } from '../config.ts';
 import { isRecord, parseJson } from '../json-guards.ts';
 import { findOrca, isOrcaBinary, type OrcaRunner } from '../orca.ts';
 import { EVE_AGENT_ID, eveCloudAgent, eveSentence, parseEveCloud, type EveCheck, type EveCloud, type EveSecret } from './eve-cloud.ts';
+import { DEFAULT_USAGE_LIMIT, type UsageLimitAction, type UsageLimitConfig, type UsageLimitFallback } from './limit.ts';
 
 /** An adapter Serra ships: the npm package, the CLI it drives, and the variable that tells it where that CLI is. */
 interface BundledAdapter {
@@ -86,6 +87,8 @@ export interface AgentBackendSettings {
   eve?: EveCloud;
   /** Optional Orca configuration (`orca` in `agent-backend.json`). Absent when empty or unconfigured. */
   orca?: OrcaConfig;
+  /** How Serra recovers when a job hits a usage or rate limit. Absent means default (`ask`). */
+  usageLimit?: UsageLimitConfig;
 }
 
 const DEFAULTS: AgentBackendSettings = { backend: 't3', agent: null, custom: [], models: {} };
@@ -98,6 +101,60 @@ const isModel = (value: unknown): value is string => typeof value === 'string' &
 const isOrcaAgent = (value: string): boolean => AGENT_ID.test(value) && !value.startsWith('-');
 const isOrcaEffort = (value: string): boolean => ORCA_EFFORT.test(value) && !value.startsWith('-');
 const isOrcaEnvironment = (value: string): boolean => value.length > 0 && value.length <= 80 && !/[\r\n\0]/.test(value) && !value.startsWith('-');
+const isUsageLimitAction = (value: unknown): value is UsageLimitAction =>
+  value === 'ask' || value === 'fallback' || value === 'wait' || value === 'nothing';
+const isProviderId = (value: string): boolean => /^[\w.-]{1,60}$/.test(value) && !value.startsWith('-');
+
+const parseUsageLimitFallback = (value: unknown): UsageLimitFallback | undefined => {
+  if (!isRecord(value)) return undefined;
+  const backend = value.backend === 't3' || value.backend === 'acp' || value.backend === 'orca' ? value.backend : null;
+  if (!backend) return undefined;
+  const provider = typeof value.provider === 'string' && isProviderId(value.provider.trim()) ? value.provider.trim() : undefined;
+  const agent = typeof value.agent === 'string' && isOrcaAgent(value.agent.trim()) ? value.agent.trim() : undefined;
+  const model = typeof value.model === 'string' && isModel(value.model.trim()) ? value.model.trim() : undefined;
+  if (backend === 't3' && !provider && !model) return undefined;
+  if (backend === 'acp' && !agent) return undefined;
+  if (backend === 'orca' && !agent && !model) return undefined;
+  return {
+    backend,
+    ...(backend === 't3' && provider ? { provider } : {}),
+    ...(backend !== 't3' && agent ? { agent } : {}),
+    ...(model ? { model } : {}),
+  };
+};
+
+const parseUsageLimitConfig = (value: unknown): UsageLimitConfig | undefined => {
+  if (!isRecord(value) || !isUsageLimitAction(value.action)) return undefined;
+  const fallback = parseUsageLimitFallback(value.fallback);
+  return fallback ? { action: value.action, fallback } : { action: value.action };
+};
+
+export const normalizeUsageLimitChoice = (input: unknown): UsageLimitConfig => {
+  if (!isRecord(input) || !isUsageLimitAction(input.action)) {
+    throw new Error('Pick how to handle usage limits.');
+  }
+  if (input.fallback === undefined || input.fallback === null) {
+    if (input.action === 'fallback') throw new Error('Pick a fallback provider or model.');
+    return { action: input.action };
+  }
+  if (!isRecord(input.fallback)) throw new Error('Invalid fallback configuration.');
+  const backend = input.fallback.backend === 't3' || input.fallback.backend === 'acp' || input.fallback.backend === 'orca'
+    ? input.fallback.backend : null;
+  if (!backend) throw new Error('Pick a fallback backend.');
+  const provider = typeof input.fallback.provider === 'string' ? input.fallback.provider.trim() : '';
+  const agent = typeof input.fallback.agent === 'string' ? input.fallback.agent.trim() : '';
+  const model = typeof input.fallback.model === 'string' ? input.fallback.model.trim() : '';
+  if (provider && !isProviderId(provider)) throw new Error('Invalid fallback provider.');
+  if (agent && !isOrcaAgent(agent)) throw new Error('Invalid fallback agent.');
+  if (model && !isModel(model)) throw new Error('That isn’t a valid fallback model name.');
+  if (input.action === 'fallback') {
+    if (backend === 't3' && (!provider || !model)) throw new Error('Pick both a fallback provider and model for T3.');
+    if (backend === 'acp' && !agent) throw new Error('Pick a fallback ACP agent.');
+    if (backend === 'orca' && !agent && !model) throw new Error('Pick a fallback Orca agent or model.');
+  }
+  const fallback = parseUsageLimitFallback({ backend, provider, agent, model });
+  return fallback ? { action: input.action, fallback } : { action: input.action };
+};
 
 const slugifyId = (name: string): string =>
   name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -149,8 +206,9 @@ export const readAgentBackend = (profileDir: string): AgentBackendSettings => {
   const models = isRecord(value.models) ? Object.fromEntries(Object.entries(value.models).filter((entry): entry is [string, string] => isModel(entry[1]))) : {};
   const eve = parseEveCloud(value.eve);
   const orca = parseOrcaConfig(value.orca);
+  const usageLimit = parseUsageLimitConfig(value.usageLimit);
   const backend = value.backend === 'orca' ? 'orca' : value.backend === 'acp' && agent ? 'acp' : 't3';
-  return { backend, agent, custom, models, ...(eve ? { eve } : {}), ...(orca ? { orca } : {}) };
+  return { backend, agent, custom, models, ...(eve ? { eve } : {}), ...(orca ? { orca } : {}), ...(usageLimit ? { usageLimit } : {}) };
 };
 
 const isNotFound = (error: unknown): boolean => isRecord(error) && error.code === 'ENOENT';
@@ -191,6 +249,11 @@ export const agentBackendConfigError = (profileDir: string): string | null => {
     if (!isRecord(value.orca)) return `The "orca" field in ${AGENT_BACKEND_FILE} must be an object.`;
     const problem = orcaConfigProblem(value.orca);
     if (problem) return problem;
+  }
+  if (value.usageLimit !== undefined) {
+    if (!isRecord(value.usageLimit) || !isUsageLimitAction(value.usageLimit.action)) {
+      return `The "usageLimit" field in ${AGENT_BACKEND_FILE} must specify a valid action.`;
+    }
   }
   return null;
 };
@@ -242,7 +305,7 @@ export const normalizeOrcaChoice = (current: OrcaConfig | undefined, input: unkn
 /** Saves the owner's choice, keeping the agents they added. */
 export const writeAgentBackend = (
   profileDir: string,
-  choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string | null; orca?: OrcaConfig },
+  choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string | null; orca?: OrcaConfig; usageLimit?: UsageLimitConfig },
 ): AgentBackendSettings => {
   const current = readAgentBackend(profileDir);
   if (choice.backend === 'acp' && !choice.agent) throw new Error('Pick an ACP agent.');
@@ -258,6 +321,9 @@ export const writeAgentBackend = (
   if (choice.backend === 'orca' && choice.orca !== undefined) {
     const orca = normalizeOrcaChoice(current.orca, choice.orca);
     if (orca) next.orca = orca; else delete next.orca;
+  }
+  if (choice.usageLimit !== undefined) {
+    next.usageLimit = normalizeUsageLimitChoice(choice.usageLimit);
   }
   writeFileAtomic(agentBackendPath(profileDir), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   return readAgentBackend(profileDir);
@@ -457,7 +523,11 @@ export interface AgentBackendView {
   /** The profile's agent on Vercel, as Settings › Worker shows it: never a secret, only where it is kept. */
   eve: EveView | null;
   orca: OrcaView;
+  /** Usage-limit recovery policy saved in `agent-backend.json`, or the default (`ask`). */
+  usageLimit: UsageLimitConfig;
 }
+
+export const defaultUsageLimit = (): UsageLimitConfig => ({ ...DEFAULT_USAGE_LIMIT });
 
 export interface OrcaView {
   /** Whether Orca is supported on this host's operating system (macOS today). */
