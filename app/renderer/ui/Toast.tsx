@@ -50,7 +50,7 @@ const ToastItem = ({ toast, onDismiss }: { toast: ToastEntry; onDismiss: (id: nu
     return () => clearTimeout(timer);
   }, [toast.id, duration, onDismiss]);
   return (
-    <div data-toast-slot data-leaving={toast.leaving || undefined}>
+    <div data-toast-slot data-leaving={toast.leaving || undefined} inert={toast.leaving}>
     <div className="pt-2">
     <div data-toast role={tone === 'error' ? 'alert' : 'status'} className={cx('flex items-center gap-3 rounded-xl bg-overlay px-3.5 py-2.5 text-[13px] shadow-overlay')}>
       {icons[tone]}

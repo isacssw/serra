@@ -159,7 +159,6 @@ body {
  * the fade ends). A side sheet (Jobs › Chat) slides from its edge. Popovers (menus, the select list) drop in.
  */
 @keyframes serra-pop { from { opacity: 0; scale: var(--motion-pop); } }
-@keyframes serra-fade { from { opacity: 0; } }
 @keyframes serra-rise { from { opacity: 0; translate: 0 var(--motion-rise); } }
 dialog {
   opacity: 0;
@@ -191,7 +190,7 @@ dialog::backdrop {
   opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-in), overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete;
 }
-dialog[open]::backdrop { opacity: 1; backdrop-filter: blur(2px); transition-duration: var(--motion-base); transition-timing-function: var(--ease-out); }
+dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-base); transition-timing-function: var(--ease-out); }
 @starting-style { dialog[open]::backdrop { opacity: 0; } }
 [popover] {
   opacity: 0;
@@ -233,22 +232,30 @@ details[open]::details-content { block-size: auto; }
  * cross-fades the whole window instead.
  */
 [data-serra-main] { view-transition-name: serra-main; }
+[data-serra-sidebar] nav:not([hidden]) { view-transition-name: serra-nav; }
 [data-serra-sidebar] nav:not([hidden]) [data-nav-pill] { view-transition-name: serra-nav-current; }
 ::view-transition-group(root) { animation-duration: var(--motion-fast); }
 /* Out before in, so the two screens never show at once. */
 ::view-transition-old(serra-main) { animation: serra-vt-out var(--motion-instant) var(--ease-in) both; }
 ::view-transition-new(serra-main) { animation: serra-vt-in var(--motion-base) var(--ease-out) var(--motion-instant) both; }
 ::view-transition-group(serra-main) { animation: none; }
+/* The menu itself only changes when Settings opens or closes: then, like the main area, the old one goes before the new. */
+::view-transition-group(serra-nav), ::view-transition-old(serra-nav), ::view-transition-new(serra-nav) { animation: none; }
+html:active-view-transition-type(menu) {
+  &::view-transition-old(serra-nav) { animation: serra-vt-out var(--motion-instant) var(--ease-in) both; }
+  &::view-transition-new(serra-nav) { animation: serra-vt-in var(--motion-base) var(--ease-out) var(--motion-instant) both; }
+  & [data-nav-pill] { view-transition-name: none; }
+}
 ::view-transition-group(serra-nav-current) { animation-duration: var(--motion-slow); animation-timing-function: var(--ease-spring); }
 /* The picture of the old screen never takes a click: a quick second click reaches the new one. */
 ::view-transition { pointer-events: none; }
 @keyframes serra-vt-out { to { opacity: 0; } }
 @keyframes serra-vt-in { from { opacity: 0; translate: 0 var(--motion-rise); } }
 html:active-view-transition-type(theme) {
-  &::view-transition-old(root), &::view-transition-new(root) { animation-duration: var(--motion-slow); animation-timing-function: var(--ease-in-out); }
+  &::view-transition-old(root), &::view-transition-new(root) { animation-duration: var(--motion-base); animation-timing-function: var(--ease-out); }
 }
 /* A colour change fades the window as one picture: the named parts join the root while it runs (theme.ts sets this). */
-[data-crossfade] :is([data-serra-main], [data-nav-pill]) { view-transition-name: none !important; }
+[data-crossfade] :is([data-serra-main], [data-serra-sidebar] nav, [data-nav-pill]) { view-transition-name: none !important; }
 
 /*
  * Reduced motion (Apple's Reduce Motion): nothing travels, grows or slides; fades stay, short, so state changes still
@@ -263,7 +270,8 @@ html:active-view-transition-type(theme) {
   .animate-spin, .animate-pulse, .skeleton { animation: none !important; }
   /* Only colour and opacity may change over time: no slide, grow, spin or resize. */
   *, *::before, *::after, *::backdrop, ::details-content {
-    transition-property: opacity, color, background-color, border-color, outline-color, box-shadow, fill, stroke !important;
+    transition-property: opacity, color, background-color, border-color, outline-color, box-shadow, fill, stroke, display, overlay !important;
+    transition-behavior: allow-discrete !important;
   }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

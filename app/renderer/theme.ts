@@ -13,13 +13,17 @@ export const goLive = (): void => { live = true; };
 
 const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+let fades = 0;
+
 /** Runs a change of colours as a view transition of type `theme`, so the whole window cross-fades into it. */
 const crossFade = (change: () => void): void => {
   if (!live || reduced() || !document.startViewTransition) { change(); return; }
   const root = document.documentElement;
   root.dataset.crossfade = '';
+  const fade = ++fades;
   const transition = document.startViewTransition({ update: change, types: ['theme'] });
-  void transition.finished.finally(() => { delete root.dataset.crossfade; });
+  // A quick second pick skips this fade; only the newest one may name the window's parts again.
+  void transition.finished.finally(() => { if (fade === fades) delete root.dataset.crossfade; });
 };
 
 export const themeStore = createThemeStore({

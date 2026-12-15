@@ -108,9 +108,9 @@ const AccentPicker = () => {
             data-accent-card={value}
             className={cx(
               'group relative flex cursor-pointer flex-col gap-2 rounded-xl border p-1.5 pb-2.5',
-              'hover:shadow-card motion-safe:hover:-translate-y-px motion-safe:active:scale-[0.985] transition-[translate,scale,box-shadow,border-color] duration-(--motion-base)',
+              'motion-safe:active:scale-[0.985] transition-[scale,box-shadow,border-color] duration-(--motion-base)',
               'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus',
-              checked ? 'border-focus shadow-[0_0_0_3px_var(--color-ring)]' : 'border-line hover:border-line-strong',
+              checked ? 'border-transparent shadow-[0_0_0_2px_var(--color-focus)]' : 'border-line hover:border-line-strong',
             )}
           >
             <input
@@ -152,10 +152,7 @@ export const Appearance = () => (
         <ThemeControl />
       </div>
       <div className="@container flex flex-col gap-3 border-t border-line pt-4">
-        <div className="flex items-baseline justify-between gap-4">
-          <h2 id="accent-label" className="text-[13px] font-medium">Accent</h2>
-          <p className="text-xs text-faint">Each works in light and dark.</p>
-        </div>
+        <h2 id="accent-label" className="text-[13px] font-medium">Accent</h2>
         <AccentPicker />
       </div>
     </section>

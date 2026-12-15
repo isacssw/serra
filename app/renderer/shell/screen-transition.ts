@@ -2,6 +2,7 @@
 // selection glides to its row. A sidebar link click goes through here, and so do ⌘K's Go to and the shortcuts.
 import { useEffect, useLayoutEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { inSettings } from '../routes.ts';
 
 let settle: (() => void) | null = null;
 
@@ -21,7 +22,8 @@ export const transitionTo = (navigate: (path: string) => void, path: string): vo
       settle = () => { clearTimeout(timer); resolve(); };
       navigate(path);
     }),
-    types: ['screen'],
+    // Settings has its own sidebar menu: a move in or out of it swaps the menu too.
+    types: inSettings(here) === inSettings(path) ? ['screen'] : ['screen', 'menu'],
   });
 };
 

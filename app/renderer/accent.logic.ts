@@ -54,43 +54,45 @@ const oklch = (l: number, c: number, h: number, alpha?: number): string =>
   `oklch(${l} ${Number(c.toFixed(4))} ${h}${alpha === undefined ? '' : ` / ${alpha}`})`;
 
 /**
- * A palette from one hue: neutrals carry a trace of it (chroma `n`), the accent carries it fully. Lightness steps are
- * the same for every hue, so each palette keeps Graphite's hierarchy, and text reads at 4.5:1 or better on every
- * surface in both modes (tests/app-accent.test.ts measures it).
+ * A palette from one hue: light neutrals carry a trace of it (chroma `n`), dark ones half that, so a dark window stays
+ * near-black and the accent carries the hue. The accent is a saturated fill with near-white text in both modes, as on
+ * macOS. Lightness steps are the same for every hue, so each palette keeps Graphite's hierarchy, and text reads at
+ * 4.5:1 or better on every surface in both modes (tests/app-accent.test.ts measures it).
  */
 const tinted = (h: number, n: number, light: readonly [number, number], dark: readonly [number, number]): Record<TokenName, Pair> => {
   const neutral = (l: number, c: number): string => oklch(l, c, h);
+  const d = n / 2;
   const accent: Pair = [oklch(light[0], light[1], h), oklch(dark[0], dark[1], h)];
   return {
-    canvas: [neutral(0.994, n * 0.25), neutral(0.16, n)],
-    sidebar: [neutral(0.994, n * 0.25), neutral(0.16, n)],
-    panel: [neutral(0.997, n * 0.2), neutral(0.185, n)],
-    raised: [neutral(0.967, n * 0.8), neutral(0.215, n * 1.1)],
-    overlay: [neutral(0.999, n * 0.15), neutral(0.245, n * 1.1)],
-    control: [neutral(0.999, n * 0.15), neutral(0.225, n * 1.1)],
-    'control-hover': [neutral(0.967, n * 0.8), neutral(0.26, n * 1.2)],
-    track: [neutral(0.955, n), neutral(0.14, n)],
-    field: [neutral(0.999, n * 0.15), neutral(0.14, n)],
-    thumb: [neutral(0.999, n * 0.15), neutral(0.3, n * 1.2)],
-    ink: [neutral(0.21, n * 1.5), neutral(0.95, n * 0.5)],
-    muted: [neutral(0.44, n * 2), neutral(0.76, n * 1.5)],
-    faint: [neutral(0.505, n * 2), neutral(0.69, n * 1.6)],
+    canvas: [neutral(0.994, n * 0.25), neutral(0.15, d)],
+    sidebar: [neutral(0.994, n * 0.25), neutral(0.15, d)],
+    panel: [neutral(0.997, n * 0.2), neutral(0.185, d)],
+    raised: [neutral(0.967, n * 0.8), neutral(0.215, d * 1.1)],
+    overlay: [neutral(0.999, n * 0.15), neutral(0.245, d * 1.1)],
+    control: [neutral(0.999, n * 0.15), neutral(0.225, d * 1.1)],
+    'control-hover': [neutral(0.967, n * 0.8), neutral(0.26, d * 1.2)],
+    track: [neutral(0.955, n), neutral(0.13, d)],
+    field: [neutral(0.999, n * 0.15), neutral(0.13, d)],
+    thumb: [neutral(0.999, n * 0.15), neutral(0.3, d * 1.2)],
+    ink: [neutral(0.21, n * 1.5), neutral(0.95, d * 0.5)],
+    muted: [neutral(0.44, n * 2), neutral(0.76, d * 1.5)],
+    faint: [neutral(0.505, n * 2), neutral(0.69, d * 1.6)],
     accent,
-    'accent-ink': [oklch(0.995, 0.005, h), oklch(0.18, 0.03, h)],
+    'accent-ink': [oklch(0.995, 0.005, h), oklch(0.995, 0.005, h)],
     focus: accent,
-    ring: [oklch(light[0], light[1], h, 0.28), oklch(dark[0], dark[1], h, 0.34)],
+    ring: [oklch(light[0], light[1], h, 0.28), oklch(dark[0], dark[1], h, 0.45)],
     'focus-field': accent,
-    selected: [oklch(light[0], light[1], h, 0.14), oklch(dark[0], dark[1], h, 0.18)],
-    hover: [oklch(0.5, n * 2, h, 0.04), oklch(0.9, n, h, 0.045)],
+    selected: [oklch(light[0], light[1], h, 0.14), oklch(dark[0], dark[1], h, 0.26)],
+    hover: [oklch(0.5, n * 2, h, 0.04), oklch(0.9, d, h, 0.045)],
   };
 };
 
 export const palettes: Readonly<Record<Accent, Palette>> = {
-  graphite: { label: 'Graphite', note: 'Ink on paper. Today’s look.', tokens: graphite },
-  iris: { label: 'Iris', note: 'Cool violet, calm.', tokens: tinted(280, 0.012, [0.53, 0.2], [0.74, 0.13]) },
-  tide: { label: 'Tide', note: 'Clear blue, like macOS.', tokens: tinted(248, 0.012, [0.53, 0.17], [0.75, 0.12]) },
-  jade: { label: 'Jade', note: 'Deep teal, quiet and clear.', tokens: tinted(190, 0.01, [0.5, 0.085], [0.79, 0.11]) },
-  dune: { label: 'Dune', note: 'Warm sand, terracotta.', tokens: tinted(42, 0.012, [0.52, 0.12], [0.77, 0.1]) },
+  graphite: { label: 'Graphite', note: 'No tint', tokens: graphite },
+  iris: { label: 'Iris', note: 'Cool violet', tokens: tinted(280, 0.012, [0.53, 0.2], [0.56, 0.17]) },
+  tide: { label: 'Tide', note: 'Clear blue', tokens: tinted(248, 0.012, [0.53, 0.17], [0.55, 0.15]) },
+  jade: { label: 'Jade', note: 'Deep teal', tokens: tinted(190, 0.01, [0.5, 0.085], [0.52, 0.1]) },
+  dune: { label: 'Dune', note: 'Warm terracotta', tokens: tinted(42, 0.012, [0.52, 0.12], [0.56, 0.14]) },
 };
 
 const isAccent = (value: unknown): value is Accent => accents.some((accent) => accent === value);

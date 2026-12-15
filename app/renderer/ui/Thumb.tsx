@@ -35,10 +35,10 @@ export const useThumb = <E extends HTMLElement>(key: unknown, className: string)
     <span
       aria-hidden
       data-thumb
-      style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+      style={{ left: 0, top: 0, translate: `${box.left}px ${box.top}px`, width: box.width, height: box.height }}
       className={cx(
         'pointer-events-none absolute',
-        placed && 'transition-[left,width] duration-(--motion-slow) ease-spring',
+        placed && 'transition-[translate,width] duration-(--motion-slow) ease-spring',
         className,
       )}
     />

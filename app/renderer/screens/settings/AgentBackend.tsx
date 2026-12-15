@@ -170,7 +170,7 @@ const AgentCard = ({ option, checked, focusable, onPick, onKeyDown, onRemove, bu
         option.disabled
           ? 'cursor-not-allowed border-line bg-transparent'
           : checked
-            ? 'border-ink bg-raised shadow-field'
+            ? 'border-focus bg-raised shadow-field'
             : 'border-line-control bg-panel shadow-field hover:border-faint hover:bg-raised',
         onRemove && 'pr-16',
       )}
@@ -188,7 +188,7 @@ const AgentCard = ({ option, checked, focusable, onPick, onKeyDown, onRemove, bu
       {!option.disabled && (
         <span aria-hidden className={cx(
           'grid size-4 shrink-0 place-items-center rounded-full border transition-colors duration-150',
-          checked ? 'border-ink bg-ink' : 'border-line-control',
+          checked ? 'border-focus bg-focus' : 'border-line-control',
         )}>
           {checked && <span className="size-1.5 rounded-full bg-canvas" />}
         </span>

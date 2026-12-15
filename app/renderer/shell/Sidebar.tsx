@@ -195,7 +195,7 @@ export const Sidebar = ({ status, counts }: { status: BotStatus | null; counts: 
     <aside data-serra-sidebar className="flex w-60 shrink-0 flex-col border-r border-line bg-sidebar">
       <TitleRow status={status} />
       {/* Both menus stay in the page, one hidden, so every screen keeps its link (the smoke run walks them all). */}
-      <nav aria-label="Screens" hidden={settingsOpen} onKeyDown={onNavKey} className="flex min-h-0 flex-1 flex-col animate-[serra-fade_var(--motion-fast)_var(--ease-out)]">
+      <nav aria-label="Screens" hidden={settingsOpen} onKeyDown={onNavKey} className="flex min-h-0 flex-1 flex-col">
         {/* New task and Search stay in view; only the screens below scroll in a short window. */}
         <div className="flex shrink-0 flex-col gap-0.5 px-2 pt-1.5 pb-2">
           <SetupRow />
@@ -249,7 +249,7 @@ export const Sidebar = ({ status, counts }: { status: BotStatus | null; counts: 
           </Link>
         </div>
       </nav>
-      <nav aria-label="Settings" hidden={!settingsOpen} onKeyDown={onNavKey} className="flex min-h-0 flex-1 flex-col animate-[serra-fade_var(--motion-fast)_var(--ease-out)]">
+      <nav aria-label="Settings" hidden={!settingsOpen} onKeyDown={onNavKey} className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 flex-col gap-0.5 px-2 pt-1.5 pb-1">
           <Link to={last.main} data-nav data-settings-back aria-keyshortcuts="Escape" className={itemClass(false)}>
             <ChevronLeft size={15} strokeWidth={1.75} aria-hidden className={iconClass} />
