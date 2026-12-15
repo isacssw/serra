@@ -1583,8 +1583,8 @@ export const runSmokeChecks = async (window: BrowserWindow, resendStatus: () => 
     // "Welcome back" when profiles already exist on this Mac (they are only read).
     !/^Welcome (to Serra|back)$/.test(report.renderer.setup.heading ?? '') && 'setup did not open on its welcome',
     report.renderer.setup.sidebar && 'setup shows the sidebar',
-    report.renderer.gated.length !== report.renderer.visited.length - 3 && `with no profile, ${report.renderer.gated.length} of ${report.renderer.visited.length} screens showed the setup state, not all but Updates, Appearance and Command line`,
-    ...['updates', 'settings-appearance', 'settings-command-line'].filter((route) => report.renderer.gated.includes(route)).map((route) => `${route} is gated but works without a profile`),
+    report.renderer.gated.length !== report.renderer.visited.length - 4 && `with no profile, ${report.renderer.gated.length} of ${report.renderer.visited.length} screens showed the setup state, not all but Updates, Appearance, Voice and Command line`,
+    ...['updates', 'settings-appearance', 'settings-voice', 'settings-command-line'].filter((route) => report.renderer.gated.includes(route)).map((route) => `${route} is gated but works without a profile`),
     report.renderer.visited.length < 15 && 'the sidebar does not list every screen',
     ...report.renderer.visited.filter((v) => v.heading !== v.label).map((v) => `sidebar item ${v.route} did not open its screen`),
     ...report.renderer.palette.notOpened.map((route) => `⌘K did not open the command palette on ${route}`),
