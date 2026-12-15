@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Accent } from '../app/main/bridge.ts';
 import { defaultPrefs, mergePrefs, readPrefs } from '../app/main/prefs.ts';
+import { PILL_GLASS } from '../app/renderer/voice/pill.logic.ts';
 import { accents, applyAccent, createAccentStore, palettes, switchAccentAction, tokenNames, type AccentRoot, type Pair, type TokenName } from '../app/renderer/accent.logic.ts';
 import type { ActionContext } from '../app/renderer/commands/registry.ts';
 
@@ -113,4 +114,24 @@ test('accent store and ⌘K: Switch accent… lists every palette, marks the cur
   assert.equal(store.current(), 'jade');
   assert.deepEqual(applied, ['graphite', 'jade']);
   await assert.rejects(async () => action.run(context, 'sepia'), /Pick Graphite, Iris, Tide, Jade, Dune/);
+});
+
+test('the voice bubble\'s focus ring and picker check read at 3:1 in every palette, even over a white window', () => {
+  const rgba = (css: string): Rgba => {
+    const parts = /rgba?\(([^)]+)\)/.exec(css)?.[1]?.split(',').map(Number) ?? [];
+    return { rgb: [parts[0]! / 255, parts[1]! / 255, parts[2]! / 255], a: parts[3] ?? 1 };
+  };
+  const glass = over(rgba(PILL_GLASS.top), { rgb: [1, 1, 1], a: 1 });
+  const low: string[] = [];
+  for (const accent of accents) {
+    // The bubble is always dark: the dark half of each pair. The ring is drawn 2px outside a control, on the glass;
+    // the check sits on the current row, tinted with 16% of the same colour (pill.css).
+    const lifted = parse(palettes[accent].tokens.data[1]);
+    const row = over({ ...lifted, a: 0.16 }, glass);
+    for (const [what, back] of [['the focus ring on the glass', glass], ['the check on the current row', row]] as const) {
+      const ratio = contrast(lifted, back);
+      if (ratio < 3) low.push(`${accent}: ${what} ${ratio.toFixed(2)}:1`);
+    }
+  }
+  assert.deepEqual(low, []);
 });

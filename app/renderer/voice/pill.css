@@ -59,7 +59,7 @@ html.voice-pill #root {
   gap: 12px;
   width: 440px;
   height: 64px;
-  padding: 0 10px 0 12px;
+  padding: 0 14px 0 12px;
   border-radius: 32px;
   background: var(--vp-glass);
   box-shadow:
@@ -202,7 +202,9 @@ html.voice-pill #root {
   transition: background var(--motion-fast) var(--vp-ease), color var(--motion-fast) var(--vp-ease);
 }
 .vp-target span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vp-target:hover { background: var(--vp-raise); color: var(--vp-soft); }
+.vp-target:hover, .vp-target[aria-expanded="true"] { background: var(--vp-raise); color: var(--vp-soft); }
+.vp-target svg:last-child { transition: transform var(--motion-base) var(--vp-spring); }
+.vp-target[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
 
 .vp-input {
   width: 100%;
@@ -235,41 +237,50 @@ html.voice-pill #root {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   transition: background var(--motion-fast) var(--vp-ease), color var(--motion-fast) var(--vp-ease), transform var(--motion-base) var(--vp-spring), opacity var(--motion-fast) var(--vp-ease);
 }
-.vp-icon:hover { background: var(--vp-raise-hover); color: var(--vp-ink); }
-.vp-icon:active { transform: scale(var(--vp-press)); transition-duration: var(--motion-instant); }
+.vp-icon:hover:not(:disabled) { background: var(--vp-raise-hover); color: var(--vp-ink); }
+.vp-icon:active:not(:disabled) { transform: scale(var(--vp-press)); transition-duration: var(--motion-instant); }
 .vp-icon:disabled { opacity: 0.35; cursor: default; }
-/* The main action wears the app's accent: near-white on Graphite, the palette's colour on the others. */
+/*
+ * The main action wears the app's accent: near-white on Graphite, the palette's colour on the others. A sheen sits on
+ * top; pointing at it brightens the sheen and pressing deepens it, so the accent itself stays solid (its hover and
+ * press tokens are see-through, made for flat buttons on a page, and would let the dark glass dull it).
+ */
 .vp-icon[data-primary="true"] {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 60%), var(--color-accent);
+  background-color: var(--color-accent);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 60%);
   color: var(--color-accent-ink);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 4px 12px rgba(0, 0, 0, 0.35);
 }
-.vp-icon[data-primary="true"]:hover { background: var(--color-accent-hover); }
-.vp-icon[data-primary="true"]:active { background: var(--color-accent-press); }
+.vp-icon[data-primary="true"]:hover:not(:disabled) { background-color: var(--color-accent); background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.06) 70%); color: var(--color-accent-ink); }
+.vp-icon[data-primary="true"]:active:not(:disabled) { background-image: linear-gradient(180deg, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.04)); }
 .vp-icon[data-tone="stop"] {
   background: linear-gradient(180deg, #ff6b78, #e5414f);
   color: #ffffff;
   box-shadow: 0 0 0 4px rgba(255, 92, 108, 0.16), 0 4px 14px rgba(229, 65, 79, 0.45);
 }
 /* Stop is red however it is pointed at: the accent's hover and press don't apply to it. */
-.vp-icon[data-tone="stop"]:hover { background: linear-gradient(180deg, #ff7884, #ea4b58); }
-.vp-icon[data-tone="stop"]:active { background: linear-gradient(180deg, #f2606d, #d63a47); }
+.vp-icon[data-tone="stop"]:hover:not(:disabled) { background: linear-gradient(180deg, #ff7884, #ea4b58); color: #ffffff; }
+.vp-icon[data-tone="stop"]:active:not(:disabled) { background: linear-gradient(180deg, #f2606d, #d63a47); }
+/* Close sits on the capsule's top-right edge, out of the row, so the row stays balanced; it shows on hover or focus. */
 .vp-close {
+  position: absolute;
+  top: -6px;
+  right: -6px;
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  margin-left: 2px;
+  width: 22px;
+  height: 22px;
   border: 0;
   border-radius: 50%;
-  background: transparent;
-  color: var(--vp-faint);
+  background: var(--vp-glass);
+  box-shadow: inset 0 0 0 1px var(--vp-edge), 0 2px 6px rgba(0, 0, 0, 0.45);
+  color: var(--vp-soft);
   cursor: pointer;
   opacity: 0;
-  transition: opacity var(--motion-fast) var(--vp-ease), background var(--motion-fast) var(--vp-ease), color var(--motion-fast) var(--vp-ease);
+  transition: opacity var(--motion-fast) var(--vp-ease), color var(--motion-fast) var(--vp-ease);
 }
-.vp-capsule:hover .vp-close, .vp-close:focus-visible { opacity: 1; }
-.vp-close:hover { background: var(--vp-raise-hover); color: var(--vp-ink); }
+.vp-capsule:hover .vp-close, .vp-capsule:focus-within .vp-close { opacity: 1; }
+.vp-close:hover { color: var(--vp-ink); }
 .vp-kbd {
   padding: 2px 7px;
   border-radius: 6px;
@@ -294,13 +305,19 @@ html.voice-pill #root {
 
 :where(.vp-stage) button:focus-visible,
 :where(.vp-stage) input:focus-visible {
-  outline: 2px solid var(--color-focus);
+  /* The accent lifted for dark surfaces (--color-data): at least 3:1 on the glass in every palette (tests). */
+  outline: 2px solid var(--color-data);
   outline-offset: 2px;
 }
+/* The message field sits in a clipped line, so the capsule shows that it has focus instead. */
+.vp-stage .vp-input:focus-visible { outline: none; }
+.vp-capsule:has(.vp-input:focus-visible) { outline: 2px solid var(--color-data); outline-offset: 2px; }
 
 /* --- The card above it ------------------------------------------------------------------------------------------ */
 
 .vp-card {
+  display: flex;
+  flex-direction: column;
   width: 512px;
   max-height: 300px;
   overflow: hidden;
@@ -351,6 +368,8 @@ html.voice-pill #root {
   text-transform: uppercase;
 }
 .vp-link {
+  flex: none;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -389,6 +408,9 @@ html.voice-pill #root {
   100% { box-shadow: 0 0 0 0 rgba(103, 200, 255, 0); }
 }
 
+/* A long answer scrolls inside the card; the header, a question's buttons and notices always stay in view. */
+.vp-card > * { flex: none; }
+.vp-card > .vp-caption, .vp-picker > ul { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .vp-caption {
   margin: 0;
   font-size: 16px;
@@ -397,10 +419,21 @@ html.voice-pill #root {
   letter-spacing: -0.012em;
   text-wrap: pretty;
 }
-.vp-caption span { transition: color var(--motion-base) var(--vp-ease), text-shadow var(--motion-base) var(--vp-ease); }
+.vp-caption[data-more="true"] { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+.vp-caption span {
+  border-radius: 4px;
+  transition: color var(--motion-base) var(--vp-ease), background-color var(--motion-fast) var(--vp-ease), box-shadow var(--motion-fast) var(--vp-ease);
+}
 .vp-caption span[data-state="ahead"] { color: var(--vp-ahead); }
 .vp-caption span[data-state="said"] { color: var(--vp-ink); }
-.vp-caption span[data-state="now"] { color: #ffffff; text-shadow: 0 0 14px rgba(255, 140, 170, 0.75); }
+/* The word being said wears a soft lozenge in the speaking colour, so it is found at a glance, not by its grey. */
+.vp-caption span[data-state="now"] {
+  color: #ffffff;
+  background-color: rgba(255, 110, 140, 0.2);
+  box-shadow: 0 0 0 2px rgba(255, 110, 140, 0.2);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 
 .vp-question {
   margin-top: 4px;
@@ -410,6 +443,7 @@ html.voice-pill #root {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
 }
 .vp-caption + .vp-question { margin-top: 12px; }
+.vp-question:not([data-permission="true"]) .vp-question-head { color: var(--vp-soft); }
 .vp-question[data-permission="true"] {
   background: linear-gradient(180deg, rgba(255, 178, 64, 0.1), rgba(255, 178, 64, 0.04));
   box-shadow: inset 0 0 0 1px rgba(255, 178, 64, 0.28);
@@ -475,6 +509,7 @@ html.voice-pill #root {
   color: var(--vp-faint);
 }
 .vp-picker ul { margin: 0; padding: 0; list-style: none; }
+.vp-picker-title, .vp-picker-foot { flex: none; }
 .vp-row {
   display: flex;
   align-items: center;
@@ -491,7 +526,10 @@ html.voice-pill #root {
   text-align: left;
   cursor: pointer;
 }
-.vp-row:hover, .vp-row[aria-selected="true"] { background: var(--vp-raise); }
+.vp-row:hover, .vp-row:focus-visible { background: var(--vp-raise); }
+/* Where the words go now: an accent tint, so it stays apart from the row under the pointer. */
+.vp-row[aria-selected="true"] { background: color-mix(in oklab, var(--color-data) 16%, transparent); }
+.vp-row:focus-visible { outline-offset: -2px; }
 .vp-row { transition: background var(--motion-fast) var(--vp-ease); }
 .vp-row-icon {
   display: grid;
@@ -517,10 +555,13 @@ html.voice-pill #root {
 }
 .vp-picker-foot span { flex: 1; }
 
+/*
+ * Reduce Motion, as the app has it: the motion tokens go to zero, so the bubble and its cards fade in and out without
+ * rising, growing or blurring, and the loops stop. The spinner rests as a still ring; the shimmer is plain text.
+ */
 @media (prefers-reduced-motion: reduce) {
-  .vp-stack, .vp-capsule, .vp-card, .vp-live, .vp-orb-button { transition: none; animation: none; }
-  .vp-card[data-leaving] { animation: none; opacity: 0; }
+  .vp-stage[data-shown="false"] .vp-stack { filter: none; }
   .vp-shimmer { animation: none; color: var(--vp-ink); background: none; }
   .vp-dot { animation: none !important; }
-  .vp-spinner { animation-duration: 2.4s; }
+  .vp-spinner { animation: none; }
 }

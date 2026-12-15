@@ -65,3 +65,7 @@ export const voiceRows = (voices: readonly VoiceOption[], inUse: string | null):
 
 /** A nudge when nothing better than the standard voices is installed. */
 export const needsBetterVoice = (voices: readonly VoiceOption[]): boolean => voices.length > 0 && voices.every((voice) => voice.quality === 'compact');
+
+/** The modifiers held during a press, as keycaps in the Mac's order: what the recorder shows before the key comes. */
+export const heldKeycaps = (press: Pick<KeyPress, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): string[] =>
+  [press.ctrlKey && '⌃', press.altKey && '⌥', press.shiftKey && '⇧', press.metaKey && '⌘'].filter((part): part is string => Boolean(part));

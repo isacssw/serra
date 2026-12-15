@@ -9,8 +9,8 @@ import { createVoiceSession, type VoiceEngine } from '../app/main/voice/session.
 import { safeForSpeech, spokenLead } from '../app/main/voice/speech.logic.ts';
 import { chatBackend, jobName, lines, parseUtterance, targetsFrom } from '../app/main/voice/voice.logic.ts';
 import { baselineOf, newWatch, observe, type Line, type Watch } from '../app/main/voice/watch.logic.ts';
-import { captionPieces, elapsed, hasResponse, hotkeyLabel, moodOf, PILL_GLASS, PILL_INK, PILL_RAISE } from '../app/renderer/voice/pill.logic.ts';
-import { AUTOMATIC, keycaps, needsBetterVoice, readShortcut, voiceRows } from '../app/renderer/screens/settings/voice-settings.logic.ts';
+import { captionPieces, elapsed, hasResponse, hotkeyLabel, moodOf, pickerMove, PILL_GLASS, PILL_INK, PILL_RAISE, statusLine } from '../app/renderer/voice/pill.logic.ts';
+import { AUTOMATIC, heldKeycaps, keycaps, needsBetterVoice, readShortcut, voiceRows } from '../app/renderer/screens/settings/voice-settings.logic.ts';
 import { readPrefs } from '../app/main/prefs.ts';
 
 // --- What is spoken -------------------------------------------------------------------------------------------------
@@ -462,4 +462,29 @@ test('the bubble shows a card only when there is an answer, a question, a job or
   assert.equal(hasResponse(none), false);
   assert.equal(hasResponse({ ...none, notice: { text: 'Voice needs macOS 26.', tone: 'warn' } }), true);
   assert.equal(hasResponse({ ...none, caption: { id: 'c1', text: 'Done.', upTo: 0, speaking: false } }), true);
+});
+
+test('the job picker moves with the arrow keys, wrapping, and jumps with Home and End', () => {
+  assert.equal(pickerMove(0, 'ArrowDown', 3), 1);
+  assert.equal(pickerMove(2, 'ArrowDown', 3), 0);
+  assert.equal(pickerMove(0, 'ArrowUp', 3), 2);
+  assert.equal(pickerMove(1, 'Home', 3), 0);
+  assert.equal(pickerMove(0, 'End', 3), 2);
+  assert.equal(pickerMove(0, 'a', 3), null);
+  assert.equal(pickerMove(0, 'ArrowDown', 0), null);
+});
+
+test('the capsule names where the words go as the picker does, and says when they are on their way', () => {
+  const view = { ring: null, typing: false, available: true };
+  const job = { id: 'b', kind: 'job' as const, title: 'Ship the billing fix' };
+  const fresh = { id: 'new', kind: 'new' as const, title: 'New job' };
+  assert.equal(statusLine({ ...view, phase: 'idle', target: fresh }), 'New job');
+  assert.equal(statusLine({ ...view, phase: 'speaking', target: job }), 'Ship the billing fix');
+  assert.equal(statusLine({ ...view, phase: 'review', target: fresh }), 'Sending to a new job');
+  assert.equal(statusLine({ ...view, phase: 'idle', typing: true, target: job }), 'Ship the billing fix · Return to send');
+});
+
+test('the shortcut recorder shows the modifiers being held, in the Mac\'s order', () => {
+  assert.deepEqual(heldKeycaps({ metaKey: true, ctrlKey: false, altKey: true, shiftKey: true }), ['⌥', '⇧', '⌘']);
+  assert.deepEqual(heldKeycaps({ metaKey: false, ctrlKey: false, altKey: false, shiftKey: false }), []);
 });

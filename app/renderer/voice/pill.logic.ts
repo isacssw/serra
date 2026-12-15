@@ -61,16 +61,31 @@ export const moodOf = (view: Pick<VoiceView, 'phase' | 'card' | 'elsewhere' | 'n
   return 'rest';
 };
 
-/** The capsule's second line: where the words go, or what is happening to them. */
+/**
+ * The capsule's second line: where the words go (the ↵ before it says "to"), or what is happening to them. The job's
+ * name reads as it does in the picker: "New job" or the job's title.
+ */
 export const statusLine = (view: Pick<VoiceView, 'phase' | 'target' | 'ring' | 'typing' | 'available'>): string => {
-  const where = view.target.kind === 'new' ? 'a new job' : view.target.title;
+  const where = view.target.kind === 'new' ? 'New job' : view.target.title;
   switch (view.phase) {
-    case 'listening': return `To ${where}`;
+    case 'listening': return where;
     case 'thinking': return 'Catching the last words…';
-    case 'review': return `Sending to ${where}`;
-    case 'sending': return `Sending to ${where}…`;
-    case 'speaking': return `Next words to ${where}`;
-    case 'idle': return view.typing ? `To ${where} · Return to send` : `To ${where}`;
+    case 'review': return `Sending to ${view.target.kind === 'new' ? 'a new job' : where}`;
+    case 'sending': return `Sending to ${view.target.kind === 'new' ? 'a new job' : where}…`;
+    case 'speaking': return where;
+    case 'idle': return view.typing ? `${where} · Return to send` : where;
+  }
+};
+
+/** The picker's arrow keys: the row a key moves to from `index` among `count`, wrapping, or null for any other key. */
+export const pickerMove = (index: number, key: string, count: number): number | null => {
+  if (count <= 0) return null;
+  switch (key) {
+    case 'ArrowDown': return (index + 1) % count;
+    case 'ArrowUp': return (index - 1 + count) % count;
+    case 'Home': return 0;
+    case 'End': return count - 1;
+    default: return null;
   }
 };
 
