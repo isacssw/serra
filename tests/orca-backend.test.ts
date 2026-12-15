@@ -913,3 +913,65 @@ test('a following Orca job says once when Orca is down, again after it returns, 
   await bot.poll();
   assert.equal(notices(), 2, 'an idle job stays quiet when Orca is down');
 });
+
+test('a settled Orca job stays quiet while Orca is down, across a restart, and is told again once its worker starts a run', async (t: TestContext) => {
+  const { config } = testProfile(t);
+  const fake = createFakeOrcaCli();
+  let down = false;
+  const exec: OrcaRunner = async (cmd, args, options) => {
+    if (down) throw new OrcaError('runtime_unavailable', "Orca isn't running.");
+    return fake.exec(cmd, args, options);
+  };
+  const orca = createOrcaBackend({ bin: '/Users/you/bin/orca', agent: 'claude', exec });
+  const slack = createFakeSlack({ names: { [OWNER]: 'Alex' } });
+  const clock = fakeClock();
+  const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+  const start = () => createBot({
+    config,
+    ...slackChat(slack.client, config, { botUserId: 'UBOT' }),
+    agents: singleBackend(orca),
+    store: createStore(config.statePath),
+    loadIndex: createKnowledge(config.knowledgeDir).loadIndex,
+    loadKnowledge: (visibility) => createKnowledge(config.knowledgeDir).briefKnowledge(visibility),
+    logger: quiet,
+    fetchBase: async () => {},
+    clock,
+  });
+  const bot = start();
+  await bot.handle({ channel: 'C0123456789', threadTs: '100.001', messageTs: '100.001', user: OWNER, text: '<@UBOT> update config', direct: true });
+  const notices = (): number => slack.callsTo('chat.postMessage').filter((call) => /Orca isn’t running/.test(String(call.text))).length;
+  const reads = (): number => fake.calls.length;
+
+  const session = fake.sessions.get('sess-1')!;
+  session.state = 'done';
+  session.readState = 'done';
+  session.entries.push({ kind: 'message', role: 'assistant', text: 'Updated.' });
+  await bot.poll();
+  await bot.poll();
+  assert.ok(slack.callsTo('chat.postMessage').some((call) => /Updated\./.test(String(call.text))), 'the reply was posted and the job settled');
+
+  // Each idle check and the restart's reconcile try Orca; none of them may say it's down.
+  down = true;
+  for (let check = 0; check < 3; check += 1) {
+    await clock.advance(2 * 60_000);
+    await bot.poll();
+  }
+  const restarted = start();
+  await restarted.reconcile();
+  await clock.advance(2 * 60_000);
+  await restarted.poll();
+  assert.equal(notices(), 0, 'a settled job is not told Orca is down, before or after a restart');
+
+  // Orca is back and the worker starts a run of its own (following CI): the bot follows it, so an outage is said again.
+  down = false;
+  session.state = 'working';
+  session.readState = 'working';
+  session.entries.push({ kind: 'message', role: 'user', text: 'CI failed, fixing.' });
+  const before = reads();
+  await clock.advance(2 * 60_000);
+  await restarted.poll();
+  assert.ok(reads() > before, 'the idle check read Orca and saw the new run');
+  down = true;
+  await restarted.poll();
+  assert.equal(notices(), 1, 'a job following a run again hears once that Orca is down');
+});
