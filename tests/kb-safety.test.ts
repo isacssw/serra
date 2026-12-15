@@ -4,9 +4,9 @@
 // fixture (evals/fixture: an invented owner, Robin, and invented colleagues).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { buildBrief } from '../evals/capture.ts';
 import { readKnowledgeUse } from '../src/knowledge-usage.ts';
@@ -1169,10 +1169,11 @@ test('a contributor is named even when a start was replayed, and the starter is 
   assert.deepEqual(JSON.parse(readFileSync(join(knowledgeDir, 'proposals/from-slack/C-1/.from.json'), 'utf8')).others, ['Priya']);
 });
 
-test('a kernel thread gets its standing context again with every third follow-up, from a file outside the worktree', async (t) => {
+/** A bot on a profile with `knowledge.pull` as given, its gate at 0 so every brief carries the kernel. */
+const kernelBot = async (t: TestContext, pull: boolean) => {
   const profileDir = fixture(t);
   const profile = JSON.parse(readFileSync(join(profileDir, 'profile.json'), 'utf8')) as Record<string, unknown>;
-  writeFileSync(join(profileDir, 'profile.json'), JSON.stringify({ ...profile, knowledge: { pull: true, pullAboveChars: 0 } }));
+  writeFileSync(join(profileDir, 'profile.json'), JSON.stringify({ ...profile, knowledge: { pull, pullAboveChars: 0 } }));
   const { createBot } = await import('../src/bot.ts');
   const { loadConfig } = await import('../src/config.ts');
   const { createStore } = await import('../src/state.ts');
@@ -1180,12 +1181,12 @@ test('a kernel thread gets its standing context again with every third follow-up
   const knowledge = createKnowledge(config.knowledgeDir);
   knowledge.seedApproved();
   const started: string[] = []; const sent: string[] = [];
-  const { client } = createFakeSlack({ botUserId: 'UMOSS' });
+  const slack = createFakeSlack({ botUserId: 'UMOSS' });
   const clock = fakeClock(); clocks.push(clock);
   const quiet = (): void => {};
   const store = createStore(config.statePath);
   const bot = createBot({
-    config, ...slackChat(client, config, { botUserId: 'UMOSS', clock, receive: async () => '', loadKnowledge: (visibility) => knowledge.briefKnowledge(visibility) }), store, loadIndex: () => knowledge.loadIndex(),
+    config, ...slackChat(slack.client, config, { botUserId: 'UMOSS', clock, receive: async () => '', loadKnowledge: (visibility) => knowledge.briefKnowledge(visibility) }), store, loadIndex: () => knowledge.loadIndex(),
     loadKnowledge: (visibility) => knowledge.briefKnowledge(visibility), logger: { info: quiet, warn: quiet, error: quiet, debug: quiet },
     t3: {
       startThread: async (input: { brief: string }) => { started.push(input.brief); return `t3-${started.length}`; },
@@ -1196,6 +1197,15 @@ test('a kernel thread gets its standing context again with every third follow-up
     fetchBase: async () => {}, share: async (text) => text, reviewRequest: async (text) => ({ reply: text, postedFor: null }),
     timing: { quietMs: 5, retryMs: 5 }, events: () => {}, clock,
   });
+  return { profileDir, bot, store, slack, started, sent };
+};
+
+const DAY = 24 * 60 * 60_000;
+/** Sets a file's times as if it was last written `ms` ago: file ages are the file system's, not the bot's clock. */
+const writtenAgo = (path: string, ms: number): void => { const at = new Date(Date.now() - ms); utimesSync(path, at, at); };
+
+test('a kernel thread gets its standing context again with every third follow-up, from a file outside the worktree', async (t) => {
+  const { profileDir, bot, store, started, sent } = await kernelBot(t, true);
   await bot.handle({ channel: 'CTEAM', threadTs: '1.1', messageTs: '1.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
   assert.match(started[0]!, /kb search/, 'the brief carries the kernel');
   for (const [index, text] of ['first', 'second', 'third', 'fourth'].entries()) {
@@ -1209,4 +1219,92 @@ test('a kernel thread gets its standing context again with every third follow-up
   assert.ok(job.standing?.startsWith(join(profileDir, '.standing')), 'kept in the profile, never in a worktree');
   assert.equal(statSync(job.standing!).mode & 0o777, 0o600);
   assert.equal(job.followUps, 4);
+});
+
+test('standing files go once no thread can use them, and only those', async (t) => {
+  const { profileDir, bot, store, started } = await kernelBot(t, true);
+  for (const thread of ['1.1', '2.1', '3.1']) {
+    await bot.handle({ channel: 'CTEAM', threadTs: thread, messageTs: thread, user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+  }
+  const dir = join(profileDir, '.standing');
+  const jobs = Object.fromEntries(store.allJobs().map(([key, job]) => [key.split(':')[1]!, { key, job }]));
+  const gone = join(profileDir, '.knowledge-team', 'cleaned-up');
+  // 1.1 is idle and its snapshot was cleaned up; 2.1 has a turn going on that same snapshot; 3.1 is idle on its own.
+  store.putJob(jobs['1.1']!.key, { ...jobs['1.1']!.job, knowledgeDir: gone, phase: { state: 'idle' } });
+  store.putJob(jobs['2.1']!.key, { ...jobs['2.1']!.job, knowledgeDir: gone, phase: { state: 'following' } });
+  store.putJob(jobs['3.1']!.key, { ...jobs['3.1']!.job, phase: { state: 'idle' } });
+  writeFileSync(join(dir, '0123456789abcdef.md'), 'a thread with no job');
+  writeFileSync(join(dir, 'fedcba9876543210.md'), 'a thread with no job yet');
+  writeFileSync(join(dir, 'notes.txt'), 'not a standing file');
+  mkdirSync(join(dir, 'abcdefabcdefabcd.md'));
+  for (const name of readdirSync(dir)) if (name !== 'fedcba9876543210.md') writtenAgo(join(dir, name), 2 * DAY);
+  const outside = readFileSync(join(profileDir, 'profile.json'), 'utf8');
+
+  // A new kernel job is when the bot tidies (and when old snapshots are cleaned up); a restart also tidies.
+  await bot.handle({ channel: 'CTEAM', threadTs: '4.1', messageTs: '4.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+
+  const left = new Set(readdirSync(dir));
+  assert.equal(left.has(basename(jobs['1.1']!.job.standing!)), false, 'an idle thread whose snapshot is gone loses its file');
+  assert.equal(left.has(basename(jobs['2.1']!.job.standing!)), true, 'a thread with a turn going keeps it');
+  assert.equal(left.has(basename(jobs['3.1']!.job.standing!)), true, 'an idle thread that can carry on in its session keeps it');
+  assert.equal(left.has('0123456789abcdef.md'), false, 'a file whose thread has no job goes after a day');
+  assert.equal(left.has('fedcba9876543210.md'), true, 'and is kept before that');
+  assert.ok(left.has('notes.txt') && left.has('abcdefabcdefabcd.md'), 'anything else in the folder is left alone');
+  assert.equal(readFileSync(join(profileDir, 'profile.json'), 'utf8'), outside);
+
+  // The next message in 1.1 starts a fresh session, which writes the file again.
+  await bot.handle({ channel: 'CTEAM', threadTs: '1.1', messageTs: '1.2', user: PRIYA, text: '<@UMOSS> one more thing', direct: true });
+  await settle(60);
+  assert.equal(started.length, 5, 'the thread carried on in a fresh session');
+  const after = store.getJob(jobs['1.1']!.key)!;
+  assert.match(readFileSync(after.standing!, 'utf8'), /^Standing context for this thread/);
+
+  // At start the bot tidies too, after settling jobs whose runs ended while it was stopped.
+  store.putJob(jobs['3.1']!.key, { ...store.getJob(jobs['3.1']!.key)!, knowledgeDir: gone });
+  writtenAgo(jobs['3.1']!.job.standing!, 2 * DAY);
+  await bot.reconcile();
+  assert.equal(existsSync(jobs['3.1']!.job.standing!), false);
+});
+
+test('a thread whose standing file was tidied away never carries on without it, even when Slack can\'t say who sees it', async (t) => {
+  const { profileDir, bot, store, slack, started, sent } = await kernelBot(t, true);
+  await bot.handle({ channel: 'CTEAM', threadTs: '1.1', messageTs: '1.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+  await bot.reconcile();
+  const [key, job] = store.allJobs()[0]!;
+  store.putJob(key, { ...job, knowledgeDir: join(profileDir, '.knowledge-team', 'cleaned-up') });
+  writtenAgo(job.standing!, 2 * DAY);
+  await bot.handle({ channel: 'CTEAM', threadTs: '2.1', messageTs: '2.1', user: PRIYA, text: '<@UMOSS> and the freeze dates?', direct: true });
+  assert.equal(existsSync(job.standing!), false, 'tidied: idle, and its snapshot is gone');
+
+  slack.fail('conversations.info', new Error('ratelimited'), 2);
+  await bot.handle({ channel: 'CTEAM', threadTs: '1.1', messageTs: '1.2', user: PRIYA, text: '<@UMOSS> one more thing', direct: true });
+  await settle(60);
+  assert.equal(sent.length, 0, 'nothing went to the old session');
+  assert.equal(started.length, 3, 'the thread carried on in a fresh session');
+  assert.match(readFileSync(store.getJob(key)!.standing!, 'utf8'), /^Standing context for this thread/);
+});
+
+test('a .standing that links elsewhere is never followed', async (t) => {
+  const { pruneStanding } = await import('../src/standing.ts');
+  const profileDir = fixture(t);
+  const elsewhere = mkdtempSync(join(tmpdir(), 'serra-elsewhere-'));
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }));
+  writeFileSync(join(elsewhere, '0123456789abcdef.md'), 'not Serra\'s');
+  writtenAgo(join(elsewhere, '0123456789abcdef.md'), 30 * DAY);
+  symlinkSync(elsewhere, join(profileDir, '.standing'));
+  assert.deepEqual(pruneStanding(profileDir, []), []);
+  assert.equal(existsSync(join(elsewhere, '0123456789abcdef.md')), true);
+});
+
+test('with knowledge.pull off nothing is written to or removed from .standing', async (t) => {
+  const { profileDir, bot } = await kernelBot(t, false);
+  await bot.handle({ channel: 'CTEAM', threadTs: '1.1', messageTs: '1.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+  await bot.reconcile();
+  assert.equal(existsSync(join(profileDir, '.standing')), false, 'no folder is made');
+  mkdirSync(join(profileDir, '.standing'));
+  const left = join(profileDir, '.standing', '0123456789abcdef.md');
+  writeFileSync(left, 'from when pull was on');
+  writtenAgo(left, 30 * DAY);
+  await bot.reconcile();
+  assert.equal(existsSync(left), true, 'nothing is removed');
 });

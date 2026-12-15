@@ -75,6 +75,14 @@ since taken back.
 - **Every other agent** (T3, Codex, other ACP agents, Orca): Serra sends the same text again before every third
   follow-up.
 
+There is one file per Slack thread, private to you, and Serra removes it once no thread can use it: when its thread is
+idle and the knowledge snapshot the thread read has been cleaned up. Serra cleans up a snapshot no new brief has used
+for 90 days, however busy the thread was, and the next message in that thread starts a fresh session with a new file
+(even when Slack can't say at that moment who sees the thread). A file whose thread has no job (from a crash before the
+job was saved) goes too. A file is never removed within a day of being written. Serra tidies when the bot starts and
+whenever a job starts with a kernel. It only looks at its own `<16 hex>.md` files in `.standing/`, never follows a
+`.standing` that links elsewhere, and with `pull` off it neither writes nor removes anything there.
+
 Checked against this code (Claude Haiku, 12-turn threads on a 227-page base with many compactions, 2 threads each,
 probes graded blind by Claude Sonnet), the score late in a thread (turns 9 and 12):
 
