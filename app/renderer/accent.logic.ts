@@ -15,7 +15,7 @@ export type Pair = readonly [light: string, dark: string];
 /** The colour tokens a palette sets: the names after `--color-` in styles.css. */
 export const tokenNames = [
   'canvas', 'sidebar', 'panel', 'raised', 'overlay', 'control', 'control-hover', 'track', 'field', 'thumb',
-  'ink', 'muted', 'faint', 'accent', 'accent-ink', 'focus', 'ring', 'focus-field', 'selected', 'hover',
+  'ink', 'muted', 'faint', 'accent', 'accent-hover', 'accent-press', 'accent-ink', 'data', 'focus', 'ring', 'focus-field', 'selected', 'hover',
 ] as const;
 
 export type TokenName = (typeof tokenNames)[number];
@@ -42,7 +42,10 @@ const graphite: Record<TokenName, Pair> = {
   muted: ['#4d4d56', '#a1a1aa'],
   faint: ['#64646d', '#8b8b95'],
   accent: ['#111113', '#e4e4e7'],
+  'accent-hover': ['#111113e0', '#e4e4e7e0'],
+  'accent-press': ['#111113cc', '#e4e4e7cc'],
   'accent-ink': ['#ffffff', '#09090b'],
+  data: ['#111113', '#e4e4e7'],
   focus: ['#111113', '#ececef'],
   ring: ['#1111132e', '#ececef38'],
   'focus-field': ['#3f3f46', '#a1a1aa'],
@@ -78,11 +81,16 @@ const tinted = (h: number, n: number, light: readonly [number, number], dark: re
     muted: [neutral(0.44, n * 2), neutral(0.76, d * 1.5)],
     faint: [neutral(0.505, n * 2), neutral(0.69, d * 1.6)],
     accent,
+    // Hover and press go deeper, opaque, so the near-white label only gains contrast.
+    'accent-hover': [oklch(light[0] * 0.9, light[1] * 0.9, h), oklch(dark[0] * 0.9, dark[1] * 0.9, h)],
+    'accent-press': [oklch(light[0] * 0.82, light[1] * 0.82, h), oklch(dark[0] * 0.82, dark[1] * 0.82, h)],
     'accent-ink': [oklch(0.995, 0.005, h), oklch(0.995, 0.005, h)],
+    // Charts and meters: the accent, lifted in dark mode so thin lines and bars hold their own on a near-black canvas.
+    data: [accent[0], oklch(dark[0] + 0.14, dark[1], h)],
     focus: accent,
     ring: [oklch(light[0], light[1], h, 0.28), oklch(dark[0], dark[1], h, 0.45)],
     'focus-field': accent,
-    selected: [oklch(light[0], light[1], h, 0.14), oklch(dark[0], dark[1], h, 0.26)],
+    selected: [oklch(light[0], light[1], h, 0.14), oklch(dark[0] + 0.06, dark[1] * 0.9, h, 0.2)],
     hover: [oklch(0.5, n * 2, h, 0.04), oklch(0.9, d, h, 0.045)],
   };
 };
@@ -91,7 +99,7 @@ export const palettes: Readonly<Record<Accent, Palette>> = {
   graphite: { label: 'Graphite', note: 'No tint', tokens: graphite },
   iris: { label: 'Iris', note: 'Cool violet', tokens: tinted(280, 0.012, [0.53, 0.2], [0.56, 0.17]) },
   tide: { label: 'Tide', note: 'Clear blue', tokens: tinted(248, 0.012, [0.53, 0.17], [0.55, 0.15]) },
-  jade: { label: 'Jade', note: 'Deep teal', tokens: tinted(190, 0.01, [0.5, 0.085], [0.52, 0.1]) },
+  jade: { label: 'Jade', note: 'Deep teal', tokens: tinted(190, 0.01, [0.5, 0.085], [0.52, 0.11]) },
   dune: { label: 'Dune', note: 'Warm terracotta', tokens: tinted(42, 0.012, [0.52, 0.12], [0.56, 0.14]) },
 };
 

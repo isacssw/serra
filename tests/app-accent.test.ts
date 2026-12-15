@@ -88,6 +88,10 @@ test('every palette reads at WCAG AA in light and dark: text on every surface an
         check(`${text} on a selected row`, contrast(token(text), selected), 4.5);
       }
       check('the accent button\'s label', contrast(token('accent-ink'), token('accent')), 4.5);
+      for (const state of ['accent-hover', 'accent-press'] as const) {
+        check(`the accent button's label on ${state}`, contrast(token('accent-ink'), over(token(state), token('panel'))), 4.5);
+      }
+      check('a chart or meter on canvas', contrast(token('data'), token('canvas')), 3);
       for (const surface of ['canvas', 'panel', 'overlay'] as const) check(`the focus ring on ${surface}`, contrast(token('focus'), token(surface)), 3);
       check('the accent on canvas', contrast(token('accent'), token('canvas')), 3);
     }

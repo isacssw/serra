@@ -5,6 +5,27 @@ import { useLocation, useNavigate } from 'react-router';
 import { inSettings } from '../routes.ts';
 
 let settle: (() => void) | null = null;
+/** Screens still waiting for their first data (`useSettleWhenReady`); the new screen is pictured once none are. */
+let waiting = 0;
+let swaps = 0;
+
+const trySettle = (): void => {
+  if (waiting > 0 || !settle) return;
+  settle();
+  settle = null;
+};
+
+/**
+ * Holds a screen change until this screen has its first data, so it rises in whole instead of landing as a title and
+ * filling in after. Capped by `transitionTo`'s 250 ms; outside a screen change it does nothing.
+ */
+export const useSettleWhenReady = (ready: boolean): void => {
+  useLayoutEffect(() => {
+    if (ready) return undefined;
+    waiting += 1;
+    return () => { waiting -= 1; queueMicrotask(trySettle); };
+  }, [ready]);
+};
 
 const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -16,15 +37,22 @@ export const transitionTo = (navigate: (path: string) => void, path: string): vo
   const here = window.location.hash.replace(/^#/, '') || '/';
   if (!document.startViewTransition || reduced() || here === path) { navigate(path); return; }
   settle?.();
-  document.startViewTransition({
+  const root = document.documentElement;
+  // Settings has its own sidebar menu: a move in or out of it swaps the menu, and the selection fades with it instead
+  // of gliding between the two (styles.css). Set before the old menu is pictured.
+  const menu = inSettings(here) !== inSettings(path);
+  const swap = ++swaps;
+  if (menu) root.dataset.menuswap = '';
+  const transition = document.startViewTransition({
     update: () => new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 250);
       settle = () => { clearTimeout(timer); resolve(); };
       navigate(path);
     }),
-    // Settings has its own sidebar menu: a move in or out of it swaps the menu too.
-    types: inSettings(here) === inSettings(path) ? ['screen'] : ['screen', 'menu'],
+    types: menu ? ['screen', 'menu'] : ['screen'],
   });
+  // A quick second change skips this one; only the newest may clear the flag.
+  void transition.finished.finally(() => { if (swap === swaps) delete root.dataset.menuswap; });
 };
 
 const plainClick = (event: MouseEvent): boolean =>
@@ -34,7 +62,8 @@ const plainClick = (event: MouseEvent): boolean =>
 export const ScreenTransitions = () => {
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  useLayoutEffect(() => { settle?.(); settle = null; }, [pathname]);
+  // The new route is laid out; screens that wait for data said so in their own layout effects, which ran first.
+  useLayoutEffect(() => { queueMicrotask(trySettle); }, [pathname]);
   useEffect(() => {
     const onClick = (event: MouseEvent): void => {
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('[data-serra-sidebar] a[href^="#/"]') : null;

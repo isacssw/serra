@@ -2,6 +2,7 @@
 // and a Markdown editor. The editor checks the header and the line cap as the owner types, with the same rules and
 // message the service refuses a save with, so Save stays disabled until the page would pass `pnpm knowledge`.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSettleWhenReady } from '../shell/screen-transition.ts';
 import { AlertTriangle, Archive, Check, CheckCircle2, ChevronRight, Pencil, Search } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router';
 import type { KnowledgePage } from '../../../src/contracts.ts';
@@ -211,6 +212,7 @@ export const Pages = () => {
   const toast = useToast();
   const [pages, setPages] = useState<KnowledgePage[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  useSettleWhenReady(pages !== null || loadError !== null);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);

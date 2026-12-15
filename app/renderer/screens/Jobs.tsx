@@ -2,6 +2,7 @@
 // filter and worktree cleanup behind a dry run. It reads the profile's files through the bridge, so it works with the
 // daemon stopped, and reloads on every daemon event. No conversation view: that is read in T3.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useSettleWhenReady } from '../shell/screen-transition.ts';
 import { useNavigate } from 'react-router';
 import {
   BrushCleaning, CheckCheck, CircleCheck, CirclePause, GitPullRequest, Hash, Layers, LoaderCircle, MessageSquareText, ListChecks, Play,
@@ -45,6 +46,7 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 /** The job list, reloaded on daemon events, status changes and window focus. Keeps showing the last list on a failed reload. */
 const useJobs = (statusState: string | undefined): { load: Load; reload: () => void } => {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
+  useSettleWhenReady(load.state !== 'loading');
   const live = useRef(true);
   const reload = useCallback(() => {
     const bridge = serra();

@@ -109,8 +109,11 @@ const AccentPicker = () => {
             className={cx(
               'group relative flex cursor-pointer flex-col gap-2 rounded-xl border p-1.5 pb-2.5',
               'motion-safe:active:scale-[0.985] transition-[scale,box-shadow,border-color] duration-(--motion-base)',
-              'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus',
-              checked ? 'border-transparent shadow-[0_0_0_2px_var(--color-focus)]' : 'border-line hover:border-line-strong',
+              'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-4 has-[:focus-visible]:outline-focus',
+              !checked ? 'border-line hover:border-line-strong'
+                // Graphite's accent is ink, the darkest stroke on the page: its ring is softened to sit beside the others.
+                : value === 'graphite' ? 'border-transparent shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-focus)_55%,transparent)]'
+                  : 'border-transparent shadow-[0_0_0_2px_var(--color-focus)]',
             )}
           >
             <input

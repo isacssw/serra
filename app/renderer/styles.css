@@ -40,7 +40,11 @@
   --color-faint: light-dark(#64646d, #8b8b95);
   /* The primary action, selection and focus: ink, not a hue. The ring is the soft halo around a focused field. */
   --color-accent: light-dark(#111113, #e4e4e7);
+  --color-accent-hover: light-dark(#111113e0, #e4e4e7e0);
+  --color-accent-press: light-dark(#111113cc, #e4e4e7cc);
   --color-accent-ink: light-dark(#ffffff, #09090b);
+  /* Charts and meters. A palette lifts it in dark mode (accent.logic.ts); Graphite's is the accent. */
+  --color-data: light-dark(#111113, #e4e4e7);
   --color-focus: light-dark(#111113, #ececef);
   --color-ring: light-dark(#1111132e, #ececef38);
   /* A focused field's edge: a mid-tone a step past the resting edge, so the halo carries the state, not a hard rule. */
@@ -154,8 +158,7 @@ body {
 @keyframes serra-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /*
- * Overlays. A dialog rises into place on a spring and falls away faster than it came; its backdrop fades and softly
- * blurs. Both ways run on transitions with @starting-style, so closing animates too (display and overlay stay until
+ * Overlays. A dialog rises into place on a spring and falls away faster than it came; its backdrop fades. Both ways run on transitions with @starting-style, so closing animates too (display and overlay stay until
  * the fade ends). A side sheet (Jobs › Chat) slides from its edge. Popovers (menus, the select list) drop in.
  */
 @keyframes serra-pop { from { opacity: 0; scale: var(--motion-pop); } }
@@ -235,18 +238,20 @@ details[open]::details-content { block-size: auto; }
 [data-serra-sidebar] nav:not([hidden]) { view-transition-name: serra-nav; }
 [data-serra-sidebar] nav:not([hidden]) [data-nav-pill] { view-transition-name: serra-nav-current; }
 ::view-transition-group(root) { animation-duration: var(--motion-fast); }
-/* Out before in, so the two screens never show at once. */
-::view-transition-old(serra-main) { animation: serra-vt-out var(--motion-instant) var(--ease-in) both; }
-::view-transition-new(serra-main) { animation: serra-vt-in var(--motion-base) var(--ease-out) var(--motion-instant) both; }
+/* Out, then in: the new screen starts as the old one is nearly gone, so two titles never read at once and the area is
+   never blank. */
+::view-transition-old(serra-main) { animation: serra-vt-out var(--motion-instant) var(--ease-out) both; }
+::view-transition-new(serra-main) { animation: serra-vt-in var(--motion-base) var(--ease-out) calc(var(--motion-instant) * 0.55) both; }
 ::view-transition-group(serra-main) { animation: none; }
-/* The menu itself only changes when Settings opens or closes: then, like the main area, the old one goes before the new. */
+/* The menu itself only changes when Settings opens or closes: then it swaps the way the main area does, and the
+   selection fades with its menu instead of gliding between the two. */
 ::view-transition-group(serra-nav), ::view-transition-old(serra-nav), ::view-transition-new(serra-nav) { animation: none; }
 html:active-view-transition-type(menu) {
-  &::view-transition-old(serra-nav) { animation: serra-vt-out var(--motion-instant) var(--ease-in) both; }
-  &::view-transition-new(serra-nav) { animation: serra-vt-in var(--motion-base) var(--ease-out) var(--motion-instant) both; }
-  & [data-nav-pill] { view-transition-name: none; }
+  &::view-transition-old(serra-nav) { animation: serra-vt-out var(--motion-instant) var(--ease-out) both; }
+  &::view-transition-new(serra-nav) { animation: serra-vt-in var(--motion-base) var(--ease-out) calc(var(--motion-instant) * 0.55) both; }
 }
-::view-transition-group(serra-nav-current) { animation-duration: var(--motion-slow); animation-timing-function: var(--ease-spring); }
+[data-menuswap] [data-nav-pill] { view-transition-name: none !important; }
+::view-transition-group(serra-nav-current) { animation-duration: var(--motion-base); animation-timing-function: var(--ease-spring); }
 /* The picture of the old screen never takes a click: a quick second click reaches the new one. */
 ::view-transition { pointer-events: none; }
 @keyframes serra-vt-out { to { opacity: 0; } }

@@ -140,6 +140,21 @@ export default async ({ page, out, assert, need, note, shot, go }) => {
     return { count: pills.length, name: pills[0] ? getComputedStyle(pills[0]).viewTransitionName : null, row: pills[0]?.closest('a')?.dataset.route ?? null };
   });
   assert('one selection pill, on the current row, named for the glide', pill.count === 1 && pill.name === 'serra-nav-current' && pill.row === 'jobs-needs-you', JSON.stringify(pill));
+  // Into Settings swaps the sidebar menu: the selection must fade with its menu, so it is unnamed before the old menu
+  // is pictured (the click handler runs transitionTo synchronously), and named again once the swap is over.
+  const swap = await page.evaluate(() => {
+    const pill = () => document.querySelector('[data-serra-sidebar] nav:not([hidden]) [data-nav-pill]');
+    document.querySelector('[data-serra-sidebar] a[aria-keyshortcuts$="+,"]')?.click();
+    return { flag: 'menuswap' in document.documentElement.dataset, name: pill() ? getComputedStyle(pill()).viewTransitionName : null };
+  });
+  await page.waitForTimeout(700);
+  const settled = await page.evaluate(() => {
+    const pill = document.querySelector('[data-serra-sidebar] nav:not([hidden]) [data-nav-pill]');
+    return { flag: 'menuswap' in document.documentElement.dataset, name: pill ? getComputedStyle(pill).viewTransitionName : null, settings: location.hash.startsWith('#/settings') };
+  });
+  assert('entering Settings fades the selection with its menu instead of gliding it across', swap.flag && swap.name === 'none' && !settled.flag && settled.name === 'serra-nav-current' && settled.settings, JSON.stringify({ swap, settled }));
+  await page.locator('[data-serra-sidebar] a[data-settings-back]').click();
+  await page.waitForTimeout(700);
 
   // 6. ⌘K: the palette rises in on a spring and falls away on Escape.
   await clip('command-palette', async () => {

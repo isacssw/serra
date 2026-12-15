@@ -44,13 +44,24 @@ const icons: Record<ToastTone, ReactNode> = {
 const ToastItem = ({ toast, onDismiss }: { toast: ToastEntry; onDismiss: (id: number) => void }) => {
   const tone = toast.tone ?? 'info';
   const duration = toast.duration ?? (tone === 'error' ? 0 : 6000);
+  // A toast under the pointer or holding focus waits (WCAG 2.2.1); leaving starts its time again.
+  const [held, setHeld] = useState({ pointer: false, focus: false });
+  const waiting = held.pointer || held.focus;
   useEffect(() => {
-    if (duration <= 0) return;
+    if (duration <= 0 || waiting) return;
     const timer = setTimeout(() => onDismiss(toast.id), duration);
     return () => clearTimeout(timer);
-  }, [toast.id, duration, onDismiss]);
+  }, [toast.id, duration, onDismiss, waiting]);
   return (
-    <div data-toast-slot data-leaving={toast.leaving || undefined} inert={toast.leaving}>
+    <div
+      data-toast-slot
+      data-leaving={toast.leaving || undefined}
+      inert={toast.leaving}
+      onPointerEnter={() => setHeld((now) => ({ ...now, pointer: true }))}
+      onPointerLeave={() => setHeld((now) => ({ ...now, pointer: false }))}
+      onFocus={() => setHeld((now) => ({ ...now, focus: true }))}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHeld((now) => ({ ...now, focus: false })); }}
+    >
     <div className="pt-2">
     <div data-toast role={tone === 'error' ? 'alert' : 'status'} className={cx('flex items-center gap-3 rounded-xl bg-overlay px-3.5 py-2.5 text-[13px] shadow-overlay')}>
       {icons[tone]}
