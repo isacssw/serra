@@ -414,6 +414,8 @@ html.voice-pill #root {
 .vp-card > .vp-question { flex: none; display: flex; flex-direction: column; }
 /* What is being asked is never squeezed: a long answer above gives way first; a long question scrolls in its own box. */
 .vp-question-text { max-height: 4lh; }
+/* A notice under a question takes room too; the question gives two lines so the answer keeps some. */
+.vp-card:has(> .vp-notice) .vp-question-text { max-height: 2lh; }
 .vp-question > :not(.vp-question-text) { flex: none; }
 /* Where there is more below, the lower edge fades. */
 .vp-caption[data-more="true"], .vp-picker > ul[data-more="true"], .vp-question-text[data-more="true"] {
