@@ -80,17 +80,17 @@ const tinted = (h: number, n: number, light: readonly [number, number], dark: re
     focus: accent,
     ring: [oklch(light[0], light[1], h, 0.28), oklch(dark[0], dark[1], h, 0.34)],
     'focus-field': accent,
-    selected: [oklch(light[0], light[1], h, 0.1), oklch(dark[0], dark[1], h, 0.14)],
+    selected: [oklch(light[0], light[1], h, 0.14), oklch(dark[0], dark[1], h, 0.18)],
     hover: [oklch(0.5, n * 2, h, 0.04), oklch(0.9, n, h, 0.045)],
   };
 };
 
 export const palettes: Readonly<Record<Accent, Palette>> = {
-  graphite: { label: 'Graphite', note: 'Ink on paper. The original.', tokens: graphite },
-  iris: { label: 'Iris', note: 'Cool violet, calm and focused.', tokens: tinted(280, 0.012, [0.53, 0.2], [0.74, 0.13]) },
-  tide: { label: 'Tide', note: 'Clear blue, like the system.', tokens: tinted(248, 0.012, [0.53, 0.17], [0.75, 0.12]) },
-  jade: { label: 'Jade', note: 'Deep green, quiet and natural.', tokens: tinted(172, 0.01, [0.5, 0.09], [0.78, 0.12]) },
-  dune: { label: 'Dune', note: 'Warm sand with a copper accent.', tokens: tinted(58, 0.012, [0.53, 0.13], [0.79, 0.12]) },
+  graphite: { label: 'Graphite', note: 'Ink on paper. Today’s look.', tokens: graphite },
+  iris: { label: 'Iris', note: 'Cool violet, calm.', tokens: tinted(280, 0.012, [0.53, 0.2], [0.74, 0.13]) },
+  tide: { label: 'Tide', note: 'Clear blue, like macOS.', tokens: tinted(248, 0.012, [0.53, 0.17], [0.75, 0.12]) },
+  jade: { label: 'Jade', note: 'Deep teal, quiet and clear.', tokens: tinted(190, 0.01, [0.5, 0.085], [0.79, 0.11]) },
+  dune: { label: 'Dune', note: 'Warm sand, terracotta.', tokens: tinted(42, 0.012, [0.52, 0.12], [0.77, 0.1]) },
 };
 
 const isAccent = (value: unknown): value is Accent => accents.some((accent) => accent === value);

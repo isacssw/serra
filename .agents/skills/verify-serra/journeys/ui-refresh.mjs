@@ -109,6 +109,16 @@ export default async ({ page, out, assert, need, note, shot, go }) => {
   });
   assert('the theme thumb rests under the chosen segment', thumb !== null && thumb.dx <= 1 && thumb.dw <= 1, JSON.stringify(thumb));
   await shot('appearance-iris-dark');
+  // A colour change fades the window as one picture: while it runs, the screen is not a separate layer.
+  const fade = await page.evaluate(async () => {
+    document.querySelector('[data-serra-main] input[data-theme-option="light"]')?.click();
+    await new Promise((r) => requestAnimationFrame(r));
+    const main = document.querySelector('[data-serra-main]');
+    const during = { crossfade: 'crossfade' in document.documentElement.dataset, name: main ? getComputedStyle(main).viewTransitionName : null };
+    await new Promise((r) => setTimeout(r, 600));
+    return { during, after: { crossfade: 'crossfade' in document.documentElement.dataset, name: main ? getComputedStyle(main).viewTransitionName : null } };
+  });
+  assert('a theme change cross-fades the whole window as one layer', fade.during.crossfade && fade.during.name === 'none' && !fade.after.crossfade && fade.after.name === 'serra-main', JSON.stringify(fade));
 
   // 5. Screen changes: a sidebar click runs a view transition; the selection is one gliding pill.
   await page.locator('[data-serra-sidebar] a[data-settings-back]').click();

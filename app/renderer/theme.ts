@@ -16,7 +16,10 @@ const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduc
 /** Runs a change of colours as a view transition of type `theme`, so the whole window cross-fades into it. */
 const crossFade = (change: () => void): void => {
   if (!live || reduced() || !document.startViewTransition) { change(); return; }
-  document.startViewTransition({ update: change, types: ['theme'] });
+  const root = document.documentElement;
+  root.dataset.crossfade = '';
+  const transition = document.startViewTransition({ update: change, types: ['theme'] });
+  void transition.finished.finally(() => { delete root.dataset.crossfade; });
 };
 
 export const themeStore = createThemeStore({

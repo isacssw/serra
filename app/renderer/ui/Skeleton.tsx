@@ -6,11 +6,11 @@ import { cx } from './cx.ts';
 export const SkeletonRows = ({ label, rows = 3, icon = true, className }: { label: string; rows?: number; icon?: boolean; className?: string }) => (
   <div role="status" aria-label={label} className={cx('divide-y divide-line-subtle rounded-xl border border-line bg-panel shadow-card', className)}>
     {Array.from({ length: rows }, (_, index) => (
-      <div key={index} aria-hidden className="flex items-center gap-3 px-4 py-3" style={{ animationDelay: `${index * 80}ms` }}>
-        {icon && <span className="skeleton size-7 shrink-0 rounded-lg" />}
+      <div key={index} aria-hidden className="flex items-center gap-3 px-4 py-3">
+        {icon && <span className="skeleton size-7 shrink-0 rounded-lg" style={{ animationDelay: `${index * 90}ms` }} />}
         <span className="flex flex-1 flex-col gap-1.5">
-          <span className="skeleton h-3" style={{ width: `${[38, 52, 30, 45][index % 4]}%` }} />
-          <span className="skeleton h-2.5" style={{ width: `${[62, 48, 70, 55][index % 4]}%` }} />
+          <span className="skeleton h-3" style={{ width: `${[38, 52, 30, 45][index % 4]}%`, animationDelay: `${index * 90}ms` }} />
+          <span className="skeleton h-2.5" style={{ width: `${[62, 48, 70, 55][index % 4]}%`, animationDelay: `${index * 90 + 45}ms` }} />
         </span>
       </div>
     ))}

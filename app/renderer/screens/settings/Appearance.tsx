@@ -48,7 +48,7 @@ const ThemeControl = () => {
             key={value}
             data-on={checked || undefined}
             className={cx(
-              'relative flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border border-transparent px-2.5 text-[13px] font-medium transition-colors duration-150',
+              'relative flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border border-transparent px-2.5 text-[13px] font-medium transition-colors duration-(--motion-slow)',
               'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-focus',
               checked ? 'text-ink' : 'text-muted hover:text-ink',
             )}
@@ -99,7 +99,7 @@ const AccentPicker = () => {
   const accent = useAccent();
   const { saving, pick } = useSave<Accent>('Accent', (next) => accentStore.set(next));
   return (
-    <div role="radiogroup" aria-labelledby="accent-label" aria-busy={saving || undefined} className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-3">
+    <div role="radiogroup" aria-labelledby="accent-label" aria-busy={saving || undefined} className="grid grid-cols-2 gap-3 @md:grid-cols-3 @xl:grid-cols-5">
       {accents.map((value) => {
         const checked = accent === value;
         return (
@@ -133,7 +133,7 @@ const AccentPicker = () => {
                 size={14}
                 strokeWidth={2.25}
                 aria-hidden
-                className={cx('text-focus transition-[opacity,scale] duration-(--motion-base) ease-spring', checked ? 'scale-100 opacity-100' : 'scale-50 opacity-0')}
+                className={cx('text-focus transition-[opacity,scale] duration-(--motion-base) ease-spring', checked ? 'scale-100 opacity-100' : 'opacity-0 motion-safe:scale-50')}
               />
             </span>
             <span id={`accent-note-${value}`} className="px-1 text-xs leading-4 text-muted">{palettes[value].note}</span>
@@ -151,7 +151,7 @@ export const Appearance = () => (
         <h2 id="theme-label" className="text-[13px] font-medium">Theme</h2>
         <ThemeControl />
       </div>
-      <div className="flex flex-col gap-3 border-t border-line pt-4">
+      <div className="@container flex flex-col gap-3 border-t border-line pt-4">
         <div className="flex items-baseline justify-between gap-4">
           <h2 id="accent-label" className="text-[13px] font-medium">Accent</h2>
           <p className="text-xs text-faint">Each works in light and dark.</p>

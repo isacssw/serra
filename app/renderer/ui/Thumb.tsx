@@ -1,6 +1,6 @@
 // The raised segment of a segmented control as one element that slides to the chosen option on a spring, the way a
 // macOS or iOS segmented control moves, instead of the fill jumping between options.
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { cx } from './cx.ts';
 
 interface Box { left: number; top: number; width: number; height: number }
@@ -12,7 +12,7 @@ interface Box { left: number; top: number; width: number; height: number }
 export const useThumb = <E extends HTMLElement>(key: unknown, className: string): { ref: RefObject<E | null>; thumb: ReactNode } => {
   const ref = useRef<E>(null);
   const [box, setBox] = useState<Box | null>(null);
-  const placed = useRef(false);
+  const [placed, setPlaced] = useState(false);
   useLayoutEffect(() => {
     const container = ref.current;
     if (!container) return;
@@ -25,7 +25,12 @@ export const useThumb = <E extends HTMLElement>(key: unknown, className: string)
     observer.observe(container);
     return () => observer.disconnect();
   }, [key]);
-  useLayoutEffect(() => { if (box) requestAnimationFrame(() => { placed.current = true; }); }, [box]);
+  // Placed once without motion; from the next frame on, moves slide.
+  useEffect(() => {
+    if (!box || placed) return undefined;
+    const frame = requestAnimationFrame(() => setPlaced(true));
+    return () => cancelAnimationFrame(frame);
+  }, [box, placed]);
   const thumb = box && (
     <span
       aria-hidden
@@ -33,7 +38,7 @@ export const useThumb = <E extends HTMLElement>(key: unknown, className: string)
       style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
       className={cx(
         'pointer-events-none absolute',
-        placed.current && 'transition-[left,width] duration-(--motion-spring) ease-spring',
+        placed && 'transition-[left,width] duration-(--motion-slow) ease-spring',
         className,
       )}
     />

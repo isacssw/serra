@@ -70,14 +70,24 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
   const nextId = useRef(1);
   const [stack, setStack] = useState<HTMLElement | null>(null);
   // A dismissed toast first leaves (slides aside, the stack closes over it), then goes from the list.
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => () => { for (const timer of timers.current) clearTimeout(timer); }, []);
   const dismiss = useCallback((id: number) => {
     setToasts((list) => list.map((toast) => (toast.id === id ? { ...toast, leaving: true } : toast)));
-    setTimeout(() => setToasts((list) => list.filter((toast) => toast.id !== id)), LEAVE_MS);
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      setToasts((list) => list.filter((toast) => toast.id !== id));
+    }, LEAVE_MS);
+    timers.current.add(timer);
   }, []);
   const show = useCallback((toast: ToastOptions) => {
     const id = nextId.current++;
-    // Keep the newest few; older ones would only pile up.
-    setToasts((list) => [...list.filter((entry) => !entry.leaving).slice(-3), { ...toast, id }]);
+    // Keep the newest few; one already leaving finishes its exit.
+    setToasts((list) => {
+      const staying = list.filter((entry) => !entry.leaving);
+      const dropped = new Set(staying.slice(0, -3).map((entry) => entry.id));
+      return [...list.filter((entry) => !dropped.has(entry.id)), { ...toast, id }];
+    });
   }, []);
   return (
     <ToastContext.Provider value={show}>

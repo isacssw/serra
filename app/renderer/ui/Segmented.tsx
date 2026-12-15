@@ -68,7 +68,7 @@ export const Segmented = <V extends string>({
             disabled={disabled}
             onClick={() => { if (!on) onChange(option.value); }}
             className={cx(
-              'relative inline-flex items-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors duration-150',
+              'relative inline-flex items-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors duration-(--motion-slow)',
               'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus disabled:cursor-not-allowed',
               size === 'sm' ? 'h-[22px] px-2 text-xs' : 'h-[26px] px-2.5 text-[13px]',
               on ? 'text-ink' : 'text-muted enabled:hover:text-ink',
