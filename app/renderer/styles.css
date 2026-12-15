@@ -23,6 +23,8 @@
   /* A segmented control's groove: grey on a white card, set in below the card in dark mode, so the chosen segment (an
      overlay fill) reads as raised in both themes. */
   --color-track: light-dark(#f1f1f3, #0a0a0c);
+  /* The chosen segment raised out of a track (Segmented, Theme), and a switch's knob. */
+  --color-thumb: light-dark(#ffffff, #2a2a31);
   /* A field's fill: set into the surface in dark mode (darker than a card), white with a lift in light mode. */
   --color-field: light-dark(#ffffff, #0a0a0c);
   /* Borders and interaction states. Hairlines stay quiet; a control's edge meets 3:1 on every surface (WCAG 1.4.11). */
@@ -38,7 +40,11 @@
   --color-faint: light-dark(#64646d, #8b8b95);
   /* The primary action, selection and focus: ink, not a hue. The ring is the soft halo around a focused field. */
   --color-accent: light-dark(#111113, #e4e4e7);
+  --color-accent-hover: light-dark(#111113e0, #e4e4e7e0);
+  --color-accent-press: light-dark(#111113cc, #e4e4e7cc);
   --color-accent-ink: light-dark(#ffffff, #09090b);
+  /* Charts and meters. A palette lifts it in dark mode (accent.logic.ts); Graphite's is the accent. */
+  --color-data: light-dark(#111113, #e4e4e7);
   --color-focus: light-dark(#111113, #ececef);
   --color-ring: light-dark(#1111132e, #ececef38);
   /* A focused field's edge: a mid-tone a step past the resting edge, so the halo carries the state, not a hard rule. */
@@ -49,7 +55,7 @@
   --color-down: light-dark(#b91c1c, #f87171);
   /* Text on a solid up, warn or down fill (the danger button, a warn badge). */
   /* What dims the window behind a dialog or the palette: light enough to keep a white window from turning grey. */
-  --color-scrim: light-dark(#09090b1f, #000000b8);
+  --color-scrim: light-dark(#09090b1f, #00000080);
   --color-status-ink: light-dark(#ffffff, #09090b);
   /* A profile avatar's letters (and a taken colour's strike): every avatar colour is deep in both themes. */
   --color-avatar-ink: light-dark(#ffffff, #ffffff);
@@ -60,11 +66,38 @@
   /* A hero composer (New task): lifted off the page, with a hairline highlight on its top edge in dark mode. */
   --shadow-composer: inset 0 1px 0 light-dark(#ffffff00, #ffffff0a), 0 1px 2px light-dark(#0000000a, #00000066), 0 12px 32px -20px light-dark(#0000001f, #000000cc);
   --shadow-overlay: 0 0 0 1px light-dark(#0000001a, #ffffff24), inset 0 1px 0 light-dark(#ffffff00, #ffffff0d), 0 16px 48px -8px light-dark(#00000038, #000000cc), 0 4px 12px light-dark(#0000001a, #00000080);
+  /*
+   * Motion. Entrances ease out (fast start, long settle), exits ease in and take about 70% of the time, so what leaves
+   * never holds up what comes. Springs are CSS linear() samples of a damped spring (stiffness 380, damping 30: about
+   * 400 ms with 2% overshoot), for things that move into place: dialogs, toasts, a sliding thumb, the sidebar's
+   * selection. Tailwind reads --ease-* as `ease-*` utilities and the defaults below for every `transition-*`.
+   */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: linear(0, 0.059, 0.172, 0.31, 0.45, 0.58, 0.693, 0.787, 0.861, 0.917, 0.957, 0.985, 1.003, 1.013, 1.018, 1.02, 1.019, 1.017, 1.015, 1.012, 1.009, 1.007, 1.005, 1.003, 1);
+  --default-transition-duration: 140ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-:root { color-scheme: light dark; }
+:root {
+  color-scheme: light dark;
+  /* Durations: a press, a hover or colour change, an entrance, a larger move, a spring's settle. */
+  --motion-instant: 90ms;
+  --motion-fast: 140ms;
+  --motion-base: 200ms;
+  --motion-slow: 280ms;
+  --motion-spring: 400ms;
+  /* How far things travel and shrink. Reduced motion sets both to nothing, so only fades remain. */
+  --motion-rise: 6px;
+  --motion-press: 0.97;
+  --motion-pop: 0.96;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-rise: 0px; --motion-press: 1; --motion-pop: 1; }
+}
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
@@ -95,23 +128,159 @@ body {
 /* A heading focused by a shortcut (⌘,) marks where focus went without a ring: it isn't a control. */
 [data-serra-main] h1[tabindex="-1"]:focus { outline: none; }
 
-::selection { background: light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.2)); }
+::selection { background: color-mix(in oklab, var(--color-accent) 24%, transparent); }
 
-/* Overlays fade in; nothing moves for people who asked for less motion (spinners stop too). */
-@keyframes serra-pop { from { opacity: 0; transform: scale(0.98); } }
-@keyframes serra-fade { from { opacity: 0; } }
-@keyframes serra-rise { from { opacity: 0; transform: translateY(6px); } }
-dialog[open] { animation: serra-pop 140ms ease-out; }
-dialog[open]::backdrop { animation: serra-fade 140ms ease-out; }
-[data-toast] { animation: serra-rise 160ms ease-out; }
-/* A side sheet (Jobs › Chat) slides in from its edge. */
-@keyframes serra-slide { from { opacity: 0; transform: translateX(24px); } }
-dialog[data-sheet][open] { animation: serra-slide 180ms ease-out; }
+/* Every control shows where focus is, even one without its own ring; components draw their own on top. */
+@layer base {
+  :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+  :where(h1, h2, h3, [role="dialog"], dialog, main, [data-serra-main])[tabindex="-1"]:focus-visible { outline: none; }
+  h1 { letter-spacing: -0.012em; }
+  /* Counts line up as they change. */
+  [data-serra-main] :where(td, [aria-label$=" left"], .tabular-nums) { font-variant-numeric: tabular-nums; }
+}
+
+/* A control that answers a press: it gives a little under the pointer, at once, and springs back. */
+@utility press {
+  transition-property: color, background-color, border-color, box-shadow, scale, opacity;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--ease-out);
+  &:active:not(:disabled, [aria-disabled="true"]) { scale: var(--motion-press); transition-duration: var(--motion-instant); }
+}
+
+/* A placeholder for content on its way: a soft band of light passes over it. */
+@utility skeleton {
+  --skeleton-base: color-mix(in oklab, var(--color-ink) 7%, transparent);
+  --skeleton-shine: color-mix(in oklab, var(--color-ink) 13%, transparent);
+  background: linear-gradient(90deg, var(--skeleton-base) 0%, var(--skeleton-shine) 50%, var(--skeleton-base) 100%) 0 0 / 200% 100%;
+  border-radius: 6px;
+  animation: serra-shimmer 1.4s var(--ease-in-out) infinite;
+}
+@keyframes serra-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/*
+ * Overlays. A dialog rises into place on a spring and falls away faster than it came; its backdrop fades. Both ways
+ * run on transitions with @starting-style, so closing animates too (display and overlay stay until the fade ends). A
+ * side sheet (Jobs › Chat) slides from its edge. Popovers (menus, the select list) drop in.
+ */
+@keyframes serra-pop { from { opacity: 0; scale: var(--motion-pop); } }
+@keyframes serra-rise { from { opacity: 0; translate: 0 var(--motion-rise); } }
+/* A closing dialog fades out but no longer takes clicks. */
+dialog:not([open]) { pointer-events: none; }
+dialog {
+  opacity: 0;
+  /* Half the pop of a menu: a dialog carries text, and a smaller grow reads as settling rather than zooming. */
+  scale: calc(1 - (1 - var(--motion-pop)) / 2);
+  translate: 0 var(--motion-rise);
+  transition:
+    opacity var(--motion-fast) var(--ease-in),
+    scale var(--motion-fast) var(--ease-in),
+    translate var(--motion-fast) var(--ease-in),
+    overlay var(--motion-fast) allow-discrete,
+    display var(--motion-fast) allow-discrete;
+}
+dialog[open] {
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--motion-base) var(--ease-out),
+    scale var(--motion-slow) var(--ease-spring),
+    translate var(--motion-slow) var(--ease-spring),
+    overlay var(--motion-base) allow-discrete,
+    display var(--motion-base) allow-discrete;
+}
+@starting-style { dialog[open] { opacity: 0; scale: var(--motion-pop); translate: 0 var(--motion-rise); } }
+dialog[data-sheet] { scale: 1; }
+dialog[data-sheet]:not([open]) { translate: calc(var(--motion-rise) * 4) 0; }
+@starting-style { dialog[data-sheet][open] { opacity: 0; scale: 1; translate: calc(var(--motion-rise) * 4) 0; } }
+dialog::backdrop {
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-in), overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete;
+}
+dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-base); transition-timing-function: var(--ease-out); }
+@starting-style { dialog[open]::backdrop { opacity: 0; } }
+[popover] {
+  opacity: 0;
+  scale: var(--motion-pop);
+  transition: opacity var(--motion-instant) var(--ease-in), scale var(--motion-instant) var(--ease-in), overlay var(--motion-instant) allow-discrete, display var(--motion-instant) allow-discrete;
+}
+[popover]:popover-open {
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+  transition: opacity var(--motion-fast) var(--ease-out), scale var(--motion-base) var(--ease-out), translate var(--motion-base) var(--ease-out), overlay var(--motion-base) allow-discrete, display var(--motion-base) allow-discrete;
+}
+@starting-style { [popover]:popover-open { opacity: 0; scale: var(--motion-pop); translate: 0 calc(var(--motion-rise) * -0.5); } }
+
+/* A toast springs up from the corner; one leaving slides aside and the stack closes over it (Toast.tsx). */
+[data-toast] { animation: serra-toast-in var(--motion-spring) var(--ease-spring) both; }
+@keyframes serra-toast-in { from { opacity: 0; translate: 0 calc(var(--motion-rise) * 2); scale: var(--motion-pop); } }
+[data-toast-slot] {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--motion-base) var(--ease-in-out), opacity var(--motion-fast) var(--ease-in), translate var(--motion-fast) var(--ease-in);
+  &[data-leaving] { grid-template-rows: 0fr; opacity: 0; translate: calc(var(--motion-rise) * 3) 0; }
+  & > * { min-height: 0; }
+  &[data-leaving] > * { overflow: hidden; }
+}
+
+/* A disclosure opens to its height instead of jumping. */
+:root { interpolate-size: allow-keywords; }
+details::details-content {
+  block-size: 0;
+  overflow-y: clip;
+  transition: block-size var(--motion-base) var(--ease-out), content-visibility var(--motion-base) allow-discrete;
+}
+details[open]::details-content { block-size: auto; }
+
+/*
+ * Screen changes are view transitions (shell/screen-transition.ts): the old screen fades out quickly, the new one
+ * rises in, and the sidebar's selection glides to its new row on a spring. A theme or accent change (type `theme`)
+ * cross-fades the whole window instead.
+ */
+[data-serra-main] { view-transition-name: serra-main; }
+[data-serra-sidebar] nav:not([hidden]) { view-transition-name: serra-nav; }
+[data-serra-sidebar] nav:not([hidden]) [data-nav-pill] { view-transition-name: serra-nav-current; }
+::view-transition-group(root) { animation-duration: var(--motion-fast); }
+/* Out, then in: the new screen starts as the old one is nearly gone, so two titles never read at once and the area is
+   never blank. */
+::view-transition-old(serra-main) { animation: serra-vt-out var(--motion-instant) var(--ease-out) both; }
+::view-transition-new(serra-main) { animation: serra-vt-in var(--motion-base) var(--ease-out) calc(var(--motion-instant) * 0.55) both; }
+::view-transition-group(serra-main) { animation: none; }
+/* The menu itself only changes when Settings opens or closes: then it swaps the way the main area does, and the
+   selection fades with its menu instead of gliding between the two. */
+::view-transition-group(serra-nav), ::view-transition-old(serra-nav), ::view-transition-new(serra-nav) { animation: none; }
+html:active-view-transition-type(menu) {
+  &::view-transition-old(serra-nav) { animation: serra-vt-out var(--motion-instant) var(--ease-out) both; }
+  &::view-transition-new(serra-nav) { animation: serra-vt-in var(--motion-base) var(--ease-out) calc(var(--motion-instant) * 0.55) both; }
+}
+[data-menuswap] [data-nav-pill] { view-transition-name: none !important; }
+::view-transition-group(serra-nav-current) { animation-duration: var(--motion-base); animation-timing-function: var(--ease-spring); }
+/* The picture of the old screen never takes a click: a quick second click reaches the new one. */
+::view-transition { pointer-events: none; }
+@keyframes serra-vt-out { to { opacity: 0; } }
+@keyframes serra-vt-in { from { opacity: 0; translate: 0 var(--motion-rise); } }
+html:active-view-transition-type(theme) {
+  &::view-transition-old(root), &::view-transition-new(root) { animation-duration: var(--motion-base); animation-timing-function: var(--ease-out); }
+}
+/* A colour change fades the window as one picture: the named parts join the root while it runs (theme.ts sets this). */
+[data-crossfade] :is([data-serra-main], [data-serra-sidebar] nav, [data-nav-pill]) { view-transition-name: none !important; }
+
+/*
+ * Reduced motion (Apple's Reduce Motion): nothing travels, grows or slides; fades stay, short, so state changes still
+ * read. The --motion-rise/press/pop tokens are zero above, which turns every entrance into a fade; keyframe loops
+ * (spinners, the skeleton's shimmer) stop; size and position transitions are off. Screen changes don't animate.
+ */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after, *::backdrop {
-    animation-duration: 0.01ms !important;
+  *, *::before, *::after {
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  .animate-spin, .animate-pulse, .skeleton { animation: none !important; }
+  /* Only colour and opacity may change over time: no slide, grow, spin or resize. */
+  *, *::before, *::after, *::backdrop, ::details-content {
+    transition-property: opacity, color, background-color, border-color, outline-color, box-shadow, fill, stroke, display, overlay !important;
+    transition-behavior: allow-discrete !important;
+  }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

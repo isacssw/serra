@@ -1,3 +1,4 @@
+import type { JobLimitRecovery } from './agent/limit.ts';
 import type { StaleCopy } from './chat/mirrors.ts';
 import type { Phase } from './lifecycle.ts';
 
@@ -10,6 +11,16 @@ export interface T3Thread {
   activeRunId: string | null;
   /** Questions, approvals or secret prompts the run is waiting on in T3's UI. Absent in older T3 versions. */
   pendingRequestCount?: number;
+  /** Failure reason reported by the backend for a failed turn. */
+  error?: string;
+  /** Normalized failure category when a backend detects a usage or rate limit. */
+  errorKind?: 'rate_limit';
+  /** ISO timestamp when the limit resets, if reported. */
+  resetAt?: string;
+  /** Structured T3 error metadata when present in newer T3 builds. */
+  lastError?: string | null;
+  lastErrorClass?: string | null;
+  usageLimitResetAt?: string | null;
 }
 
 export interface T3Message {
@@ -21,6 +32,8 @@ export interface T3Message {
 export interface T3ThreadDetail {
   thread: T3Thread;
   messages: T3Message[];
+  /** Top-level latest run error returned by `t3 thread show --json`. */
+  error?: string | null;
 }
 
 /** One chat thread the bot owns, keyed `${channel}:${threadTs}` in state.json (`jobKey`). */
@@ -107,6 +120,8 @@ export interface Job {
   branch?: string;
   /** The start of what was asked, so Overview can show which requests each knowledge page answered. */
   request?: string;
+  /** Active or attempted usage-limit recovery state for this job. */
+  limitRecovery?: JobLimitRecovery;
 }
 
 export interface StartThreadInput {

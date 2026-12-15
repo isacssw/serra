@@ -906,4 +906,10 @@ test('a following Orca job says once when Orca is down, again after it returns, 
   await bot.poll();
   const setCall = fake.calls.find((call) => call.args[0] === 'worktree' && call.args[1] === 'set');
   assert.equal(setCall, undefined, 'posting a turn must not mark the Orca worktree completed while the thread may continue');
+
+  // Once settled to idle, background follow-up checks must not ping the thread if Orca is closed.
+  await clock.advance(2 * 60_000);
+  down = true;
+  await bot.poll();
+  assert.equal(notices(), 2, 'an idle job stays quiet when Orca is down');
 });

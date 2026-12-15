@@ -2,9 +2,10 @@
 // filter and worktree cleanup behind a dry run. It reads the profile's files through the bridge, so it works with the
 // daemon stopped, and reloads on every daemon event. No conversation view: that is read in T3.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useSettleWhenReady } from '../shell/screen-transition.ts';
 import { useNavigate } from 'react-router';
 import {
-  BrushCleaning, CheckCheck, CircleCheck, CirclePause, GitPullRequest, Hash, Layers, LoaderCircle, MessageSquareText, ListChecks, Play,
+  BrushCleaning, CheckCheck, CircleCheck, CirclePause, Clock, GitPullRequest, Hash, Layers, LoaderCircle, MessageSquareText, ListChecks, Play,
   Plus, RefreshCw,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router';
@@ -17,7 +18,7 @@ import { othersNeedingYou, profileRows, showsSwitcher } from '../profiles.logic.
 import { resumePath } from '../setup/setup.logic.ts';
 import { useSetup } from '../setup/SetupState.tsx';
 import { useFirstTry } from '../setup/ChatStep.tsx';
-import { Avatar, Badge, BrandMark, Button, Dialog, EmptyState, Page, Select, cx, useToast } from '../ui/index.ts';
+import { Avatar, Badge, BrandMark, Button, Dialog, EmptyState, Page, Select, cx, useToast, SkeletonRows } from '../ui/index.ts';
 import { registerActions } from '../commands/registry.ts';
 import { RunChat, type ChatRun } from './chat/RunChat.tsx';
 import {
@@ -45,6 +46,7 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 /** The job list, reloaded on daemon events, status changes and window focus. Keeps showing the last list on a failed reload. */
 const useJobs = (statusState: string | undefined): { load: Load; reload: () => void } => {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
+  useSettleWhenReady(load.state !== 'loading');
   const live = useRef(true);
   const reload = useCallback(() => {
     const bridge = serra();
@@ -75,6 +77,7 @@ const ROW_ICONS: Record<RowIcon, ReactNode> = {
   failed: <span className="size-2 rounded-full bg-down" />,
   // A frozen spinner reads as broken, so Reduce Motion shows a steady dot instead.
   running: <><LoaderCircle size={14} strokeWidth={2} className="animate-spin text-ink motion-reduce:hidden" /><span className="hidden size-2 rounded-full bg-up ring-3 ring-up/25 motion-reduce:block" /></>,
+  retrying: <Clock size={14} strokeWidth={1.75} className="text-warn" />,
   paused: <CirclePause size={14} strokeWidth={1.75} className="text-muted" />,
   done: <CircleCheck size={14} strokeWidth={1.75} className="text-up" />,
 };
@@ -117,7 +120,7 @@ const JobRowView = ({ job, icon, now, kinds, onError, onChat, focused = false }:
           {note && (
             <>
               <span aria-hidden>·</span>
-              <span className={cx('min-w-0 truncate', icon === 'failed' ? 'text-down' : 'text-muted')} title={note}>{note}</span>
+              <span className={cx('min-w-0 truncate', icon === 'failed' ? 'text-down' : icon === 'retrying' ? 'text-warn' : 'text-muted')} title={note}>{note}</span>
             </>
           )}
           {age && (
@@ -426,7 +429,7 @@ export const Jobs = ({ group }: { group: JobGroup }) => {
           </p>
         )}
         <OthersNeedYou />
-        {load.state === 'loading' && <p className="flex items-center gap-2 text-sm text-muted"><LoaderCircle size={14} className="animate-spin" /> Loading jobs…</p>}
+        {load.state === 'loading' && <SkeletonRows label="Loading jobs" rows={3} />}
         {load.state === 'error' && (
           <div role="alert" className="flex items-center justify-between gap-4 rounded-lg border border-down/40 px-3 py-2 text-sm text-down">
             <span>{load.message}</span>
@@ -466,7 +469,7 @@ export const Jobs = ({ group }: { group: JobGroup }) => {
                       className={EMPTY_CLASS}
                       icon={<ListChecks size={18} strokeWidth={1.75} />}
                       title="Finish setup to get requests"
-                      action={<Button size="sm" onClick={() => void navigate(resumePath(setup.progress))}>Continue setup</Button>}
+                      action={<Button size="sm" variant="primary" onClick={() => void navigate(resumePath(setup.progress))}>Continue setup</Button>}
                     />
                   )
                   : (

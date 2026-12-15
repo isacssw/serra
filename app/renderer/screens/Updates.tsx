@@ -74,7 +74,7 @@ const Progress = ({ percent }: { percent: number | null }) => (
     {...(percent === null ? {} : { 'aria-valuenow': percent })}
     className="h-1.5 w-full overflow-hidden rounded-full bg-raised"
   >
-    <div className={cx('h-full rounded-full bg-ink transition-[width] duration-300', percent === null && 'w-1/3 animate-pulse')} style={percent === null ? undefined : { width: `${percent}%` }} />
+    <div className={cx('h-full rounded-full bg-data transition-[width] duration-300', percent === null && 'w-1/3 animate-pulse')} style={percent === null ? undefined : { width: `${percent}%` }} />
   </div>
 );
 

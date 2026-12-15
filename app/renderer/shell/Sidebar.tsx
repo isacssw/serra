@@ -3,10 +3,7 @@
 // Settings' own grouped sub-menu with a way back. Same colour as the content, set apart by one hairline (styles.css).
 import { useEffect, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router';
-import {
-  Gauge, Activity, AudioLines, Bell, BookOpen, Box, ChevronLeft, Cpu, Download, FileText, Inbox, KeyRound, Layers, ScrollText, Search,
-  Plus, Server, Settings, SquarePen, SquareTerminal, SunMoon, UserRound, UserRoundPlus, Users, Waypoints, type LucideProps,
-} from 'lucide-react';
+import { Gauge, Activity, AudioLines, Bell, BookOpen, Box, ChevronLeft, Cpu, Download, FileText, Inbox, KeyRound, Layers, ScrollText, Search, Plus, Server, Settings, SquarePen, SquareTerminal, SunMoon, UserRound, UserRoundPlus, Users, Waypoints, type LucideProps, Mic } from 'lucide-react';
 import type { BotStatus } from '../../../src/contracts.ts';
 import { badgeText, type BadgeCounts } from '../badges.logic.ts';
 import { defaultPath, inSettings, routeForPath, routes, sections, settingsGroups, type BadgeKey, type Route, type RouteId } from '../routes.ts';
@@ -45,6 +42,7 @@ export const routeIcons: Partial<Record<RouteId, ComponentType<LucideProps>>> = 
   diagnostics: SquareTerminal,
   'settings-profiles': UserRoundPlus,
   'settings-appearance': SunMoon,
+  'settings-voice': Mic,
   'settings-servers': Server,
 };
 
@@ -58,12 +56,15 @@ const countLabels: Record<BadgeKey, (n: string) => string> = {
 };
 
 const itemClass = (active: boolean): string => cx(
-  'group flex h-7 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors duration-150',
+  'group relative isolate flex h-7 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors duration-150',
   'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-  active ? 'bg-selected font-medium text-ink' : 'text-muted hover:bg-hover hover:text-ink',
+  active ? 'font-medium text-ink' : 'text-muted hover:bg-hover hover:text-ink',
 );
 
-const iconClass = 'shrink-0 text-faint group-hover:text-ink group-aria-[current=page]:text-ink';
+const iconClass = 'shrink-0 text-faint transition-colors group-hover:text-ink group-aria-[current=page]:text-accent';
+
+/** The current row's fill, its own element so a screen change can glide it to the next row (styles.css). */
+const Pill = () => <span aria-hidden data-nav-pill className="absolute inset-0 -z-10 rounded-md bg-selected" />;
 
 /** A group of sidebar items under a small heading. */
 const Group = ({ id, heading, kbd, children }: { id: string; heading: string | null; kbd?: string; children: ReactNode }) => (
@@ -148,9 +149,9 @@ const ScreenLink = ({ route, counts, current, updateBadge }: { route: Route; cou
   );
   // Jobs stands for all its tabs, so it is current on any of them, which NavLink can't express.
   if (current !== undefined) {
-    return <Link to={route.path} data-route={route.id} className={itemClass(current)} aria-current={current ? 'page' : undefined}>{inner}</Link>;
+    return <Link to={route.path} data-route={route.id} className={itemClass(current)} aria-current={current ? 'page' : undefined}>{current && <Pill />}{inner}</Link>;
   }
-  return <NavLink to={route.path} data-route={route.id} className={({ isActive }) => itemClass(isActive)}>{inner}</NavLink>;
+  return <NavLink to={route.path} data-route={route.id} className={({ isActive }) => itemClass(isActive)}>{({ isActive }) => <>{isActive && <Pill />}{inner}</>}</NavLink>;
 };
 
 const inNav = (route: Route): boolean => !('nav' in route && route.nav === false);
@@ -192,7 +193,7 @@ export const Sidebar = ({ status, counts }: { status: BotStatus | null; counts: 
     <aside data-serra-sidebar className="flex w-60 shrink-0 flex-col border-r border-line bg-sidebar">
       <TitleRow status={status} />
       {/* Both menus stay in the page, one hidden, so every screen keeps its link (the smoke run walks them all). */}
-      <nav aria-label="Screens" hidden={settingsOpen} onKeyDown={onNavKey} className="flex min-h-0 flex-1 flex-col animate-[serra-fade_140ms_ease-out]">
+      <nav aria-label="Screens" hidden={settingsOpen} onKeyDown={onNavKey} className="flex min-h-0 flex-1 flex-col">
         {/* New task and Search stay in view; only the screens below scroll in a short window. */}
         <div className="flex shrink-0 flex-col gap-0.5 px-2 pt-1.5 pb-2">
           <SetupRow />
@@ -202,9 +203,14 @@ export const Sidebar = ({ status, counts }: { status: BotStatus | null; counts: 
             aria-keyshortcuts={`${ariaMod}+N`}
             className={({ isActive }) => cx(itemClass(isActive), 'font-medium text-ink')}
           >
-            <SquarePen size={15} strokeWidth={1.75} aria-hidden className="shrink-0 text-ink" />
-            <span className="flex-1">New task</span>
-            <kbd className="font-sans text-[11px] font-normal text-faint" aria-hidden>{mod}N</kbd>
+            {({ isActive }) => (
+              <>
+                {isActive && <Pill />}
+                <SquarePen size={15} strokeWidth={1.75} aria-hidden className="shrink-0 text-ink" />
+                <span className="flex-1">New task</span>
+                <kbd className="font-sans text-[11px] font-normal text-faint" aria-hidden>{mod}N</kbd>
+              </>
+            )}
           </NavLink>
           <button
             type="button"
@@ -241,7 +247,7 @@ export const Sidebar = ({ status, counts }: { status: BotStatus | null; counts: 
           </Link>
         </div>
       </nav>
-      <nav aria-label="Settings" hidden={!settingsOpen} onKeyDown={onNavKey} className="flex min-h-0 flex-1 flex-col animate-[serra-fade_140ms_ease-out]">
+      <nav aria-label="Settings" hidden={!settingsOpen} onKeyDown={onNavKey} className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 flex-col gap-0.5 px-2 pt-1.5 pb-1">
           <Link to={last.main} data-nav data-settings-back aria-keyshortcuts="Escape" className={itemClass(false)}>
             <ChevronLeft size={15} strokeWidth={1.75} aria-hidden className={iconClass} />

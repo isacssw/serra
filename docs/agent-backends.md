@@ -105,7 +105,18 @@ Never wider than T3 gives the same kind of run:
 
 Serra talks to the agent over stdio and opens no server.
 
+## Usage-limit recovery
+
+When a job's turn fails because the agent hit a usage or rate limit (detected across T3, ACP and Orca), Serra follows **Settings › Worker › Usage limit** (stored under `usageLimit` in `agent-backend.json`; older releases ignore the key):
+
+- **Ask in chat (default):** posts an owner-only card in the thread offering fallback retry (when a fallback is configured, or T3's `fallbackModelSelection` is set), wait until reset, or leaving the job in **Needs you**.
+- **Retry once on a fallback model:** switches the job to the configured backup provider/model and continues once. On T3, `t3 thread configure` switches the existing thread in place so uncommitted worktree edits and context stay intact; on ACP and Orca, the fallback continues from the job's branch and inspects `git status` / `git diff` first.
+- **Wait and retry on reset:** parses a reset time from the error when available (or defaults to 15 minutes), persists the schedule in `state.json` across restarts, and retries once automatically. Sending a new follow-up cancels the wait.
+- **Leave in Needs you:** posts a short notice in chat and leaves the job under **Needs you** (`Failed`).
+
+Each turn retries at most once: if the fallback or scheduled retry also fails, the job moves to **Needs you** and pings the owner. A job waiting on an open question or approval is never retried automatically.
+
 ## Files
 
-- `agent-backend.json`: the backend you picked (`t3`, `acp`, or `orca`), the model per agent, `orca` settings, and agents you added.
+- `agent-backend.json`: the backend you picked (`t3`, `acp`, or `orca`), the model per agent, `orca` settings, `usageLimit` recovery policy, and agents you added.
 - `agent-runs/<session>.json`: each ACP run's transcript, and what a restart needs to carry it on.

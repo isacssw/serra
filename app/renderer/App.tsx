@@ -24,6 +24,7 @@ import { Proposals } from './screens/Proposals.tsx';
 import { Secrets } from './screens/Secrets.tsx';
 import { Alerts } from './screens/settings/Alerts.tsx';
 import { Appearance } from './screens/settings/Appearance.tsx';
+import { Voice } from './screens/settings/Voice.tsx';
 import { AppMenuOffer } from './screens/settings/AppMenu.tsx';
 import { CommandLine } from './screens/settings/CommandLine.tsx';
 import { BotSlack } from './screens/settings/BotSlack.tsx';
@@ -44,6 +45,7 @@ import { MoveDialog } from './shell/MoveDialog.tsx';
 import { useBadgeCounts, useBotStatus } from './shell/live.ts';
 import { FollowNavigation } from './shell/navigate.ts';
 import { focusScreen, Shortcuts } from './shell/Shortcuts.tsx';
+import { ScreenTransitions } from './shell/screen-transition.ts';
 import { Sidebar } from './shell/Sidebar.tsx';
 import { StarPrompt } from './shell/StarPrompt.tsx';
 import { UpdatePrompt } from './shell/UpdatePrompt.tsx';
@@ -75,6 +77,7 @@ const screens: Record<RouteId, ReactElement> = {
   'settings-profiles': <Profiles />,
   'settings-servers': <Servers />,
   'settings-appearance': <Appearance />,
+  'settings-voice': <Voice />,
   'settings-command-line': <CommandLine />,
 };
 
@@ -135,6 +138,7 @@ const Shell = () => {
       <AddSheet />
       <MoveDialog />
       <ScrollToTop />
+      <ScreenTransitions />
       <StarPrompt status={status} jobs={currentJobs} />
       <UpdatePrompt />
       <AppMenuOffer />

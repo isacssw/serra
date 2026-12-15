@@ -5,8 +5,8 @@ import type { Profile } from '../../../../src/contracts.ts';
 import type { OrcaRuntimeStatus } from '../../../../src/api.ts';
 import type { T3Providers } from '../../../../src/t3-providers.ts';
 import { serra } from '../../bridge.ts';
-import { Input, Select } from '../../ui/index.ts';
-import { agentMark, orcaEffortOptions, orcaModelDescription, orcaModelOptions } from './agent-backend.logic.ts';
+import { cx, Input, Select } from '../../ui/index.ts';
+import { agentMark, orcaEffortOptions, orcaModelDescription, orcaModelOptions, USAGE_LIMIT_OPTIONS } from './agent-backend.logic.ts';
 import { AddAgentCard, AgentGlyph, AgentPicker, ConfigFileButton, useAgentBackend, type AgentBackend } from './AgentBackend.tsx';
 import { ConnectEveCard, EveStatus } from './EveAgent.tsx';
 import { EVE_CLOUD_ID } from '../../setup/eve.logic.ts';
@@ -67,9 +67,8 @@ const orcaAgentOptions = (agents: OrcaRuntimeStatus['agents'], current: string) 
 };
 
 /** Provider and model: T3's when T3 runs jobs, Orca's inner agent/model/effort when Orca runs jobs, else the ACP agent's model. */
-const ModelSection = ({ backend, profile, state }: { backend: AgentBackend; profile: Profile; state: SettingsState }) => {
+const ModelSection = ({ backend, profile, state, providers }: { backend: AgentBackend; profile: Profile; state: SettingsState; providers: T3Providers | null | undefined }) => {
   const editor = useSectionForm(workerForm, profile, state);
-  const providers = useT3Providers();
   const isOrca = backend.draft.choice === 'orca';
   const isAcp = backend.draft.choice.startsWith('acp:');
   const isT3 = backend.draft.choice === 't3';
@@ -215,9 +214,195 @@ const BranchSection = ({ profile, state }: { profile: Profile; state: SettingsSt
   );
 };
 
+/** How Serra recovers when the worker hits a usage or rate limit. */
+const UsageLimitSection = ({ backend, providers }: { backend: AgentBackend; providers: T3Providers | null | undefined }) => {
+  const { draft } = backend;
+  const activeIsT3 = draft.choice === 't3';
+  const activeIsOrca = draft.choice === 'orca';
+  const activeAcpId = draft.choice.startsWith('acp:') ? draft.choice.slice(4) : null;
+  const orcaAgents = backend.orcaStatus?.agents ?? [];
+  const acpChoices = (backend.view?.agents ?? []).filter((agent) => agent.installed && agent.id !== activeAcpId);
+  const fallbackProviders = providers
+    ? providers.providers
+      .filter((provider) => provider.enabled || provider.instanceId === draft.fallbackProvider)
+      .map((provider) => ({
+        value: provider.instanceId,
+        label: provider.label,
+        icon: <AgentGlyph mark={agentMark(provider.driver)} size={14} />,
+      }))
+    : [];
+  const acpFallbackOptions = [
+    { value: '', label: 'Pick a fallback agent' },
+    ...acpChoices.map((agent) => ({
+      value: `acp:${agent.id}`,
+      label: agent.name,
+      icon: <AgentGlyph mark={agentMark(agent.id)} size={14} />,
+    })),
+    { value: 't3', label: 'T3 Code', icon: <AgentGlyph mark="t3" size={14} /> },
+  ];
+  const acpFallbackValue = draft.fallbackBackend === 't3' ? 't3' : draft.fallbackAgent ? `acp:${draft.fallbackAgent}` : '';
+
+  return (
+    <SettingsSection title="Usage limit" description="When the agent hits a usage or rate limit mid-job.">
+      <div className="flex flex-col gap-3">
+        <div role="radiogroup" aria-label="Usage limit recovery" className="flex flex-col gap-2">
+          {USAGE_LIMIT_OPTIONS.map((option) => {
+            const checked = draft.usageLimitAction === option.value;
+            return (
+              <div key={option.value} className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={checked}
+                  data-usage-limit={option.value}
+                  onClick={() => backend.setUsageLimitAction(option.value)}
+                  className={cx(
+                    'flex w-full items-start gap-3 rounded-xl border px-3 py-2.5 text-left transition-[border-color,background-color,box-shadow] duration-150',
+                    'focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring',
+                    checked
+                      ? 'border-ink bg-raised shadow-field'
+                      : 'border-line-control bg-panel shadow-field hover:border-faint hover:bg-raised',
+                  )}
+                >
+                  <span aria-hidden className={cx(
+                    'mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border transition-colors duration-150',
+                    checked ? 'border-ink bg-ink' : 'border-line-control',
+                  )}>
+                    {checked && <span className="size-1.5 rounded-full bg-canvas" />}
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="text-[13px] leading-5 font-medium text-ink">{option.title}</span>
+                    <span className="text-xs leading-4 text-faint">{option.description}</span>
+                  </span>
+                </button>
+
+                {option.value === 'fallback' && checked && (
+                  <div className="flex flex-col gap-2.5 rounded-xl border border-line bg-raised/60 p-3">
+                    {activeIsT3 ? (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {providers && fallbackProviders.length > 0 ? (
+                          <Select
+                            id="usage-limit-fallback-provider"
+                            label="Fallback provider"
+                            value={draft.fallbackProvider}
+                            options={[{ value: '', label: 'Pick a provider' }, ...fallbackProviders]}
+                            onChange={(provider) => {
+                              backend.setFallbackBackend('t3');
+                              backend.setFallbackProvider(provider);
+                            }}
+                          />
+                        ) : (
+                          <Input
+                            id="usage-limit-fallback-provider"
+                            label="Fallback provider"
+                            placeholder="e.g. cursor"
+                            spellCheck={false}
+                            inputClassName="font-mono placeholder:font-sans"
+                            value={draft.fallbackProvider}
+                            onChange={(event) => {
+                              backend.setFallbackBackend('t3');
+                              backend.setFallbackProvider(event.target.value);
+                            }}
+                          />
+                        )}
+                        <Input
+                          id="usage-limit-fallback-model"
+                          label="Fallback model"
+                          placeholder="e.g. claude-sonnet-4-6"
+                          spellCheck={false}
+                          value={draft.fallbackModel}
+                          onChange={(event) => {
+                            backend.setFallbackBackend('t3');
+                            backend.setFallbackModel(event.target.value);
+                          }}
+                        />
+                      </div>
+                    ) : activeIsOrca ? (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {orcaAgents.length > 0 ? (
+                          <Select
+                            id="usage-limit-fallback-orca-agent"
+                            label="Fallback agent"
+                            value={draft.fallbackAgent}
+                            options={orcaAgentOptions(orcaAgents, draft.fallbackAgent)}
+                            onChange={(agent) => {
+                              backend.setFallbackBackend('orca');
+                              backend.setFallbackAgent(agent);
+                            }}
+                          />
+                        ) : (
+                          <Input
+                            id="usage-limit-fallback-orca-agent"
+                            label="Fallback agent"
+                            placeholder="e.g. cursor"
+                            spellCheck={false}
+                            inputClassName="font-mono placeholder:font-sans"
+                            value={draft.fallbackAgent}
+                            onChange={(event) => {
+                              backend.setFallbackBackend('orca');
+                              backend.setFallbackAgent(event.target.value);
+                            }}
+                          />
+                        )}
+                        <Input
+                          id="usage-limit-fallback-model"
+                          label="Fallback model"
+                          placeholder="e.g. claude-sonnet-4-6"
+                          spellCheck={false}
+                          value={draft.fallbackModel}
+                          onChange={(event) => {
+                            backend.setFallbackBackend('orca');
+                            backend.setFallbackModel(event.target.value);
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Select
+                          id="usage-limit-fallback-acp-agent"
+                          label="Fallback agent"
+                          value={acpFallbackValue}
+                          options={acpFallbackOptions}
+                          onChange={(value) => {
+                            if (value === 't3') {
+                              backend.setFallbackBackend('t3');
+                              backend.setFallbackAgent('');
+                            } else if (value.startsWith('acp:')) {
+                              backend.setFallbackBackend('acp');
+                              backend.setFallbackAgent(value.slice(4));
+                            } else {
+                              backend.setFallbackBackend('acp');
+                              backend.setFallbackAgent('');
+                            }
+                          }}
+                        />
+                        <Input
+                          id="usage-limit-fallback-model"
+                          label="Fallback model"
+                          placeholder="Default"
+                          spellCheck={false}
+                          value={draft.fallbackModel}
+                          onChange={(event) => backend.setFallbackModel(event.target.value)}
+                        />
+                      </div>
+                    )}
+                    <p className="text-xs text-faint">Serra retries once per turn. On T3, leaving Model empty lets T3 apply its own fallback on new threads while this recovers mid-run limits.</p>
+                    {backend.usageLimitError && <p role="alert" className="text-xs text-down">{backend.usageLimitError}</p>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </SettingsSection>
+  );
+};
+
 /** The page's sections. The agent draft lives here, inside the page, so it reaches the page's save bar. */
 const WorkerSections = ({ profile, state }: { profile: Profile; state: SettingsState }) => {
   const backend = useAgentBackend();
+  const providers = useT3Providers();
   const isAcp = backend.draft.choice.startsWith('acp:');
   const isOrca = backend.draft.choice === 'orca';
   return (
@@ -228,7 +413,8 @@ const WorkerSections = ({ profile, state }: { profile: Profile; state: SettingsS
         {isAcp && <p className="text-xs text-faint">ACP agents can't be steered mid-turn.</p>}
         {isOrca && <p className="text-xs text-faint">Orca runs queue follow-ups until the turn finishes.</p>}
       </SettingsSection>
-      <ModelSection backend={backend} profile={profile} state={state} />
+      <ModelSection backend={backend} profile={profile} state={state} providers={providers} />
+      <UsageLimitSection backend={backend} providers={providers} />
       <BranchSection profile={profile} state={state} />
       <Advanced summary="T3 command, developer checkout, agents file">
         <FieldsCard form={t3BinForm} profile={profile} state={state} columns={1} />

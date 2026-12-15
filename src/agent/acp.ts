@@ -38,6 +38,7 @@ import {
 import { launchFor, type AcpAgent } from './acp-agents.ts';
 import { eveProblemOf, eveSentence, REMOTE_CWD } from './eve-cloud.ts';
 import { attachedImages, imageContent, saveAgentImage } from './images.ts';
+import { classifyFailure } from './limit.ts';
 import { makeWorktree } from './worktree.ts';
 
 /** Tool kinds an `ask` run may use without asking anyone. Everything else is refused. */
@@ -89,6 +90,8 @@ export interface RunRecord {
   live?: LiveTurn | null;
   /** Why the latest turn failed, as a fixed sentence (`turnFailure`); null or absent when it didn't. */
   failed?: string | null;
+  failedKind?: 'rate_limit' | null;
+  failedResetAt?: string | null;
   /** A kernel brief's knowledge: the session gets its notes server, and its standing context after compaction. */
   knowledge?: SessionKnowledge;
 }
@@ -129,6 +132,8 @@ interface Session {
   refused: number;
   waiting: Map<string, Waiting>;
   failed: string | null;
+  failedKind: 'rate_limit' | null;
+  failedResetAt: string | null;
   /** The running turn's reply so far. */
   reply: string;
   tools: Map<string, ToolRecord>;
@@ -165,15 +170,20 @@ const CODEX_ERROR_KINDS: Record<string, string> = {
  * Why a turn failed, as a fixed sentence: the adapter's error kind or ACP's auth error, never the agent's own text
  * (it can quote the brief, which may hold a transcript).
  */
-const turnFailure = (error: unknown, name: string): string => {
-  const record = typeof error === 'object' && error !== null ? (error as { code?: unknown; data?: unknown }) : {};
+const turnFailure = (error: unknown, name: string, nowMs = Date.now()): { message: string; kind?: 'rate_limit'; resetAt?: string } => {
+  const record = typeof error === 'object' && error !== null ? (error as { code?: unknown; data?: unknown; message?: unknown }) : {};
   const data = isRecord(record.data) ? record.data : {};
   const kind = 'errorKind' in data ? String(data.errorKind) : typeof data.codexErrorInfo === 'string' ? CODEX_ERROR_KINDS[data.codexErrorInfo] ?? null : null;
-  if (record.code === -32000 || kind === 'authentication_failed') return `${name} needs you to sign in. Sign in with its own CLI, then try again.`;
-  if (kind === 'rate_limit') return `${name} hit its usage or rate limit. Try again later.`;
-  if (kind === 'billing_error') return `${name}'s account has a billing problem. Check it in ${name}.`;
-  if (kind === 'server_error' || kind === 'transport_lost') return `${name} lost its connection to its provider. Try again.`;
-  return `${name} stopped with an error${kind ? ` (${kind})` : ''}.`;
+  if (record.code === -32000 || kind === 'authentication_failed') return { message: `${name} needs you to sign in. Sign in with its own CLI, then try again.` };
+  const rawMessage = typeof record.message === 'string' ? record.message : typeof data.message === 'string' ? data.message : undefined;
+  const rawReset = typeof data.resetAt === 'string' ? data.resetAt : typeof data.retryAfter === 'string' ? data.retryAfter : undefined;
+  const classified = classifyFailure({ ...(rawMessage ? { error: rawMessage } : {}), ...(kind ? { errorKind: kind } : {}), ...(rawReset ? { resetAt: rawReset } : {}), nowMs });
+  if (classified.isRateLimit) {
+    return { message: `${name} hit its usage or rate limit. Try again later.`, kind: 'rate_limit', ...(classified.resetAt ? { resetAt: classified.resetAt } : {}) };
+  }
+  if (kind === 'billing_error') return { message: `${name}'s account has a billing problem. Check it in ${name}.` };
+  if (kind === 'server_error' || kind === 'transport_lost') return { message: `${name} lost its connection to its provider. Try again.` };
+  return { message: `${name} stopped with an error${kind ? ` (${kind})` : ''}.` };
 };
 
 const textOf = (content: acp.ContentBlock): string => (content.type === 'text' ? content.text : '');
@@ -298,6 +308,8 @@ export const readRunRecord = (runsDir: string, sessionId: string): RunRecord | n
     }),
     live: liveOf(value.live),
     failed: typeof value.failed === 'string' && value.failed ? value.failed : null,
+    failedKind: value.failedKind === 'rate_limit' ? 'rate_limit' : null,
+    failedResetAt: typeof value.failedResetAt === 'string' && value.failedResetAt ? value.failedResetAt : null,
     ...(isRecord(value.knowledge) && typeof value.knowledge.notesDir === 'string' && typeof value.knowledge.standingFile === 'string'
       && typeof value.knowledge.server === 'string' && NOTES_SERVER.test(value.knowledge.server)
       ? { knowledge: { notesDir: value.knowledge.notesDir, standingFile: value.knowledge.standingFile, server: value.knowledge.server } } : {}),
@@ -387,7 +399,11 @@ export const createAcpBackend = ({
     if (current.saveTimer) { clearTimeout(current.saveTimer); current.saveTimer = null; }
     mkdirSync(runsDir, { recursive: true, mode: 0o700 });
     const waiting = [...current.waiting.values()].map((entry) => entry.request);
-    writeFileAtomic(recordFile(runsDir, current.sessionId), `${JSON.stringify({ ...current.record, active: current.active, waiting, live: liveTurn(current), failed: current.failed })}\n`, { mode: 0o600 });
+    writeFileAtomic(recordFile(runsDir, current.sessionId), `${JSON.stringify({
+      ...current.record, active: current.active, waiting, live: liveTurn(current), failed: current.failed,
+      ...(current.failedKind ? { failedKind: current.failedKind } : {}),
+      ...(current.failedResetAt ? { failedResetAt: current.failedResetAt } : {}),
+    })}\n`, { mode: 0o600 });
   };
   /** Writes a streaming turn soon, at most every `LIVE_SAVE_MS`: a chunk at a time would write the file per word. */
   const saveSoon = (current: Session): void => {
@@ -639,6 +655,8 @@ export const createAcpBackend = ({
     current.active = runId;
     current.reply = '';
     current.failed = null;
+    current.failedKind = null;
+    current.failedResetAt = null;
     current.cost = null;
     save(current);
     void (async () => {
@@ -652,7 +670,15 @@ export const createAcpBackend = ({
           // carried on when the run is next read, if the agent can reopen it; else agentGone ended it.
           if (runsDir) await new Promise((resolve) => { setTimeout(resolve, 300); });
           if ((runsDir && sessions.get(current.sessionId) !== current) || current.active !== runId) return;
-          current.failed = endAsks(current) ?? exited ?? (agent.remote ? remoteFailure(error) : turnFailure(error, agent.name));
+          const asked = endAsks(current);
+          if (asked || exited || agent.remote) {
+            current.failed = asked ?? exited ?? remoteFailure(error);
+          } else {
+            const failure = turnFailure(error, agent.name, now().getTime());
+            current.failed = failure.message;
+            current.failedKind = failure.kind ?? null;
+            current.failedResetAt = failure.resetAt ?? null;
+          }
           log(`${agent.name}'s turn ${runId} failed: ${current.failed}`);
         }
       }
@@ -672,7 +698,7 @@ export const createAcpBackend = ({
    * Puts a new or reopened session in the mode its access needs, and on the owner's model. A full-access run on an
    * agent with no such mode (eve) stays in the mode it has: what it asks, a person answers.
    */
-  const configure = async (open: acp.ClientConnection, sessionId: string, modes: acp.SessionModeState | null | undefined, configOptions: acp.SessionConfigOption[] | null | undefined, access: RunAccess): Promise<void> => {
+  const configure = async (open: acp.ClientConnection, sessionId: string, modes: acp.SessionModeState | null | undefined, configOptions: acp.SessionConfigOption[] | null | undefined, access: RunAccess, requestedModel?: string): Promise<void> => {
     const mode = modes ? modeFor(modes, access) : null;
     if (mode && mode !== modes?.currentModeId) {
       try { await open.agent.request(acp.methods.agent.session.setMode, { sessionId, modeId: mode }); } catch (error) {
@@ -682,10 +708,11 @@ export const createAcpBackend = ({
     } else if (!mode && modes && access !== 'full' && PERMISSIVE.test(modes.currentModeId)) {
       throw new Error(`${agent.name} runs in "${modes.currentModeId}" mode and has none that asks before using tools, so Serra can't make this run read-only.`);
     }
-    if (model) {
+    const chosenModel = requestedModel ?? model;
+    if (chosenModel) {
       const option = configOptions?.find((choice) => choice.category === 'model' || choice.id === 'model');
       if (option) {
-        await open.agent.request(acp.methods.agent.session.setConfigOption, { sessionId, configId: option.id, value: model })
+        await open.agent.request(acp.methods.agent.session.setConfigOption, { sessionId, configId: option.id, value: chosenModel })
           .catch((error: unknown) => log(`${agent.name} kept its own model: ${plain(error).message}`));
       } else log(`${agent.name} offers no model choice over ACP; it uses its own default.`);
     }
@@ -701,7 +728,8 @@ export const createAcpBackend = ({
   });
 
   const newSession = (record: RunRecord): Session => ({
-    sessionId: record.sessionId, record, active: null, refused: 0, waiting: new Map(), failed: record.failed ?? null, reply: '', tools: new Map(), queue: [], cost: null, saveTimer: null,
+    sessionId: record.sessionId, record, active: null, refused: 0, waiting: new Map(), failed: record.failed ?? null,
+    failedKind: record.failedKind ?? null, failedResetAt: record.failedResetAt ?? null, reply: '', tools: new Map(), queue: [], cost: null, saveTimer: null,
   });
 
   /** A run this backend follows, reopened from its record after a restart. Throws a plain sentence when it can't be. */
@@ -750,7 +778,7 @@ export const createAcpBackend = ({
       created = await open.agent.request(acp.methods.agent.session.new, { cwd, ...sessionParams(knowledge) });
     } catch (error) { throw plain(error); }
     const { sessionId } = created;
-    await configure(open, sessionId, created.modes, created.configOptions, access);
+    await configure(open, sessionId, created.modes, created.configOptions, access, input.model);
     const record: RunRecord = {
       version: 1, agent: agent.id, sessionId, title: input.title, cwd, access, createdAt: now().toISOString(), runs: 0, active: null, entries: [],
       ...(knowledge ? { knowledge } : {}),
@@ -769,6 +797,8 @@ export const createAcpBackend = ({
         threadId, link: '', status: current.active ? 'running' : current.failed ? 'failed' : 'idle',
         latestRunId: runs ? `run-${runs}` : null, activeRunId: current.active, pendingRequestCount: current.refused + current.waiting.size,
         ...(current.failed && !current.active ? { error: current.failed } : {}),
+        ...(current.failedKind && !current.active ? { errorKind: current.failedKind } : {}),
+        ...(current.failedResetAt && !current.active ? { resetAt: current.failedResetAt } : {}),
       },
       messages: current.record.entries.filter((entry) => entry.role !== 'tool').slice(-messages).map(({ role, runId, text }) => ({ role, runId, text })),
     };

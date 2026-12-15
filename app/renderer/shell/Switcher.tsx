@@ -99,7 +99,7 @@ const Menu = ({ anchor, rows, many, icon, onClose }: {
       onKeyDown={onKeyDown}
       // Light dismiss (a click outside) closes it without pulling focus back.
       onToggle={(event) => { if ('newState' in event && event.newState === 'closed') onClose(false); }}
-      className="fixed inset-auto m-0 w-[300px] rounded-xl border-0 bg-overlay p-1.5 text-ink shadow-overlay animate-[serra-pop_120ms_ease-out]"
+      className="fixed inset-auto m-0 w-[300px] rounded-xl border-0 bg-overlay p-1.5 text-ink shadow-overlay"
     >
       {rows.map((row) => (
         <button

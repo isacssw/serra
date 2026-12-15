@@ -22,11 +22,17 @@ import { recordKnowledgeUse, takeKnowledgeUsed } from './knowledge-usage.ts';
 import { pruneStanding, writeStanding } from './standing.ts';
 import { jobKey, type createStore } from './state.ts';
 import { worktreeRun, type AgentBackend, type QuestionRequest, type RunKnowledge } from './agent/backend.ts';
+import { readAgentBackend } from './agent/acp-agents.ts';
+import {
+  DEFAULT_USAGE_LIMIT, formatFallbackLabel, formatRetryClock, formatRetryWait, isUsageLimitCardId, nextRetryAt,
+  USAGE_LIMIT_CARD_PREFIX, type UsageLimitConfig, type UsageLimitFallback,
+} from './agent/limit.ts';
 import { singleBackend, type AgentBackends } from './agent/pool.ts';
 import { attachedImages } from './agent/images.ts';
 import { createT3Backend } from './agent/t3.ts';
 import { OrcaError, orcaWorktreesDir } from './orca.ts';
 import { findThreads, jobThreadInput, run, sendToThread, showThread, startThread } from './t3.ts';
+import { readT3Providers } from './t3-providers.ts';
 import { answerQuestion, listQuestions, type T3QuestionRequest } from './t3-questions.ts';
 import { FOLLOW_UP_MS, follow, followed, forgetRun, looksRunning, replied, RECENT_MESSAGES, seeRun, seenRun, settle, step, stopWaiting, waitFor, waitStep, withProgress, type PollStep } from './lifecycle.ts';
 import { canShowQuestion, choiceAnswer, typedAnswer, type QuestionAnswer, type QuestionCard, type QuestionInteraction } from './questions.ts';
@@ -148,6 +154,10 @@ export interface BotDeps {
    * (`src/chat/mirrors.ts`). None when absent: cards stay in the job's thread.
    */
   ownerSpaces?: (except: string) => Promise<string[]>;
+  /** Reads the profile's usage-limit policy (tests override to avoid disk state). */
+  readUsageLimit?: () => UsageLimitConfig;
+  /** Reads T3's global fallback model selection, used as a quick option when asking in chat on T3. */
+  readT3Fallback?: () => UsageLimitFallback | null;
 }
 
 /**
@@ -166,6 +176,12 @@ export const createBot = ({
   events = () => {},
   clock = systemClock,
   ownerSpaces = async () => [],
+  readUsageLimit = () => readAgentBackend(config.profileDir).usageLimit ?? DEFAULT_USAGE_LIMIT,
+  readT3Fallback = () => {
+    const t3 = readT3Providers();
+    if (!t3?.fallbackInstance || !t3.fallbackModel) return null;
+    return { backend: 't3', provider: t3.fallbackInstance, model: t3.fallbackModel };
+  },
 }: BotDeps) => {
   const { allJobs, getJob, putJob } = store;
   const now = (): number => clock.now();
@@ -344,9 +360,10 @@ export const createBot = ({
 
   /** Jobs whose thread was told Orca is down during this outage, so a 15 s poll doesn't repeat it. */
   const orcaDownNotified = new Set<string>();
-  /** Tells the thread once that Orca can't be reached; a later successful read clears the mark for the next outage. */
-  const noticeOrcaDown = async (key: string, job: Pick<Job, 'channel' | 'threadTs'>, error: unknown): Promise<void> => {
-    if (!(error instanceof OrcaError) || (error.code !== 'runtime_unavailable' && error.code !== 'missing_binary')
+  /** Tells a followed job's thread once that Orca can't be reached; idle follow-up checks stay quiet. */
+  const noticeOrcaDown = async (key: string, job: Pick<Job, 'channel' | 'threadTs' | 'phase'>, error: unknown): Promise<void> => {
+    if (!followed(job.phase)
+      || !(error instanceof OrcaError) || (error.code !== 'runtime_unavailable' && error.code !== 'missing_binary')
       || orcaDownNotified.has(key)) return;
     orcaDownNotified.add(key);
     await notify(job.channel, job.threadTs, { kind: 'orca-unavailable' })
@@ -723,6 +740,9 @@ export const createBot = ({
       ...ownerAfter(told, needs, latest),
       // The next status update goes below this reply, not into a message further up.
       statusTs: undefined,
+      ...(latest.limitRecovery && !latest.limitRecovery.done
+        ? { limitRecovery: { ...latest.limitRecovery, retryAt: undefined, done: true } }
+        : {}),
       lastActivityAt: new Date(now()).toISOString(),
     }));
     await finishLoading(key, job);
@@ -773,10 +793,10 @@ export const createBot = ({
   };
 
   /**
-   * A tool approval an ACP agent asks for (src/agent/acp.ts, question id `permission`): it runs on the owner's Mac, and
-   * T3 keeps its approvals on the owner's own screen, so only the owner answers it.
+   * A tool approval (question id `permission`) or usage-limit recovery choice (`usage_limit`) is owner-only.
    */
-  const isApproval = (card: Pick<QuestionCard, 'questions'> | undefined): boolean => card?.questions.some((item) => item.id === 'permission') === true;
+  const isApproval = (card: Pick<QuestionCard, 'questions'> | undefined): boolean =>
+    card?.questions.some((item) => item.id === 'permission' || item.id === 'usage_limit') === true;
   const mayAnswer = (job: Job, user: string, card?: QuestionCard): boolean =>
     isAllowed(user) && (isOwner(user) || (user === job.requester && !isApproval(card)));
 
@@ -932,10 +952,273 @@ export const createBot = ({
   const questionFeedback = (job: Job, hint: Extract<Notice, { kind: 'question-hint' }>['hint']): Promise<unknown> =>
     notify(job.channel, job.threadTs, { kind: 'question-hint', hint });
 
+  const RESUME_AFTER_LIMIT = 'The previous turn hit its usage limit before finishing. Inspect git status and git diff in this worktree first so you keep any partial work already made, then finish the request.';
+
+  const resolveFallback = (job: Job, policy: UsageLimitConfig): UsageLimitFallback | null => {
+    if (policy.fallback) return policy.fallback;
+    if ((job.backend ?? 't3') === 't3') return readT3Fallback();
+    return null;
+  };
+
+  /** Ends a rate-limited turn in Needs you (Failed) and notifies the chat thread once. */
+  const failRateLimit = async (
+    key: string,
+    job: Job,
+    runId: string,
+    error: string,
+    retried = false,
+    retryTarget?: string,
+  ): Promise<void> => {
+    await clearProgress(key, job);
+    const cleared = await clearEyes(job);
+    await finishLoading(key, job);
+    updateJob(key, (latest) => ({
+      lastPostedRunId: runId,
+      phase: settle(),
+      ...withoutReactions(latest, cleared),
+      ownerFollows: true,
+      limitRecovery: undefined,
+      lastActivityAt: new Date(now()).toISOString(),
+    }));
+    logger.error(`Usage limit stopped ${key}: ${error}`);
+    events('failure', { key, error: error.slice(0, 500) });
+    await notify(job.channel, job.threadTs, {
+      kind: 'usage-limit',
+      agent: agentOf(job).label,
+      outcome: 'failed',
+      ...(retried ? { retried: true } : {}),
+      ...(retryTarget ? { retryTarget } : {}),
+    }).catch((failure: unknown) => logger.warn(`Couldn't notify usage limit failure in ${key}: ${errorMessage(failure)}`));
+  };
+
+  /** Schedules one automatic retry at the limit reset time (or default 15 min backoff). */
+  const scheduleWaitRecovery = async (
+    key: string,
+    job: Job,
+    runId: string,
+    error: string,
+    resetAt: string | undefined,
+  ): Promise<void> => {
+    const at = now();
+    const retryAt = nextRetryAt(resetAt, at);
+    await clearProgress(key, job);
+    await finishLoading(key, job);
+    updateJob(key, () => ({
+      lastPostedRunId: runId,
+      phase: { state: 'following' },
+      limitRecovery: { runId, mode: 'wait', retryAt, reason: error },
+      lastActivityAt: new Date(at).toISOString(),
+    }));
+    await notify(job.channel, job.threadTs, {
+      kind: 'usage-limit',
+      agent: agentOf(job).label,
+      outcome: 'wait',
+      ...(resetAt ? { retryClock: formatRetryClock(retryAt) } : {}),
+      waitLabel: formatRetryWait(retryAt, at),
+    }).catch((failure: unknown) => logger.warn(`Couldn't notify scheduled retry in ${key}: ${errorMessage(failure)}`));
+    logger.info(`${key} hit usage limit; scheduled retry at ${retryAt}`);
+    events('usage_limit_recovery', { key, mode: 'wait', retryAt });
+  };
+
+  /** Retries once on the configured fallback provider/model or backend, preserving existing worktree/branch work. */
+  const startFallbackRecovery = async (
+    key: string,
+    job: Job,
+    runId: string,
+    error: string,
+    fallback: UsageLimitFallback,
+  ): Promise<void> => {
+    const label = formatFallbackLabel(fallback);
+    const currentAgent = agentOf(job);
+    await clearProgress(key, job);
+    try {
+      if (currentAgent.id === 't3' && fallback.backend === 't3' && currentAgent.reconfigure) {
+        await currentAgent.reconfigure(job.threadId, {
+          ...(fallback.provider ? { provider: fallback.provider } : {}),
+          ...(fallback.model ? { model: fallback.model } : {}),
+        });
+        await currentAgent.send(job.threadId, RESUME_AFTER_LIMIT);
+        updateJob(key, () => ({
+          lastPostedRunId: runId,
+          phase: { state: 'following' },
+          loadingRequested: true,
+          nextTurnWaits: true,
+          limitRecovery: { runId, mode: 'fallback', target: label, reason: error },
+          lastActivityAt: new Date(now()).toISOString(),
+        }));
+      } else {
+        const targetAgent = agents.forFallback
+          ? agents.forFallback(fallback)
+          : agents.get(fallback.backend === 't3' ? 't3' : fallback.backend === 'orca' ? (fallback.agent ? `orca:${fallback.agent}` : 'orca') : `acp:${fallback.agent ?? ''}`);
+        const thread = await threadContext({ channel: job.channel, threadTs: job.threadTs, messageTs: job.heard?.at(-1) ?? job.threadTs, user: job.requester, text: '', direct: false });
+        const knowledge = loadKnowledge ? loadKnowledge(job.visibility ?? 'owner') : null;
+        const earlier = job.branch
+          ? `\n\nEarlier work is on branch \`${job.branch}\`, which this worktree starts from. Inspect git status, git diff and git log first so you keep partial work.`
+          : '\n\nInspect git status and git log first to continue any partial work from the previous turn.';
+        const { brief, standing } = fillBriefWithStanding(config, knowledge ?? loadIndex(), {
+          request: `${RESUME_AFTER_LIMIT}${earlier}`,
+          requester: 'People in the thread',
+          permalink: 'link unavailable',
+          thread,
+          ...(loadKnowledge ? { proposalsFolder: threadProposalsFolder(job.channel, job.threadTs) } : {}),
+        });
+        const input = jobThreadInput(config, { summary: job.request || 'continued on fallback', brief, now: new Date(now()) });
+        const kernel = kernelRun(key, knowledge, standing);
+        const newThreadId = await targetAgent.start({
+          ...worktreeRun({
+            ...input,
+            ...(job.branch ? { baseRef: job.branch } : {}),
+            ...(fallback.backend === 't3' && fallback.provider ? { provider: fallback.provider } : {}),
+            ...(fallback.model ? { model: fallback.model } : {}),
+          }),
+          ...(kernel ? { knowledge: kernel } : {}),
+        });
+        updateJob(key, () => ({
+          threadId: newThreadId,
+          backend: targetAgent.key === 't3' ? undefined : targetAgent.key,
+          branch: input.branch,
+          standing: kernel?.standingFile,
+          followUps: kernel ? 0 : undefined,
+          lastPostedRunId: null,
+          phase: { state: 'following' },
+          loadingRequested: true,
+          nextTurnWaits: true,
+          limitRecovery: { runId, mode: 'fallback', target: label, reason: error },
+          lastActivityAt: new Date(now()).toISOString(),
+        }));
+      }
+    } catch (failure: unknown) {
+      await failRateLimit(key, job, runId, `${error} Fallback ${label} failed to start: ${shortError(failure)}`, true, label);
+      return;
+    }
+    await setLoading(job.channel, job.threadTs, true, true);
+    await notify(job.channel, job.threadTs, {
+      kind: 'usage-limit',
+      agent: currentAgent.label,
+      outcome: 'fallback',
+      target: label,
+    }).catch((failure: unknown) => logger.warn(`Couldn't notify fallback recovery in ${key}: ${errorMessage(failure)}`));
+    logger.info(`${key} hit usage limit; retrying once on ${label}`);
+    events('usage_limit_recovery', { key, mode: 'fallback', target: label });
+  };
+
+  /** Shows an owner-only button card in chat asking how to handle a usage-limit failure. */
+  const showUsageLimitCard = async (
+    key: string,
+    job: Job,
+    runId: string,
+    error: string,
+    resetAt: string | undefined,
+  ): Promise<void> => {
+    const requestId = `${USAGE_LIMIT_CARD_PREFIX}${runId}`;
+    if (cardOf(job)?.requestId === requestId) return;
+    if (cardOf(job)) await clearQuestion(key, job);
+    await clearProgress(key, job);
+    await finishLoading(key, job);
+    const at = now();
+    const policy = readUsageLimit();
+    const fallback = resolveFallback(job, policy);
+    const retryAt = nextRetryAt(resetAt, at);
+    const waitLabel = resetAt ? `Wait and retry at ${formatRetryClock(retryAt)}` : `Wait and retry in ${formatRetryWait(retryAt, at)}`;
+    const options = [
+      ...(fallback ? [{ label: `Retry on ${formatFallbackLabel(fallback)}`, description: 'Switch this job to the fallback model and continue.', value: 'fallback' }] : []),
+      { label: waitLabel, description: 'Retry automatically once the limit resets.', value: resetAt ? `wait:${resetAt}` : 'wait' },
+      { label: 'Leave in Needs you', description: 'Stop for now and handle it manually.', value: 'nothing' },
+    ];
+    const request: T3QuestionRequest = {
+      requestId,
+      questions: [{
+        id: 'usage_limit',
+        header: 'Usage limit',
+        question: `${agentOf(job).label} hit its usage limit. How should I handle this job?`,
+        options,
+        allowCustomAnswer: false,
+      }],
+    };
+    const state: QuestionCard = { ...request, ts: '', index: 0, answers: {}, nonce: randomBytes(16).toString('hex'), runId };
+    const recipient = chat.owner(job.channel);
+    const posted = await deliver(deliveryFor(job), { op: 'send', out: { kind: 'question', card: state, to: recipient } });
+    if (!posted.ok) {
+      await failRateLimit(key, job, runId, error);
+      return;
+    }
+    updateJob(key, (latest) => ({
+      phase: waitFor(latest.phase, { ...state, ts: posted.value }),
+      ownerFollows: true,
+      lastActivityAt: new Date(at).toISOString(),
+    }));
+    events('question_shown', { key, requestId, count: 1 });
+  };
+
+  /** Handles a rate-limited turn according to Settings › Worker › Usage limit, enforcing a 1-retry cap. */
+  const handleRateLimit = async (
+    key: string,
+    job: Job,
+    runId: string,
+    error: string,
+    resetAt: string | undefined,
+  ): Promise<void> => {
+    if (job.limitRecovery && !job.limitRecovery.done) {
+      const target = job.limitRecovery.target;
+      const detail = job.limitRecovery.mode === 'fallback' && target
+        ? `Fallback ${target} also hit its usage limit.`
+        : 'Retry also hit its usage limit.';
+      await failRateLimit(key, job, runId, detail, true, target);
+      return;
+    }
+    const policy = readUsageLimit();
+    if (policy.action === 'nothing') {
+      await failRateLimit(key, job, runId, error);
+      return;
+    }
+    if (policy.action === 'wait') {
+      await scheduleWaitRecovery(key, job, runId, error, resetAt);
+      return;
+    }
+    if (policy.action === 'fallback') {
+      const fallback = resolveFallback(job, policy);
+      if (fallback) {
+        await startFallbackRecovery(key, job, runId, error, fallback);
+        return;
+      }
+      await failRateLimit(key, job, runId, `${error} No fallback model is configured.`);
+      return;
+    }
+    await showUsageLimitCard(key, job, runId, error, resetAt);
+  };
+
   /** Recheck T3 before accepting a selection: another client may already have answered the form. */
   const submitAnswer = async (key: string, job: Job, answer: QuestionAnswer, user: string, messageTs?: string): Promise<void> => {
     const state = cardOf(job);
     if (!state) return;
+    if (isUsageLimitCardId(state.requestId)) {
+      const choice = typeof answer === 'string' ? answer : answer[0] ?? 'nothing';
+      const question = state.questions[state.index]!;
+      const answers = { ...state.answers, [question.id]: answer };
+      const rememberReply = (latest: Job): Partial<Job> => messageTs
+        ? { answeredQuestionMessages: [...(latest.answeredQuestionMessages ?? []), messageTs].slice(-20) } : {};
+      updateJob(key, rememberReply);
+      await clearQuestion(key, job, user, { ...state, answers });
+      const latest = getJob(key) ?? job;
+      const runId = state.runId ?? latest.lastPostedRunId ?? 'usage-limit';
+      const baseError = `${agentOf(latest).label} hit its usage or rate limit.`;
+      if (choice === 'fallback') {
+        const fallback = resolveFallback(latest, readUsageLimit());
+        if (fallback) {
+          await startFallbackRecovery(key, latest, runId, baseError, fallback);
+          return;
+        }
+        await failRateLimit(key, latest, runId, `${baseError} No fallback model is configured.`);
+        return;
+      }
+      if (choice === 'wait' || choice.startsWith('wait:')) {
+        const resetAt = choice.startsWith('wait:') ? choice.slice(5) : undefined;
+        await scheduleWaitRecovery(key, latest, runId, baseError, resetAt);
+        return;
+      }
+      await failRateLimit(key, latest, runId, baseError);
+      return;
+    }
     const pending = (await questionsOf(job).list(job.threadId)).find((request) => request.requestId === state.requestId);
     if (!pending || JSON.stringify(pending.questions) !== JSON.stringify(state.questions)) {
       await clearQuestion(key, job);
@@ -1069,8 +1352,32 @@ export const createBot = ({
   const pollJob = async (key: string): Promise<void> => {
     const job = getJob(key);
     if (!job) return;
+    if (job.limitRecovery?.retryAt) {
+      if (now() < Date.parse(job.limitRecovery.retryAt)) return;
+      const recovery = job.limitRecovery;
+      updateJob(key, () => ({
+        limitRecovery: { runId: recovery.runId, mode: recovery.mode, ...(recovery.target ? { target: recovery.target } : {}), ...(recovery.reason ? { reason: recovery.reason } : {}) },
+        loadingRequested: true,
+        nextTurnWaits: true,
+        phase: { state: 'following' },
+        lastActivityAt: new Date(now()).toISOString(),
+      }));
+      try {
+        await agentOf(job).send(job.threadId, RESUME_AFTER_LIMIT);
+        await setLoading(job.channel, job.threadTs, true, true);
+        logger.info(`Retrying ${key} after usage limit wait.`);
+        events('usage_limit_retried', { key });
+      } catch (error: unknown) {
+        await failRateLimit(key, getJob(key) ?? job, recovery.runId, shortError(error), true);
+      }
+      return;
+    }
     const observed = await agentOf(job).read(job.threadId, RECENT_MESSAGES);
     const { thread, messages } = observed;
+    const openCard = cardOf(job);
+    if (openCard && isUsageLimitCardId(openCard.requestId) && thread.activeRunId === null && thread.latestRunId === openCard.runId) {
+      return;
+    }
     let next = step(job, observed);
     if (next.do === 'post' && next.missed) {
       // A reply to someone that the worker's next run (following CI, say) started before the bot saw it finish.
@@ -1116,7 +1423,14 @@ export const createBot = ({
         await showProgress(key, saved, next, messages);
         return;
       case 'post':
+        if (thread.status === 'failed' && saved.limitRecovery && !saved.limitRecovery.done) {
+          await failRateLimit(key, saved, next.runId, thread.error ?? next.text, true, saved.limitRecovery.target);
+          return;
+        }
         await postRunResult(key, saved, thread, next.text, next.byWorker, next.runId);
+        return;
+      case 'rate-limit':
+        await handleRateLimit(key, saved, next.runId, next.error, next.resetAt);
         return;
       case 'settle':
         // Nothing runs and every run is posted: a progress line or a seen run left from earlier is over too.
@@ -1201,6 +1515,7 @@ export const createBot = ({
     busy: async (key) => {
       const job = getJob(key);
       if (!job) return false;
+      if (job.limitRecovery?.retryAt) return false;
       const { thread } = await agentOf(job).read(job.threadId);
       return thread.activeRunId !== null || (thread.pendingRequestCount ?? 0) > 0;
     },
@@ -1276,7 +1591,7 @@ export const createBot = ({
       followUps.add(key, line, { wake: false });
       return;
     }
-    updateJob(key, (job) => ({ ...ownerWrote, ...heardNow(job, msg.messageTs), pendingReactionTs: null, pendingReactions: [...pendingReactions(job), msg.messageTs], lastActivityAt: new Date(now()).toISOString() }));
+    updateJob(key, (job) => ({ ...ownerWrote, ...heardNow(job, msg.messageTs), limitRecovery: undefined, pendingReactionTs: null, pendingReactions: [...pendingReactions(job), msg.messageTs], lastActivityAt: new Date(now()).toISOString() }));
     followUps.add(key, line);
   };
 
@@ -1344,6 +1659,7 @@ export const createBot = ({
 
   /** Watched jobs every poll; idle ones every IDLE_POLL_MS until FOLLOW_UP_MS after their last activity. */
   const isDue = (key: string, job: Job, now: number): boolean => {
+    if (job.limitRecovery?.retryAt) return true;
     if (followed(job.phase)) return true;
     if (now - Date.parse(job.lastActivityAt ?? job.createdAt) > FOLLOW_UP_MS) return false;
     if (now - (lastIdleCheck.get(key) ?? 0) < IDLE_POLL_MS) return false;
@@ -1389,6 +1705,8 @@ export const createBot = ({
     const leftover = job.phase.state === 'idle' && job.phase.leftover !== undefined;
     if (leftover) await clearProgress(key, job);
     const saved = getJob(key) ?? job;
+    // A scheduled usage-limit retry or an open usage-limit prompt card survives restarts intact.
+    if (saved.limitRecovery?.retryAt || (cardOf(saved) && isUsageLimitCardId(cardOf(saved)!.requestId))) return;
     if (!leftover && !looksRunning({ ...saved, pendingReactions: pendingReactions(saved) })) return;
     const { thread } = await agentOf(saved).read(saved.threadId);
     // Going or waiting in T3: the poll follows it from here.

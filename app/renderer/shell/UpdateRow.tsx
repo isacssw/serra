@@ -54,7 +54,7 @@ export const UpdateRow = () => {
           <span className="shrink-0 font-mono text-[10.5px] text-faint tabular-nums">{view.detail}</span>
           {percent !== null && (
             <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-raised">
-              <span className="block h-full bg-ink transition-[width] duration-300" style={{ width: `${percent}%` }} />
+              <span className="block h-full bg-data transition-[width] duration-300" style={{ width: `${percent}%` }} />
             </span>
           )}
         </Link>

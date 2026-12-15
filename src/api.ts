@@ -26,6 +26,7 @@ import type { MeetingReviewed, MeetingView } from './meeting-store.ts';
 import type { MeetingSettings } from './meeting-settings.ts';
 import type { MeetingRunner } from './meeting-runs.ts';
 import type { AgentBackendView, CustomAcpAgentInput, OrcaConfig } from './agent/acp-agents.ts';
+import type { UsageLimitConfig } from './agent/limit.ts';
 import type { EveCheckView, EveInput } from './agent/eve-connect.ts';
 import type { RunChat } from './agent/runs-view.ts';
 import type { MeetingProvider, ProviderStatus } from './meeting-sources.ts';
@@ -48,9 +49,13 @@ import type {
 
 export type Theme = 'system' | 'light' | 'dark';
 
+/** The window's palette: Graphite (the original monochrome look) or one of four tinted ones, in light and dark alike. */
+export type Accent = 'graphite' | 'iris' | 'tide' | 'jade' | 'dune';
+
 /** App preferences, kept by the app (electron-store), never in the bot's profile. */
 export interface AppPrefs {
   theme: Theme;
+  accent: Accent;
   /** The route the window showed last, restored on launch. */
   lastScreen: string | null;
   window: { width: number; height: number; x?: number; y?: number; maximized: boolean };
@@ -64,6 +69,8 @@ export interface AppPrefs {
   starPrompt: StarPromptState;
   /** The newest app release version already notified about (OS or in-app), so background checks don't re-notify. */
   updateNotifiedVersion: string | null;
+  /** Settings › Voice: the bubble's shortcut (an Electron accelerator) and voice (its id); null for the defaults. */
+  voice: { hotkey: string | null; voiceId: string | null };
 }
 
 /** What setup found on this Mac: the profile in use and any others, each summarised (SERRA-51). */
@@ -283,6 +290,101 @@ interface PersonAdded { slackUserId: string; changed: boolean; applies: AppliesW
  * (plain data, no functions or class instances). The renderer sees each method returning a Promise.
  * The ticket named on each namespace fills in its handlers.
  */
+/** An English system voice the bubble can speak with. */
+export interface VoiceOption { id: string; name: string; language: string; quality: 'premium' | 'enhanced' | 'compact' }
+
+/** Settings › Voice: the shortcut and the voice, as chosen and as in use. */
+export interface VoiceSettings {
+  /** False where voice can't run (before macOS 26, or without the speech helper): the page says so. */
+  available: boolean;
+  /** The shortcut in use now, or null when none could be taken. */
+  hotkey: string | null;
+  /** The shortcut chosen in Settings, or null for the default (⌥Space, else ⌃⌥Space). */
+  chosenHotkey: string | null;
+  /** The English voices installed, best first. Empty until the speech helper answers. */
+  voices: VoiceOption[];
+  /** The voice chosen, by id, or null for the best one installed. */
+  chosenVoice: string | null;
+  /** The voice in use now. */
+  voice: { name: string; quality: 'premium' | 'enhanced' | 'compact' } | null;
+}
+
+/** The voice bubble (app/main/voice): what it shows, pushed on `on.voice` whenever it changes. */
+type VoicePhase = 'idle' | 'listening' | 'thinking' | 'review' | 'sending' | 'speaking';
+
+/** Where what you say goes: a new job, or a follow-up on one of the profile's jobs. */
+export interface VoiceTarget {
+  id: string;
+  kind: 'new' | 'job';
+  title: string;
+  threadId?: string;
+  backend?: 'acp' | 't3' | 'orca';
+  status?: 'running' | 'waiting' | 'idle' | 'failed';
+}
+
+/** A question an ACP run waits on, answered in the bubble by a click (never by voice). */
+export interface VoiceCard {
+  threadId: string;
+  requestId: string;
+  questionId: string;
+  job: string;
+  header: string;
+  question: string;
+  permission: boolean;
+  multiSelect: boolean;
+  options: { label: string; value: string }[];
+}
+
+export interface VoiceView {
+  shown: boolean;
+  phase: VoicePhase;
+  target: VoiceTarget;
+  /** New job first, then the profile's jobs that are running, waiting or recent. */
+  targets: VoiceTarget[];
+  /** What was heard so far (listening), or the final words (review). */
+  transcript: string;
+  /** The microphone's level, 0 to 1, while listening. */
+  level: number;
+  /** The review ring: sending happens `ms` after `startedAt` unless it is stopped. */
+  ring: { startedAt: number; ms: number } | null;
+  /** What Serra says, with how far it has got (characters), for captions that follow the voice. */
+  caption: { id: string; text: string; upTo: number; speaking: boolean } | null;
+  /** The job the last words went to, and how it is doing. */
+  activity: { job: string; state: 'starting' | 'working' | 'waiting' | 'done' | 'failed'; since: number } | null;
+  card: VoiceCard | null;
+  /** A job waiting on something only T3 or Orca can show. */
+  elsewhere: { job: string; where: 'T3' | 'Orca'; link: string | null } | null;
+  notice: { text: string; tone: 'info' | 'warn' | 'error'; action?: 'microphone' | 'start-bot' | 'voices' | 'type' } | null;
+  typing: boolean;
+  draft: string;
+  muted: boolean;
+  /** The global shortcut, as Electron names it, or null when none could be registered. */
+  hotkey: string | null;
+  voice: { name: string; quality: 'premium' | 'enhanced' | 'compact' } | null;
+  /** False where the speech helper can't run (not macOS 26, or not built): the bubble takes text only. */
+  available: boolean;
+  /** A sound to play: changes each time. */
+  cue: { kind: 'listen' | 'end' | 'done' | 'attention'; at: number } | null;
+  /** Running against simulated jobs (`SERRA_VOICE_DEMO=1`): nothing reaches a real worker. */
+  demo: boolean;
+}
+
+export type VoiceAction =
+  | { kind: 'toggle' }
+  | { kind: 'stop' }
+  | { kind: 'cancel' }
+  | { kind: 'edit' }
+  | { kind: 'type' }
+  | { kind: 'draft'; text: string }
+  | { kind: 'send' }
+  | { kind: 'target'; id: string }
+  | { kind: 'answer'; value: string }
+  | { kind: 'open' }
+  | { kind: 'mute' }
+  | { kind: 'hush' }
+  | { kind: 'dismiss' }
+  | { kind: 'fix'; what: 'microphone' | 'start-bot' | 'voices' };
+
 export interface SerraApi {
   /** App-level (APP-9): preferences, app info, opening links and folders outside the window. */
   app: {
@@ -649,6 +751,24 @@ export interface SerraApi {
     /** Starts the knowledge interview as a T3 thread, recorded like a task. Its proposals arrive on `on.proposals`. */
     startInterview(): StartedTask;
   };
+  /**
+   * The voice bubble (app/main/voice), answered by the Mac app itself like `app`: the microphone, the speaker and the
+   * hotkey are this Mac's. Its words go to jobs through `tasks` and `jobs`, as Jobs › Chat's do.
+   */
+  voice: {
+    view(): VoiceView;
+    act(action: VoiceAction): void;
+    /** The pointer is over the bubble (it takes clicks) or not (clicks pass through to what's behind). */
+    hover(inside: boolean): void;
+    /** Settings › Voice. */
+    settings(): VoiceSettings;
+    /** Takes `accelerator` as the bubble's shortcut (null: the default). Throws, keeping the old one, when it's taken. */
+    setHotkey(accelerator: string | null): VoiceSettings;
+    /** Speaks with the voice `id` from now on (null: the best installed). */
+    setVoice(id: string | null): VoiceSettings;
+    /** Says a short sample in the voice `id` (null: the one in use). */
+    preview(id: string | null): void;
+  };
   /** Meetings (SERRA-62): the opt-in, which transcript sources work, and each meeting's edits for review. */
   meetings: {
     /** Whether capture is on, and the notice the owner acknowledges by turning it on. */
@@ -675,7 +795,7 @@ export interface SerraApi {
     /** Which agent backend new work uses (T3 by default), and the ACP agents found on this Mac. Reads files and PATH only. */
     agentBackend(): AgentBackendView;
     /** Picks T3, Orca, or an installed ACP agent and its model, for new work. */
-    setAgentBackend(choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string; orca?: OrcaConfig }): AgentBackendView;
+    setAgentBackend(choice: { backend: 't3' | 'acp' | 'orca'; agent?: string | null; model?: string; orca?: OrcaConfig; usageLimit?: UsageLimitConfig }): AgentBackendView;
     /** Live Orca runtime status and launchable inner agents when Orca is installed. */
     orcaStatus(): OrcaRuntimeStatus;
     /**
@@ -737,6 +857,8 @@ export interface SerraPushes {
   servers: ServerHealth[];
   /** A move or restore moved on (SB-34). */
   move: MoveView;
+  /** The voice bubble changed (app/main/voice). */
+  voice: VoiceView;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -754,6 +876,7 @@ const methods = <N extends Namespace>() => <const L extends readonly string[]>(l
 export const bridgeMethods = {
   app: methods<'app'>()(['info', 'getPrefs', 'setPrefs', 'openExternal', 'openProfileFolder', 'rendered', 'installCli', 'appMenu', 'addToAppMenu', 'removeFromAppMenu', 'appMenuOffered']),
   servers: methods<'servers'>()(['probe', 'pair', 'cancel', 'pairOverSsh', 'list', 'status', 'retry', 'devices', 'revoke', 'forget', 'update', 'updateState']),
+  voice: methods<'voice'>()(['view', 'act', 'hover', 'settings', 'setHotkey', 'setVoice', 'preview']),
   moves: methods<'moves'>()(['preflight', 'start', 'restorePreflight', 'restore', 'stop', 'resume', 'list', 'dismiss', 'backups']),
   setup: methods<'setup'>()([
     'progress', 'detect', 'useProfile', 'chooseFolder', 'defaults', 'detectProject', 'create', 'manifest', 'confirmOwner', 'installService',

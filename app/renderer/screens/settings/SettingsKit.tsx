@@ -9,7 +9,7 @@ import type { AppliesWhen, Profile, ProfileSection } from '../../../../src/contr
 import type { SavedSection } from '../../../main/bridge.ts';
 import { serra } from '../../bridge.ts';
 import { useBotStatus } from '../../shell/live.ts';
-import { Button, Input, Page, TextArea, cx, useToast } from '../../ui/index.ts';
+import { Button, Input, Page, TextArea, cx, useToast, SkeletonRows } from '../../ui/index.ts';
 import { isMac } from '../../shell/keys.ts';
 import { PROFILE_SWITCHED } from '../../shell/events.ts';
 import {
@@ -279,7 +279,7 @@ export const SettingsPage = ({ title, subtitle, state, children }: {
           ? <p role="alert" className="rounded-xl border border-down/30 bg-down/8 px-4 py-2.5 text-[13px]">{state.error}</p>
           : state.profile && state.settings
             ? <Sections>{children(state.profile, state.settings)}</Sections>
-            : <p className="text-[13px] text-muted">Loading…</p>}
+            : <SkeletonRows label="Loading settings" rows={3} icon={false} />}
         <PageSaveBar entries={entries} settings={state.settings} />
       </Page>
     </SaveBarContext.Provider>

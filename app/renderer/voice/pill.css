@@ -1,0 +1,588 @@
+/*
+ * The voice bubble. It floats over whatever app is in front, light or dark, so it keeps one look of its own: dark glass
+ * with a hairline of light at the top edge, a deep soft shadow, and colour from the orb and the app's accent (on the
+ * main buttons, the focus ring and the picker's check). Its window is transparent; everything outside the capsule and
+ * the card lets clicks through. The glass and its greys are set by Pill.tsx from pill.logic.ts, which the tests hold to
+ * AA; timing comes from the app's motion tokens (styles.css), so Reduce Motion stills it the way it stills the app.
+ */
+html.voice-pill,
+html.voice-pill body,
+html.voice-pill #root {
+  background: transparent;
+  overflow: hidden;
+  color-scheme: dark;
+}
+
+.vp-stage {
+  --vp-edge: rgba(255, 255, 255, 0.09);
+  --vp-top: rgba(255, 255, 255, 0.16);
+  --vp-spring: var(--ease-spring);
+  --vp-ease: var(--ease-out);
+  /* A press shrinks the bubble's round buttons a little more than the app's flat ones; Reduce Motion makes it 1. */
+  --vp-press: calc(1 - (1 - var(--motion-press)) * 2.5);
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 24px 22px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  color: var(--vp-ink);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+.vp-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  transform-origin: 50% 100%;
+  transition: opacity var(--motion-slow) var(--vp-ease), transform var(--motion-spring) var(--vp-spring), filter var(--motion-slow) var(--vp-ease);
+}
+.vp-stage[data-shown="false"] .vp-stack {
+  opacity: 0;
+  transform: translateY(calc(var(--motion-rise) * 2.3)) scale(calc(1 - (1 - var(--motion-pop)) * 1.5));
+  filter: blur(4px);
+  pointer-events: none;
+}
+
+/* --- The capsule ------------------------------------------------------------------------------------------------ */
+
+.vp-capsule {
+  --vp-tint: 120, 140, 180;
+  --vp-level: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 440px;
+  height: 64px;
+  padding: 0 14px 0 12px;
+  border-radius: 32px;
+  background: var(--vp-glass);
+  box-shadow:
+    inset 0 1px 0 var(--vp-top),
+    inset 0 0 0 1px var(--vp-edge),
+    0 0 0 1px rgba(0, 0, 0, 0.35),
+    0 0 calc(10px + var(--vp-level) * 34px) rgba(var(--vp-tint), calc(0.08 + var(--vp-level) * 0.4)),
+    0 22px 48px -14px rgba(0, 0, 0, 0.7),
+    0 6px 16px rgba(0, 0, 0, 0.32);
+  transition: width var(--motion-spring) var(--vp-spring), box-shadow 120ms linear;
+}
+.vp-capsule[data-wide="true"] { width: 512px; }
+.vp-capsule[data-mood="listen"] { --vp-tint: 54, 200, 255; }
+.vp-capsule[data-mood="think"] { --vp-tint: 143, 123, 255; }
+.vp-capsule[data-mood="speak"] { --vp-tint: 255, 110, 140; }
+.vp-capsule[data-mood="attention"] { --vp-tint: 255, 178, 64; }
+/* A thin line of colour along the top edge, in the orb's colour. */
+.vp-capsule::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(90deg, rgba(var(--vp-tint), 0.55), rgba(var(--vp-tint), 0) 45%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.7;
+  pointer-events: none;
+  transition: background var(--motion-spring) var(--vp-ease);
+}
+
+.vp-orb-button {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  transition: transform var(--motion-base) var(--vp-spring);
+}
+.vp-orb-button:hover { transform: scale(calc(1 + (1 - var(--motion-press)) * 2)); }
+.vp-orb-button:active { transform: scale(var(--vp-press)); transition-duration: var(--motion-instant); }
+.vp-orb { display: block; pointer-events: none; }
+.vp-ring {
+  position: absolute;
+  inset: -6px;
+  width: 56px;
+  height: 56px;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.vp-ring circle {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.9);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 157.08;
+  stroke-dashoffset: 0;
+  filter: drop-shadow(0 0 4px rgba(143, 123, 255, 0.9));
+  animation-name: vp-ring;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+@keyframes vp-ring { to { stroke-dashoffset: 157.08; } }
+
+.vp-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+.vp-primary {
+  position: relative;
+  height: 21px;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+/* While listening, the newest words stay in view and older ones run off the left. */
+.vp-transcript {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vp-live {
+  display: flex;
+  justify-content: flex-end;
+  text-overflow: clip;
+}
+.vp-live[data-overflow="true"] {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 28px);
+  mask-image: linear-gradient(90deg, transparent 0, #000 28px);
+}
+/* At least as wide as the line: short words sit at the left, long ones overflow to the left. */
+.vp-live > span { flex: none; min-width: 100%; }
+.vp-transcript[data-phase="thinking"],
+.vp-transcript[data-phase="sending"] { color: var(--vp-soft); }
+.vp-live > span { animation: vp-rise var(--motion-base) var(--vp-ease); }
+.vp-hint { color: var(--vp-soft); font-weight: 450; }
+.vp-shimmer {
+  background: linear-gradient(90deg, rgba(235, 240, 255, 0.45) 0%, #ffffff 40%, rgba(235, 240, 255, 0.45) 80%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: vp-shimmer 1.8s linear infinite;
+}
+.vp-warm { background-image: linear-gradient(90deg, rgba(255, 200, 190, 0.5) 0%, #fff5f0 40%, rgba(255, 200, 190, 0.5) 80%); }
+@keyframes vp-shimmer { from { background-position: 110% 0; } to { background-position: -110% 0; } }
+@keyframes vp-rise { from { opacity: 0.4; transform: translateY(calc(var(--motion-rise) / 3)); } to { opacity: 1; transform: none; } }
+
+.vp-target {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 18px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--vp-faint);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--vp-ease), color var(--motion-fast) var(--vp-ease);
+}
+.vp-target span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vp-target:hover, .vp-target[aria-expanded="true"] { background: var(--vp-raise); color: var(--vp-soft); }
+.vp-target svg:last-child { transition: transform var(--motion-base) var(--vp-spring); }
+.vp-target[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+
+.vp-input {
+  width: 100%;
+  height: 21px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--vp-ink);
+  font: inherit;
+  caret-color: var(--color-data);
+}
+.vp-input::placeholder { color: var(--vp-faint); }
+
+.vp-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vp-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--vp-raise);
+  color: var(--vp-soft);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  transition: background var(--motion-fast) var(--vp-ease), color var(--motion-fast) var(--vp-ease), transform var(--motion-base) var(--vp-spring), opacity var(--motion-fast) var(--vp-ease);
+}
+.vp-icon:hover:not(:disabled) { background: var(--vp-raise-hover); color: var(--vp-ink); }
+.vp-icon:active:not(:disabled) { transform: scale(var(--vp-press)); transition-duration: var(--motion-instant); }
+.vp-icon:disabled { opacity: 0.35; cursor: default; }
+/*
+ * The main action wears the app's accent: near-white on Graphite, the palette's colour on the others, with a sheen on
+ * top. Hover and press take the accent's own hover and press colours, as the app's buttons do, which keep the label at
+ * AA on every palette (a brighter sheen would wash a white label out on the tinted ones).
+ */
+.vp-icon[data-primary="true"] {
+  background-color: var(--color-accent);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 60%);
+  color: var(--color-accent-ink);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+.vp-icon[data-primary="true"]:hover:not(:disabled) { background-color: var(--color-accent-hover); color: var(--color-accent-ink); }
+.vp-icon[data-primary="true"]:active:not(:disabled) { background-color: var(--color-accent-press); }
+.vp-icon[data-tone="stop"] {
+  background: linear-gradient(180deg, #ff6b78, #e5414f);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(255, 92, 108, 0.16), 0 4px 14px rgba(229, 65, 79, 0.45);
+}
+/* Stop is red however it is pointed at: the accent's hover and press don't apply to it. */
+.vp-icon[data-tone="stop"]:hover:not(:disabled) { background: linear-gradient(180deg, #ff7884, #ea4b58); color: #ffffff; }
+.vp-icon[data-tone="stop"]:active:not(:disabled) { background: linear-gradient(180deg, #f2606d, #d63a47); }
+/* Close sits on the capsule's top-right edge, out of the row, so the row stays balanced; it shows on hover or focus. */
+.vp-close {
+  position: absolute;
+  top: -4px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--vp-glass);
+  box-shadow: inset 0 0 0 1px var(--vp-edge), 0 2px 6px rgba(0, 0, 0, 0.45);
+  color: var(--vp-soft);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--vp-ease), color var(--motion-fast) var(--vp-ease);
+}
+.vp-capsule:hover .vp-close, .vp-close:focus-visible { opacity: 1; }
+.vp-close:hover { color: var(--vp-ink); }
+.vp-kbd {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--vp-raise);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  color: var(--vp-faint);
+  font: 500 11px/16px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  letter-spacing: 0.02em;
+}
+.vp-wave { display: block; margin-right: 4px; }
+.vp-spinner {
+  width: 20px;
+  height: 20px;
+  margin: 0 8px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(143, 123, 255, 0), rgba(143, 123, 255, 0.2), #b7a8ff, #67c8ff);
+  -webkit-mask: radial-gradient(circle, transparent 6.5px, #000 7px);
+  mask: radial-gradient(circle, transparent 6.5px, #000 7px);
+  animation: vp-spin 0.9s linear infinite;
+}
+@keyframes vp-spin { to { transform: rotate(1turn); } }
+
+:where(.vp-stage) button:focus-visible,
+:where(.vp-stage) input:focus-visible {
+  /* The accent lifted for dark surfaces (--color-data): at least 3:1 on the glass in every palette (tests). */
+  outline: 2px solid var(--color-data);
+  outline-offset: 2px;
+}
+/* The message field sits in a clipped line, so the capsule shows that it has focus instead. */
+.vp-stage .vp-input:focus-visible { outline: none; }
+.vp-capsule:has(.vp-input:focus-visible) { --vp-edge: color-mix(in oklab, var(--color-data) 85%, transparent); }
+
+/* --- The card above it ------------------------------------------------------------------------------------------ */
+
+.vp-card {
+  display: flex;
+  flex-direction: column;
+  width: 512px;
+  max-height: 300px;
+  overflow: hidden;
+  padding: 14px 18px 16px;
+  border-radius: 22px;
+  background: var(--vp-glass);
+  box-shadow:
+    inset 0 1px 0 var(--vp-top),
+    inset 0 0 0 1px var(--vp-edge),
+    0 0 0 1px rgba(0, 0, 0, 0.35),
+    0 26px 60px -18px rgba(0, 0, 0, 0.75),
+    0 8px 20px rgba(0, 0, 0, 0.3);
+  animation: vp-card-in var(--motion-spring) var(--vp-spring);
+  user-select: text;
+}
+@keyframes vp-card-in { from { opacity: 0; transform: translateY(calc(var(--motion-rise) * 1.6)) scale(var(--motion-pop)); } to { opacity: 1; transform: none; } }
+/* A card that is going away fades and sinks the way the app's dialogs do, and takes no clicks (it has no vp-hit). */
+.vp-card[data-leaving] {
+  animation: vp-card-out var(--motion-fast) var(--ease-in) forwards;
+  pointer-events: none;
+}
+@keyframes vp-card-out { to { opacity: 0; transform: translateY(calc(var(--motion-rise) * 0.8)) scale(calc(1 - (1 - var(--motion-pop)) / 2)); } }
+
+.vp-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vp-soft);
+}
+.vp-job { max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vp-ink); font-weight: 600; }
+.vp-state { color: var(--vp-soft); }
+.vp-time { color: var(--vp-faint); font-variant-numeric: tabular-nums; }
+.vp-grow { flex: 1; }
+.vp-dim { color: var(--vp-soft); }
+.vp-demo {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(143, 123, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(143, 123, 255, 0.35);
+  color: #cbbfff;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.vp-link {
+  flex: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--vp-raise);
+  color: var(--vp-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--vp-ease);
+}
+.vp-link:hover { background: var(--vp-raise-hover); }
+
+.vp-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8b8f9c;
+}
+.vp-dot[data-state="starting"], .vp-dot[data-state="working"], .vp-dot[data-state="running"] {
+  background: #67c8ff;
+  box-shadow: 0 0 0 0 rgba(103, 200, 255, 0.6);
+  animation: vp-pulse 1.6s var(--vp-ease) infinite;
+}
+.vp-dot[data-state="waiting"] { background: var(--color-warn); box-shadow: 0 0 10px color-mix(in oklab, var(--color-warn) 70%, transparent); }
+.vp-dot[data-state="done"] { background: var(--color-up); }
+.vp-dot[data-state="failed"] { background: var(--color-down); }
+@keyframes vp-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(103, 200, 255, 0.55); }
+  70% { box-shadow: 0 0 0 7px rgba(103, 200, 255, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(103, 200, 255, 0); }
+}
+
+/* A long answer scrolls inside the card; the header, a question's buttons and notices always stay in view. */
+.vp-card > * { flex: none; }
+.vp-card > .vp-caption, .vp-picker > ul, .vp-question-text { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.vp-card > .vp-question { flex: none; display: flex; flex-direction: column; }
+/* What is being asked is never squeezed: a long answer above gives way first; a long question scrolls in its own box. */
+.vp-question-text { max-height: 4lh; }
+/* A notice under a question takes room too; the question gives two lines so the answer keeps some. */
+.vp-card:has(> .vp-notice) .vp-question-text { max-height: 2lh; }
+.vp-question > :not(.vp-question-text) { flex: none; }
+/* Where there is more below, the lower edge fades. */
+.vp-caption[data-more="true"], .vp-picker > ul[data-more="true"], .vp-question-text[data-more="true"] {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - min(28px, 35%)), transparent);
+  mask-image: linear-gradient(#000 calc(100% - min(28px, 35%)), transparent);
+}
+.vp-caption {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 450;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+}
+.vp-caption span {
+  /* Room for the lozenge at a line's ends, without moving a letter. */
+  padding: 0 3px;
+  margin: 0 -3px;
+  border-radius: 4px;
+  transition: color var(--motion-base) var(--vp-ease), background-color var(--motion-fast) var(--vp-ease), box-shadow var(--motion-fast) var(--vp-ease);
+}
+.vp-caption span[data-state="ahead"] { color: var(--vp-ahead); }
+.vp-caption span[data-state="said"] { color: var(--vp-ink); }
+/* The word being said wears a soft lozenge in the speaking colour, so it is found at a glance, not by its grey. */
+.vp-caption span[data-state="now"] {
+  color: #ffffff;
+  background-color: rgba(255, 110, 140, 0.2);
+  box-shadow: 0 0 0 2px rgba(255, 110, 140, 0.2);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.vp-question {
+  margin-top: 4px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+.vp-caption + .vp-question { margin-top: 12px; }
+.vp-question:not([data-permission="true"]) .vp-question-head { color: var(--vp-soft); }
+.vp-question[data-permission="true"] {
+  background: linear-gradient(180deg, rgba(255, 178, 64, 0.1), rgba(255, 178, 64, 0.04));
+  box-shadow: inset 0 0 0 1px rgba(255, 178, 64, 0.28);
+}
+.vp-question-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #ffcb7a;
+}
+.vp-question-text { margin: 6px 0 12px; font-size: 14px; line-height: 1.45; color: var(--vp-ink); overflow-wrap: anywhere; }
+.vp-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.vp-option {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--vp-raise);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  color: var(--vp-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--vp-ease), transform var(--motion-base) var(--vp-spring);
+}
+.vp-option:hover { background: var(--vp-raise-hover); }
+.vp-option:active { transform: scale(calc(1 - (1 - var(--vp-press)) / 2)); transition-duration: var(--motion-instant); }
+/* As the capsule's main button: the accent with a sheen, and the accent's hover and press colours. */
+.vp-option[data-primary="true"] {
+  background-color: var(--color-accent);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 60%);
+  color: var(--color-accent-ink);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.3) inset, 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+.vp-option[data-primary="true"]:hover { background-color: var(--color-accent-hover); }
+.vp-option[data-primary="true"]:active { background-color: var(--color-accent-press); }
+
+.vp-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--vp-soft);
+}
+.vp-notice:first-child, .vp-card-head + .vp-notice { margin-top: 0; }
+.vp-notice span { flex: 1; }
+.vp-notice[data-tone="warn"] { background: rgba(255, 178, 64, 0.1); color: #ffd9a0; }
+.vp-notice[data-tone="error"] { background: rgba(255, 92, 108, 0.12); color: #ffb3bb; }
+
+/* --- Where the words go ----------------------------------------------------------------------------------------- */
+
+.vp-picker { padding: 10px 8px 8px; }
+.vp-picker-title {
+  padding: 2px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vp-faint);
+}
+.vp-picker ul { margin: 0; padding: 0; list-style: none; }
+.vp-picker-title, .vp-picker-foot { flex: none; }
+/* Five and a half rows: with more jobs, the next one peeks under the fade, so the list reads as one that scrolls. */
+.vp-picker > ul { max-height: 198px; }
+.vp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--vp-ink);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.vp-row:hover, .vp-row:focus-visible { background: var(--vp-raise); }
+/* Where the words go now: an accent tint, so it stays apart from the row under the pointer. */
+.vp-row[aria-selected="true"] { background: color-mix(in oklab, var(--color-data) 16%, transparent); }
+.vp-row:focus-visible { outline-offset: -2px; }
+.vp-row { transition: background var(--motion-fast) var(--vp-ease); }
+.vp-row-icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 0 -5px;
+  border-radius: 6px;
+  background: var(--vp-raise-hover);
+}
+.vp-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vp-row-meta { color: var(--vp-faint); font-size: 12px; }
+.vp-row-check { color: var(--color-data); }
+.vp-picker-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 10px 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11.5px;
+  color: var(--vp-faint);
+}
+.vp-picker-foot span { flex: 1; }
+
+/*
+ * Reduce Motion, as the app has it: the motion tokens go to zero, so the bubble and its cards fade in and out without
+ * rising, growing or blurring, and the loops stop. The spinner rests as a still ring; the shimmer is plain text.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .vp-stage[data-shown="false"] .vp-stack { filter: none; }
+  .vp-shimmer { animation: none; color: var(--vp-ink); background: none; }
+  .vp-dot { animation: none !important; }
+  .vp-spinner { animation: none; }
+}

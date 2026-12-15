@@ -2,6 +2,7 @@
 // To do list beside what the bot knows by area and how its health moved. Each page's use, the weekly review's summary
 // and what it learned lately are under Details.
 import { useCallback, useEffect, useId, useState } from 'react';
+import { useSettleWhenReady } from '../shell/screen-transition.ts';
 import { AlertTriangle, ChevronRight, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import type { KnowledgeOverview } from '../../../src/knowledge-overview.ts';
@@ -70,9 +71,9 @@ const ScoreChart = ({ overview }: { overview: KnowledgeOverview }) => {
     <div className="flex flex-col gap-1">
       <div className="relative">
         <svg viewBox={`0 0 ${width} ${height}`} className="h-auto w-full" role="img" aria-label={`Health score over time, from ${overview.points[0]?.score ?? 0} to ${overview.health.score}.`}>
-          {chart.grid.map((line) => <line key={line.label} x1={36} x2={width - 8} y1={line.y} y2={line.y} className="stroke-line-subtle" strokeWidth={1} />)}
-          <path d={chart.area} className="fill-ink/5" />
-          <path d={chart.line} fill="none" className="stroke-ink" strokeWidth={2} strokeLinejoin="round" />
+          {chart.grid.map((line) => <line key={line.label} x1={36} x2={width - 8} y1={line.y} y2={line.y} className="stroke-line-subtle" strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
+          <path d={chart.area} className="fill-data/10" />
+          <path d={chart.line} fill="none" className="stroke-data" strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
           {shown && <line x1={shown.x} x2={shown.x} y1={8} y2={height - 30} className="stroke-line-strong" strokeWidth={1} />}
           {chart.dots.map((dot, at) => (
             <g
@@ -86,8 +87,8 @@ const ScoreChart = ({ overview }: { overview: KnowledgeOverview }) => {
               className="outline-none focus-visible:[&>circle]:stroke-focus"
             >
               <rect x={dot.x - 6} y={8} width={12} height={height - 38} fill="transparent" />
-              {dot.point.change && at !== chart.dots.length - 1 && active !== at && <circle cx={dot.x} cy={dot.y} r={3} className="fill-canvas stroke-ink" strokeWidth={1.5} />}
-              {(at === chart.dots.length - 1 || active === at) && <circle cx={dot.x} cy={dot.y} r={4.5} className="fill-ink stroke-canvas" strokeWidth={2} />}
+              {dot.point.change && at !== chart.dots.length - 1 && active !== at && <circle cx={dot.x} cy={dot.y} r={4} className="fill-canvas stroke-data" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+              {(at === chart.dots.length - 1 || active === at) && <circle cx={dot.x} cy={dot.y} r={6} className="fill-data stroke-canvas" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
             </g>
           ))}
         </svg>
@@ -134,6 +135,7 @@ export const Overview = () => {
   const navigate = useNavigate();
   const [overview, setOverview] = useState<KnowledgeOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useSettleWhenReady(overview !== null || error !== null);
 
   const load = useCallback(async () => {
     const bridge = serra();
@@ -205,7 +207,7 @@ export const Overview = () => {
                     {area.conflicts > 0 && <AlertTriangle size={12} aria-label="Has rules that disagree" className="shrink-0 text-warn" />}
                   </span>
                   <span aria-hidden className={cx('h-1.5 overflow-hidden rounded-full', area.pages ? 'bg-selected' : 'border border-dashed border-line-strong')}>
-                    <span className="block h-full rounded-full bg-ink/70" style={{ width: `${(100 * area.pages) / most}%` }} />
+                    <span className="block h-full rounded-full bg-data/75 transition-[width] duration-(--motion-slow) ease-out" style={{ width: `${(100 * area.pages) / most}%` }} />
                   </span>
                   <span className="text-right text-xs tabular-nums text-faint">{area.pages}</span>
                 </li>

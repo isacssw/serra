@@ -104,6 +104,8 @@ export interface SerraTrayOptions {
   restart(): Promise<void>;
   /** Shows the main window, creating it when it was closed. */
   openWindow(): void;
+  /** Opens the voice bubble (app/main/voice), as its shortcut does. */
+  talk?: () => void;
   /** Every profile in ⌘ order with its live status. Two or more (and not pinned): the menu lists them. */
   profiles(): readonly TrayProfile[];
   actions: TrayProfileActions;
@@ -118,13 +120,14 @@ export interface SerraTray {
   destroy(): void;
 }
 
-export const createTray = ({ iconsDir, status, profileSelected, restart, openWindow, profiles, actions, appUpdate, openUpdates, log = console.error }: SerraTrayOptions): SerraTray => {
+export const createTray = ({ iconsDir, status, profileSelected, restart, openWindow, talk, profiles, actions, appUpdate, openUpdates, log = console.error }: SerraTrayOptions): SerraTray => {
   const icons = Object.fromEntries(ICONS.map((icon) => [icon, loadIcon(iconsDir, icon, SIZE)])) as Record<TrayIcon, NativeImage>;
   const small = Object.fromEntries(ICONS.map((icon) => [icon, loadIcon(iconsDir, icon, 14)])) as Record<TrayIcon, NativeImage>;
   const tray = new Tray(icons.down);
   tray.setIgnoreDoubleClickEvents(true);
   let destroyed = false;
 
+  const talkItems = (): MenuItemConstructorOptions[] => (talk ? [{ label: 'Talk to Serra', click: () => talk() }] : []);
   const updateItems = (): MenuItemConstructorOptions[] => {
     const item = trayUpdateItem(appUpdate?.() ?? null);
     return item ? [{ label: item.label, enabled: item.enabled, click: () => openUpdates?.() }] : [];
@@ -140,6 +143,7 @@ export const createTray = ({ iconsDir, status, profileSelected, restart, openWin
       { type: 'separator' },
       ...updateItems(),
       { label: 'Open Serra', click: () => openWindow() },
+      ...talkItems(),
       { label: view.restart.label, enabled: view.restart.enabled, click: () => { void controller?.restart(); } },
     ];
     tray.setContextMenu(Menu.buildFromTemplate(template));
@@ -199,7 +203,7 @@ export const createTray = ({ iconsDir, status, profileSelected, restart, openWin
         submenu,
       };
     });
-    template.push({ type: 'separator' }, ...updateItems(), { label: 'Open Serra', click: () => openWindow() });
+    template.push({ type: 'separator' }, ...updateItems(), { label: 'Open Serra', click: () => openWindow() }, ...talkItems());
     tray.setContextMenu(Menu.buildFromTemplate(template));
   };
 

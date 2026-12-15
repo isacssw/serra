@@ -156,6 +156,8 @@ export interface JobSummary {
   links: { slack?: string; t3?: string; pr?: string };
   /** The agent run behind the job, which the app's chat view opens, on any backend. Absent when there's none yet. */
   chat?: { threadId: string; backend: 'acp' | 't3' | 'orca' };
+  /** Active or completed usage-limit recovery state for this job. */
+  limitRecovery?: { mode: 'fallback' | 'wait'; retryAt?: string; target?: string; done?: boolean };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

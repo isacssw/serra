@@ -14,7 +14,7 @@ import {
 import { useBotStatus } from '../../shell/live.ts';
 import { useProfiles } from '../../shell/profiles.tsx';
 import { openAdd } from '../../shell/AddSheet.tsx';
-import { Avatar, Button, cx, Dialog, Page, useToast } from '../../ui/index.ts';
+import { Avatar, Button, cx, Dialog, Page, useLingering, useToast } from '../../ui/index.ts';
 import { words } from '../../platform.ts';
 import { mod } from '../../shell/keys.ts';
 
@@ -81,8 +81,8 @@ const List = ({ servers }: { servers: ServerHealth[] }) => {
   );
 };
 
-const RevokeDialog = ({ server, device, onClose, onDone }: {
-  server: ServerHealth; device: ServerDevice; onClose: () => void; onDone: (devices: ServerDevice[]) => void;
+const RevokeDialog = ({ open, server, device, onClose, onDone }: {
+  open: boolean; server: ServerHealth; device: ServerDevice; onClose: () => void; onDone: (devices: ServerDevice[]) => void;
 }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +93,7 @@ const RevokeDialog = ({ server, device, onClose, onDone }: {
   };
   return (
     <Dialog
-      open
+      open={open}
       onClose={() => { if (!busy) onClose(); }}
       title={`Revoke ${device.name}?`}
       actions={(
@@ -109,7 +109,7 @@ const RevokeDialog = ({ server, device, onClose, onDone }: {
   );
 };
 
-const ForgetDialog = ({ server, onClose }: { server: ServerHealth; onClose: () => void }) => {
+const ForgetDialog = ({ open, server, onClose }: { open: boolean; server: ServerHealth; onClose: () => void }) => {
   const toast = useToast();
   const navigate = useNavigate();
   const { servers } = useProfiles();
@@ -127,7 +127,7 @@ const ForgetDialog = ({ server, onClose }: { server: ServerHealth; onClose: () =
   };
   return (
     <Dialog
-      open
+      open={open}
       onClose={() => { if (!busy) onClose(); }}
       title={`Forget ${server.name}?`}
       actions={(
@@ -144,7 +144,7 @@ const ForgetDialog = ({ server, onClose }: { server: ServerHealth; onClose: () =
 };
 
 /** Update t480: one confirm, then `Updating t480` until it says how it went. Its bots keep running their own copy. */
-const UpdateDialog = ({ server, onClose }: { server: ServerHealth; onClose: () => void }) => {
+const UpdateDialog = ({ open, server, onClose }: { open: boolean; server: ServerHealth; onClose: () => void }) => {
   const toast = useToast();
   const [state, setState] = useState<ServerUpdateView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -172,7 +172,7 @@ const UpdateDialog = ({ server, onClose }: { server: ServerHealth; onClose: () =
   const ended = state?.state && state.state !== 'updating' && state.state !== 'done' ? updateEnding(server.name, state.state, state.message) : null;
   return (
     <Dialog
-      open
+      open={open}
       onClose={() => { if (!updating) onClose(); }}
       title={ended ? ended.title : updating ? `Updating ${server.name}` : `Update ${server.name}?`}
       actions={ended
@@ -202,6 +202,9 @@ const Detail = ({ server }: { server: ServerHealth }) => {
   const [forgetting, setForgetting] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const revokeShown = useLingering(revoking);
+  const forgetShown = useLingering(forgetting || null);
+  const updateShown = useLingering(updating || null);
   const update = updateAction(server);
   const now = useNow();
   const up = server.state === 'up';
@@ -289,9 +292,9 @@ const Detail = ({ server }: { server: ServerHealth }) => {
         </div>
         <Button size="sm" className="text-down!" onClick={() => setForgetting(true)}>Forget…</Button>
       </section>
-      {revoking && <RevokeDialog server={server} device={revoking} onClose={() => setRevoking(null)} onDone={(next) => { setDevices(next); setRevoking(null); toast({ message: `${revoking.name} revoked`, tone: 'success' }); }} />}
-      {forgetting && <ForgetDialog server={server} onClose={() => setForgetting(false)} />}
-      {updating && <UpdateDialog server={server} onClose={() => setUpdating(false)} />}
+      {revokeShown && <RevokeDialog open={revoking !== null} server={server} device={revokeShown} onClose={() => setRevoking(null)} onDone={(next) => { setDevices(next); setRevoking(null); toast({ message: `${revokeShown.name} revoked`, tone: 'success' }); }} />}
+      {forgetShown && <ForgetDialog open={forgetting} server={server} onClose={() => setForgetting(false)} />}
+      {updateShown && <UpdateDialog open={updating} server={server} onClose={() => setUpdating(false)} />}
     </div>
   );
 };

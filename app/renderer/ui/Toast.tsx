@@ -14,7 +14,10 @@ export interface ToastOptions {
   duration?: number;
 }
 
-interface ToastEntry extends ToastOptions { id: number }
+interface ToastEntry extends ToastOptions { id: number; leaving?: boolean }
+
+/** How long a toast takes to leave (styles.css, `data-toast-slot`): it stays in the list until then. */
+const LEAVE_MS = 200;
 
 const ToastContext = createContext<((toast: ToastOptions) => void) | null>(null);
 const StackContext = createContext<HTMLElement | null>(null);
@@ -41,12 +44,27 @@ const icons: Record<ToastTone, ReactNode> = {
 const ToastItem = ({ toast, onDismiss }: { toast: ToastEntry; onDismiss: (id: number) => void }) => {
   const tone = toast.tone ?? 'info';
   const duration = toast.duration ?? (tone === 'error' ? 0 : 6000);
+  // A toast under the pointer or holding focus waits (WCAG 2.2.1), then goes on with the time it had left.
+  const [held, setHeld] = useState({ pointer: false, focus: false });
+  const waiting = held.pointer || held.focus;
+  const left = useRef(duration);
   useEffect(() => {
-    if (duration <= 0) return;
-    const timer = setTimeout(() => onDismiss(toast.id), duration);
-    return () => clearTimeout(timer);
-  }, [toast.id, duration, onDismiss]);
+    if (duration <= 0 || waiting) return;
+    const started = Date.now();
+    const timer = setTimeout(() => onDismiss(toast.id), left.current);
+    return () => { clearTimeout(timer); left.current = Math.max(0, left.current - (Date.now() - started)); };
+  }, [toast.id, duration, onDismiss, waiting]);
   return (
+    <div
+      data-toast-slot
+      data-leaving={toast.leaving || undefined}
+      inert={toast.leaving}
+      onPointerEnter={() => setHeld((now) => ({ ...now, pointer: true }))}
+      onPointerLeave={() => setHeld((now) => ({ ...now, pointer: false }))}
+      onFocus={() => setHeld((now) => ({ ...now, focus: true }))}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHeld((now) => ({ ...now, focus: false })); }}
+    >
+    <div className="pt-2">
     <div data-toast role={tone === 'error' ? 'alert' : 'status'} className={cx('flex items-center gap-3 rounded-xl bg-overlay px-3.5 py-2.5 text-[13px] shadow-overlay')}>
       {icons[tone]}
       <span className="flex-1">{toast.message}</span>
@@ -55,6 +73,8 @@ const ToastItem = ({ toast, onDismiss }: { toast: ToastEntry; onDismiss: (id: nu
       )}
       <Button variant="ghost" size="sm" aria-label="Dismiss" onClick={() => onDismiss(toast.id)} icon={<X size={14} />} />
     </div>
+    </div>
+    </div>
   );
 };
 
@@ -62,16 +82,30 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
   const [toasts, setToasts] = useState<ToastEntry[]>([]);
   const nextId = useRef(1);
   const [stack, setStack] = useState<HTMLElement | null>(null);
-  const dismiss = useCallback((id: number) => setToasts((list) => list.filter((toast) => toast.id !== id)), []);
+  // A dismissed toast first leaves (slides aside, the stack closes over it), then goes from the list.
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => () => { for (const timer of timers.current) clearTimeout(timer); }, []);
+  const dismiss = useCallback((id: number) => {
+    setToasts((list) => list.map((toast) => (toast.id === id ? { ...toast, leaving: true } : toast)));
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      setToasts((list) => list.filter((toast) => toast.id !== id));
+    }, LEAVE_MS);
+    timers.current.add(timer);
+  }, []);
   const show = useCallback((toast: ToastOptions) => {
     const id = nextId.current++;
-    // Keep the newest few; older ones would only pile up.
-    setToasts((list) => [...list.slice(-3), { ...toast, id }]);
+    // Keep the newest few; one already leaving finishes its exit.
+    setToasts((list) => {
+      const staying = list.filter((entry) => !entry.leaving);
+      const dropped = new Set(staying.slice(0, -3).map((entry) => entry.id));
+      return [...list.filter((entry) => !dropped.has(entry.id)), { ...toast, id }];
+    });
   }, []);
   return (
     <ToastContext.Provider value={show}>
       <StackContext.Provider value={stack}>{children}</StackContext.Provider>
-      <div ref={setStack} aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 [&>*]:pointer-events-auto">
+      <div ref={setStack} aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col [&>*]:pointer-events-auto">
         {toasts.map((toast) => <ToastItem key={toast.id} toast={toast} onDismiss={dismiss} />)}
       </div>
     </ToastContext.Provider>

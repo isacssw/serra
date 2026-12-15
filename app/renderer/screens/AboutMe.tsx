@@ -1,6 +1,7 @@
 // Knowledge → About me (SERRA-41): what every job's brief carries about the owner, exactly as a worker gets it, for
 // each audience a reply can have. It's built from the owner's confirmed pages under owner/, so it's edited there.
 import { useCallback, useEffect, useState } from 'react';
+import { useSettleWhenReady } from '../shell/screen-transition.ts';
 import { Building2, ChevronRight, FileText, Pencil, User, Users } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import {
@@ -36,6 +37,7 @@ export const AboutMe = () => {
   const [visibility, setVisibility] = useState<Visibility>('owner');
   const [about, setAbout] = useState<AboutMeData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useSettleWhenReady(about !== null || error !== null);
   const [untagged, setUntagged] = useState<{ path: string; description: string; offlimits: boolean; preview: string; text: string }[]>([]);
   const [peek, setPeek] = useState<string | null>(null);
   const [sharing, setSharing] = useState<Set<string> | null>(null);

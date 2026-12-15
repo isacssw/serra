@@ -17,7 +17,7 @@ import { SETUP_INCOMPLETE, SetupIncomplete } from '../../src/setup-incomplete.ts
 
 export type {
   AppInfo, AppPrefs, BriefDocument, Handlers, InvokeResult, Namespace, ProfileEntry, ProfilesView, SavedSection, SerraApi, SerraPushes, ServerDevice, ServerHealth, MoveView, MovePreflight, BackupView, ServerUpdateView,
-  SetupDetection, StarPromptState, Theme, UndoHandle,
+  SetupDetection, StarPromptState, Theme, Accent, UndoHandle,
 } from '../../src/api.ts';
 
 type Promisified<T> = { [M in keyof T]: T[M] extends (...args: infer A) => infer R ? (...args: A) => Promise<R> : never };
@@ -33,7 +33,7 @@ export type SerraBridge = { [N in Namespace]: Promisified<SerraApi[N]> } & {
 // Channels
 // ---------------------------------------------------------------------------------------------------------------
 
-const pushChannels = ['status', 'event', 'releaseLog', 'appUpdate', 'navigate', 'proposals', 'jobs', 'names', 'agentBackend', 'profiles', 'presence', 'servers', 'move'] as const satisfies readonly (keyof SerraPushes)[];
+const pushChannels = ['status', 'event', 'releaseLog', 'appUpdate', 'navigate', 'proposals', 'jobs', 'names', 'agentBackend', 'profiles', 'presence', 'servers', 'move', 'voice'] as const satisfies readonly (keyof SerraPushes)[];
 
 export const invokeChannel = (namespace: string, method: string): string => `serra:${namespace}.${method}`;
 export const pushChannel = (name: keyof SerraPushes): string => `serra:on.${name}`;

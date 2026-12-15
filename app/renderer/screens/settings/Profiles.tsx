@@ -14,7 +14,7 @@ import { mod } from '../../shell/keys.ts';
 import { useProfiles } from '../../shell/profiles.tsx';
 import { openAdd } from '../../shell/AddSheet.tsx';
 import { serverPath } from '../../servers.logic.ts';
-import { Avatar, Button, cx, Dialog, Page, useToast } from '../../ui/index.ts';
+import { Avatar, Button, cx, Dialog, Page, useLingering, useToast } from '../../ui/index.ts';
 import { words } from '../../platform.ts';
 
 const message = (failure: unknown): string => (failure instanceof Error ? failure.message : String(failure));
@@ -96,7 +96,7 @@ const List = ({ rows, onOpen }: { rows: ProfileRow[]; onOpen: (ref: string) => v
   );
 };
 
-const RemoveDialog = ({ row, onClose, onRemoved }: { row: ProfileRow; onClose: () => void; onRemoved: () => void }) => {
+const RemoveDialog = ({ open, row, onClose, onRemoved }: { open: boolean; row: ProfileRow; onClose: () => void; onRemoved: () => void }) => {
   const toast = useToast();
   const { refresh } = useProfiles();
   const [busy, setBusy] = useState(false);
@@ -120,7 +120,7 @@ const RemoveDialog = ({ row, onClose, onRemoved }: { row: ProfileRow; onClose: (
   ];
   return (
     <Dialog
-      open
+      open={open}
       onClose={() => { if (!busy) onClose(); }}
       title={`Remove ${row.name}?`}
       actions={(
@@ -194,6 +194,7 @@ const Detail = ({ row, onBack }: { row: ProfileRow; onBack: () => void }) => {
   const toast = useToast();
   const { view, refresh, servers } = useProfiles();
   const [removing, setRemoving] = useState(false);
+  const removeShown = useLingering(removing || null);
   const remote = row.server !== null;
   const taken = takenColors(view?.profiles ?? [], row.ref);
   const pick = async (color: string): Promise<void> => {
@@ -270,7 +271,7 @@ const Detail = ({ row, onBack }: { row: ProfileRow; onBack: () => void }) => {
           <Button size="sm" className="text-down!" onClick={() => setRemoving(true)}>Remove…</Button>
         </section>
       )}
-      {removing && <RemoveDialog row={row} onClose={() => setRemoving(false)} onRemoved={onBack} />}
+      {removeShown && <RemoveDialog open={removing} row={row} onClose={() => setRemoving(false)} onRemoved={onBack} />}
     </div>
   );
 };

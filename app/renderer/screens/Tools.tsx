@@ -7,7 +7,7 @@ import type { CliOverview } from '../../../src/clis.ts';
 import type { McpOverview, McpServer } from '../../../src/mcp.ts';
 import { useNavigate } from 'react-router';
 import { serra } from '../bridge.ts';
-import { Badge, Button, cx, Page, useToast } from '../ui/index.ts';
+import { Badge, Button, cx, Page, useToast, SkeletonRows } from '../ui/index.ts';
 import { ToolIcon } from '../ui/ToolIcon.tsx';
 import {
   brandFor, cliRows, driverGroups, providerLine, recommendationRows, recommendedCliIds, serverBrand, serverLabel, serverOrigin, serverStatus,
@@ -137,21 +137,6 @@ const List = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 /** Placeholder rows in a list's shape while it loads; `label` is for screen readers only. */
-const Pending = ({ label, rows = 2 }: { label: string; rows?: number }) => (
-  <div role="status" aria-label={label} className="divide-y divide-line-subtle rounded-xl border border-line bg-panel shadow-card">
-    {Array.from({ length: rows }, (_, index) => (
-      <div key={index} aria-hidden className="flex items-center gap-3 px-4 py-3">
-        <span className="size-7 shrink-0 rounded-lg bg-raised" />
-        <span className="flex flex-1 flex-col gap-1.5">
-          <span className="h-3 w-32 rounded bg-raised motion-safe:animate-pulse" />
-          <span className="h-2.5 w-52 rounded bg-raised motion-safe:animate-pulse" />
-        </span>
-        <span className="h-6 w-20 rounded-full bg-raised motion-safe:animate-pulse" />
-      </div>
-    ))}
-  </div>
-);
-
 const Failed = ({ text }: { text: string }) => (
   <p role="alert" className="flex items-center gap-2 rounded-xl border border-down/40 px-4 py-3 text-sm text-down">
     <CircleAlert size={15} aria-hidden /> {text}
@@ -297,7 +282,7 @@ export const Tools = () => {
         <Section title="Recommended">
         {recommendations.length
           ? <List label="Recommended tools">{recommendations.map((row) => <RecommendationItem key={row.rec.id} row={row} cli={allClis.find((entry) => entry.spec.id === row.rec.cli)} />)}</List>
-          : <Pending label="Checking recommended tools" rows={1} />}
+          : <SkeletonRows label="Checking recommended tools" rows={1} />}
       </Section>
       )}
 
@@ -310,7 +295,7 @@ export const Tools = () => {
         ) : undefined}
       >
         {mcpError && <Failed text={mcpError} />}
-        {!mcp && !mcpError && <Pending label="Loading MCP servers" rows={3} />}
+        {!mcp && !mcpError && <SkeletonRows label="Loading MCP servers" rows={3} />}
         {mcp && (
           <div className="flex flex-col gap-6">
             {driverGroups(mcp).map((group) => <ProviderGroup key={group.key} group={group} onError={onError} />)}
@@ -321,7 +306,7 @@ export const Tools = () => {
 
       <Section title="Command-line tools" aside={clis && installed.length ? `${installed.length} of ${cliList.length} installed` : undefined}>
         {cliError && <Failed text={cliError} />}
-        {!clis && !cliError && <Pending label="Looking for command-line tools" rows={2} />}
+        {!clis && !cliError && <SkeletonRows label="Looking for command-line tools" rows={2} />}
         {clis && installed.length > 0 && <List label="Installed command-line tools">{installed.map((row) => <CliItem key={row.spec.id} row={row} />)}</List>}
         {clis && notInstalled.length > 0 && (
           <details className="group rounded-xl border border-line bg-panel shadow-card">

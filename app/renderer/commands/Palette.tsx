@@ -10,6 +10,7 @@ import { routes } from '../routes.ts';
 import { routeIcons } from '../shell/Sidebar.tsx';
 import { serra } from '../bridge.ts';
 import { CLOSE_COMMAND_PALETTE, OPEN_COMMAND_PALETTE } from '../shell/events.ts';
+import { transitionTo } from '../shell/screen-transition.ts';
 import { Button, cx, useToast } from '../ui/index.ts';
 import { builtinActions } from './builtin.ts';
 import { highlightRuns, isPaletteShortcut, moveSelection } from './palette.logic.ts';
@@ -87,7 +88,7 @@ export const CommandPalette = () => {
   const listId = useId();
   const navigate = useNavigate();
   const toast = useToast();
-  const context = useMemo<ActionContext>(() => ({ bridge: serra(), navigate: (path) => { void navigate(path); }, toast }), [navigate, toast]);
+  const context = useMemo<ActionContext>(() => ({ bridge: serra(), navigate: (path) => { transitionTo((to) => { void navigate(to); }, path); }, toast }), [navigate, toast]);
 
   const resetTo = (next: Step | null): void => { setStep(next); setQuery(''); setSelected(0); setError(null); setBusy(false); };
   const show = useCallback(() => { resetTo(null); setOpen(true); }, []);

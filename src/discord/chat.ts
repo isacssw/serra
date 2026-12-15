@@ -75,6 +75,13 @@ const noticeText = (notice: Notice): string => {
       : 'I\'m waiting for you in T3: it needs an action there, such as a token, an approval, or a question Discord can\'t show. Messages here reach me once it\'s answered.';
     case 'orca-unavailable': return 'Orca isn’t running. Open Orca and this job will continue.';
     case 'images-unsupported': return `${notice.agent} can't see images, so it only got the file's path.`;
+    case 'usage-limit': {
+      if (notice.outcome === 'fallback') return `${notice.agent} hit its usage limit; retrying once on ${notice.target}.`;
+      if (notice.outcome === 'wait') return `${notice.agent} hit its usage limit; will retry automatically ${notice.retryClock ? `at ${notice.retryClock}` : `in ${notice.waitLabel}`}.`;
+      return notice.retried
+        ? `${notice.agent} hit its usage limit and the retry${notice.retryTarget ? ` on ${notice.retryTarget}` : ''} also failed. Left in Needs you.`
+        : `${notice.agent} hit its usage limit. Left in Needs you.`;
+    }
     case 'question-hint': return QUESTION_HINTS[notice.hint];
   }
 };
@@ -176,7 +183,7 @@ export const createDiscordChat = ({ api, store, botId, owner, names, channels, p
     const how = !question.options.length ? 'Reply with your answer.'
       : buttons ? (custom ? 'Press an answer, or reply with your own.' : 'Press an answer.')
         : question.multiSelect ? 'Reply with the numbers, like 1,3.' : 'Reply with a number.';
-    const who = question.id === 'permission' ? ' Only the bot owner can answer.' : '';
+    const who = question.id === 'permission' || question.id === 'usage_limit' ? ' Only the bot owner can answer.' : '';
     // A copy (`src/chat/mirrors.ts`) is answered by its buttons only: a message here would be a new request.
     const content = messageText(`${head}${listed}`, copyOf
       ? `-# From ${chatName(copyOf.chat)}${copyOf.link ? ` · ${link(copyOf.link, 'Open thread')}` : ''}`

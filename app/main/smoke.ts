@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, nativeTheme } from 'electron';
-import type { Theme } from './bridge.ts';
+import type { Accent, Theme } from './bridge.ts';
+import { accents } from './prefs.ts';
 import { codeRoot } from '../../src/config.ts';
 import { createJournal } from '../../src/knowledge-journal.ts';
 import { createProfile } from '../../src/setup.ts';
@@ -295,6 +296,26 @@ const themeControlScript = (theme: Theme): string => `(async () => {${themeHelpe
   return report('${theme}', 'Settings › Appearance');
 })()`;
 
+/** What the window shows after an accent change, read in the page. */
+interface AccentReport { dataAccent: string | null; saved: unknown; checked: string | null; overrides: number }
+
+/** Picks an accent card on Settings › Appearance and waits for the window and the saved pref to follow. */
+const accentControlScript = (accent: Accent): string => `(async () => {${themeHelpers}
+  await openAppearance();
+  document.querySelector('[data-serra-main] input[data-accent-option="${accent}"]')?.click();
+  const want = ${JSON.stringify(accent === 'graphite' ? null : accent)};
+  await wait(() => (document.documentElement.dataset.accent ?? null) === want);
+  await wait(async () => (await window.serra.app.getPrefs()).accent === '${accent}');
+  // Past the cross-fade.
+  await new Promise((r) => setTimeout(r, 400));
+  return {
+    dataAccent: document.documentElement.dataset.accent ?? null,
+    saved: (await window.serra.app.getPrefs()).accent,
+    checked: document.querySelector('[data-serra-main] input[data-accent-option]:checked')?.value ?? null,
+    overrides: [...document.documentElement.style].filter((name) => name.startsWith('--color-')).length,
+  };
+})()`;
+
 /** Picks a theme with ⌘K › Switch theme…, then checks the Appearance control followed. */
 const themePaletteScript = (theme: Theme, label: string): string => `(async () => {${themeHelpers}
   const dialog = () => document.querySelector('dialog[data-command-palette]');
@@ -364,13 +385,11 @@ const noText = (theme: string, name: string, report: ContrastReport): string =>
  * Opens one screen and measures every visible bit of text against the colours behind it (alpha layers composited,
  * colours resolved by drawing them on a canvas, so oklab and color-mix work). Disabled or faded text is skipped.
  */
-const contrastScript = (route: string, scopes = '[data-serra-sidebar], [data-serra-main]'): string => `(async () => {
-  const wait = async (check) => { for (let i = 0; i < 80 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); return check(); };
-  ${route.startsWith('#') ? `location.hash = '${route}'; await new Promise((r) => setTimeout(r, 100));` : `document.querySelector('[data-serra-sidebar] a[data-route="${route}"]')?.click();`}
-  await wait(() => document.querySelector('[data-serra-main] h1, [data-serra-main] [data-screen-label]'));
-  // With a profile, the sidebar counts load a moment later; the capture should show them.
-  ${route.startsWith('#') ? '' : "window.dispatchEvent(new Event('serra:refresh-counts')); await wait(() => document.querySelector('[data-serra-sidebar] a[data-route=proposals] span[aria-label]'));"}
-  await new Promise((r) => setTimeout(r, 400));
+/** Where the contrast check reads text on a screen. */
+const SCREEN_SCOPES = '[data-serra-sidebar], [data-serra-main]';
+
+/** Reads every text node in `scopes` against what is drawn behind it, in the page as it is now. */
+const contrastMeasure = (route: string, scopes: string): string => `
   const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const rgba = (css) => {
     ctx.clearRect(0, 0, 1, 1);
@@ -432,7 +451,53 @@ const contrastScript = (route: string, scopes = '[data-serra-sidebar], [data-ser
     dialogs: [...document.querySelectorAll('dialog')].map((d) => ({ open: d.open, title: d.querySelector('h2')?.textContent ?? null, opacity: getComputedStyle(d).opacity, animations: animations(d) })),
   };
   return { route: '${route}', checked, low, skipped, state };
+`;
+
+const contrastScript = (route: string, scopes = SCREEN_SCOPES): string => `(async () => {
+  const wait = async (check) => { for (let i = 0; i < 80 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); return check(); };
+  ${route.startsWith('#') ? `location.hash = '${route}'; await new Promise((r) => setTimeout(r, 100));` : `document.querySelector('[data-serra-sidebar] a[data-route="${route}"]')?.click();`}
+  await wait(() => document.querySelector('[data-serra-main] h1, [data-serra-main] [data-screen-label]'));
+  // With a profile, the sidebar counts load a moment later; the capture should show them.
+  ${route.startsWith('#') ? '' : "window.dispatchEvent(new Event('serra:refresh-counts')); await wait(() => document.querySelector('[data-serra-sidebar] a[data-route=proposals] span[aria-label]'));"}
+  await new Promise((r) => setTimeout(r, 400));
+${contrastMeasure(route, scopes)}})()`;
+
+/** A palette in one mode, as the Appearance picker left <html>: its inline colour tokens. */
+interface Look { accent: Accent; theme: 'light' | 'dark'; style: string }
+
+/** Opens a sidebar screen the way `contrastScript` does, without reading it. */
+const openScreenScript = (route: string): string => `(async () => {
+  const wait = async (check) => { for (let i = 0; i < 80 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); return check(); };
+  document.querySelector('[data-serra-sidebar] a[data-route="${route}"]')?.click();
+  await wait(() => document.querySelector('[data-serra-main] h1, [data-serra-main] [data-screen-label]'));
+  window.dispatchEvent(new Event('serra:refresh-counts'));
+  await wait(() => document.querySelector('[data-serra-sidebar] a[data-route=proposals] span[aria-label]'));
+  await new Promise((r) => setTimeout(r, 400));
 })()`;
+
+/**
+ * Puts `look` on <html> with transitions held, so every colour is at rest at once, then reads the screen. `null`
+ * lets transitions run again (the caller restores the real accent and theme through the picker).
+ */
+const lookScript = (look: Look | null, route: string): string => look === null
+  ? "document.getElementById('serra-smoke-hold')?.remove()"
+  : `(async () => {
+  const root = document.documentElement;
+  if (!document.getElementById('serra-smoke-hold')) {
+    const hold = document.createElement('style');
+    hold.id = 'serra-smoke-hold';
+    hold.textContent = '*, *::before, *::after, ::details-content { transition: none !important; }';
+    document.head.append(hold);
+  }
+  // A closed <details> keeps its content's style from when it last rendered (Chromium skips that subtree), so the
+  // text would read in the look before this one. Open them: what a person sees once they expand it is measured.
+  for (const details of document.querySelectorAll('[data-serra-main] details:not([open])')) details.open = true;
+  root.style.cssText = ${JSON.stringify(look.style)};
+  root.dataset.theme = '${look.theme}';
+  root.dataset.accent = '${look.accent}';
+  getComputedStyle(root).color;
+  await new Promise((r) => requestAnimationFrame(() => r()));
+${contrastMeasure(route, SCREEN_SCOPES)}})()`;
 
 /** The screens the contrast check visits: every sidebar item but Diagnostics (its checks reach T3, GitHub, Slack). */
 const routesScript = `[...document.querySelectorAll('[data-serra-sidebar] a[data-route]')].map((a) => a.dataset.route).filter((r) => r !== 'diagnostics')`;
@@ -447,6 +512,14 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
   const directory = layoutProfile();
   const shots = process.env.SERRA_SMOKE_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
+  // Screenshots from every run at one size, so before and after line up whatever the display allows the window.
+  const { debugger: devtools } = window.webContents;
+  if (shots) {
+    if (!devtools.isAttached()) devtools.attach('1.3');
+    await devtools.sendCommand('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 2, mobile: false });
+  }
+  const capture = async (): Promise<Buffer> =>
+    Buffer.from((await devtools.sendCommand('Page.captureScreenshot', { format: 'png' }) as { data: string }).data, 'base64');
   const run = async <T>(script: string): Promise<T> => await window.webContents.executeJavaScript(script) as T;
   const expect = (theme: Theme, report: ThemeReport): void => {
     const where = `${report.how} → ${theme}`;
@@ -456,6 +529,13 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
     if (report.checked !== theme) failures.push(`${where}: the Appearance control shows ${report.checked}`);
     if (nativeTheme.themeSource !== theme) failures.push(`${where}: nativeTheme.themeSource is ${nativeTheme.themeSource}`);
     if (theme !== 'system' && report.prefersDark !== (theme === 'dark')) failures.push(`${where}: the page's prefers-color-scheme did not follow nativeTheme`);
+  };
+  const expectAccent = (accent: Accent, report: AccentReport): void => {
+    console.log(`[serra] smoke accent → ${accent}: data-accent ${report.dataAccent ?? '(none)'}, saved ${String(report.saved)}, card ${report.checked}, overrides ${report.overrides}`);
+    if (report.dataAccent !== (accent === 'graphite' ? null : accent)) failures.push(`accent → ${accent}: data-accent is ${report.dataAccent ?? '(none)'}`);
+    if (report.saved !== accent) failures.push(`accent → ${accent}: the pref saved is ${String(report.saved)}`);
+    if (report.checked !== accent) failures.push(`accent → ${accent}: the Appearance picker shows ${report.checked}`);
+    if ((accent === 'graphite') !== (report.overrides === 0)) failures.push(`accent → ${accent}: <html> holds ${report.overrides} colour overrides`);
   };
   /** Selects a profile (or none) the way setup does, so the shell's gate and setup's state follow. */
   const useProfile = (dir: string | null): Promise<unknown> => run(`(async () => {
@@ -486,23 +566,23 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         reports.push(report);
         if (theme === 'light' && KNOWLEDGE_ROUTES.includes(route)) await countWords(route);
         if (shots) {
-          writeFileSync(join(shots, `${theme}-${route}.png`), (await window.webContents.capturePage()).toPNG());
+          writeFileSync(join(shots, `${theme}-${route}.png`), await capture());
           // Pages with a page open, and its Retire dialog.
           if (route === 'pages') {
             await run(`(async () => { location.hash = '#/knowledge/pages?page=owner%2Fworking-style.md'; await new Promise((r) => setTimeout(r, 400)); (document.querySelector('[data-serra-main] nav[aria-label="Pages"]')?.nextElementSibling ?? document.querySelector('[data-serra-main] textarea'))?.scrollIntoView({ block: 'start' }); await new Promise((r) => setTimeout(r, 150)); })()`);
             if (theme === 'light') await countWords('pages-detail');
-            writeFileSync(join(shots, `${theme}-pages-detail.png`), (await window.webContents.capturePage()).toPNG());
+            writeFileSync(join(shots, `${theme}-pages-detail.png`), await capture());
             await run(`(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Retire…')?.click(); await new Promise((r) => setTimeout(r, 300)); })()`);
-            writeFileSync(join(shots, `${theme}-pages-retire.png`), (await window.webContents.capturePage()).toPNG());
+            writeFileSync(join(shots, `${theme}-pages-retire.png`), await capture());
             await run(`(async () => { [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Cancel')?.click(); await new Promise((r) => setTimeout(r, 200)); })()`);
           }
           // Overview is long: what the notes do, and its lower half, scrolled into view.
           if (route === 'knowledge-overview') {
             // Details open: what each page does, then the rest.
             await run(`(async () => { for (const d of document.querySelectorAll('[data-serra-main] details')) d.open = true; await new Promise((r) => setTimeout(r, 150)); document.querySelector('#value-title')?.scrollIntoView({ block: 'start' }); await new Promise((r) => setTimeout(r, 150)); })()`);
-            writeFileSync(join(shots, `${theme}-${route}-value.png`), (await window.webContents.capturePage()).toPNG());
+            writeFileSync(join(shots, `${theme}-${route}-value.png`), await capture());
             await run(`(async () => { for (const el of document.querySelectorAll('*')) if (el.scrollHeight > el.clientHeight + 40 && getComputedStyle(el).overflowY.match(/auto|scroll/)) el.scrollTop = el.scrollHeight; await new Promise((r) => setTimeout(r, 150)); })()`);
-            writeFileSync(join(shots, `${theme}-${route}-end.png`), (await window.webContents.capturePage()).toPNG());
+            writeFileSync(join(shots, `${theme}-${route}-end.png`), await capture());
           }
         }
         if (report.checked === 0) failures.push(noText(theme, route, report));
@@ -513,7 +593,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
           const report = await run<ContrastReport>(contrastScript(hash));
           const name = `${tag}${hash.slice(2).replaceAll('/', '-')}`;
           reports.push({ ...report, route: name });
-          if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), (await window.webContents.capturePage()).toPNG());
+          if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), await capture());
           if (report.checked === 0) failures.push(noText(theme, name, report));
           for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${name} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
         }
@@ -535,7 +615,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         const report = await run<ContrastReport>(contrastScript('#/jobs/needs-you', 'dialog[open]'));
         const name = `add-${step}`;
         reports.push({ ...report, route: name });
-        if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), (await window.webContents.capturePage()).toPNG());
+        if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), await capture());
         if (report.checked === 0) failures.push(noText(theme, name, report));
         for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${name} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
         await run(`(async () => { document.querySelector('dialog[open] button[aria-label="Close"]')?.click(); await new Promise((r) => setTimeout(r, 200)); })()`);
@@ -548,7 +628,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         if (!ready) { failures.push(`${theme}: ${name} didn't open`); return; }
         const report = await run<ContrastReport>(contrastScript(hash, scope));
         reports.push({ ...report, route: name });
-        if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), (await window.webContents.capturePage()).toPNG());
+        if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), await capture());
         if (report.checked === 0) failures.push(noText(theme, name, report));
         for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${name} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
       };
@@ -613,7 +693,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         await new Promise((r) => setTimeout(r, 500));
         return Boolean(document.querySelector('[role="menu"] [data-cloud]'));
       })()`);
-      if (switcher && shots) writeFileSync(join(shots, `${theme}-switcher-cloud.png`), (await window.webContents.capturePage()).toPNG());
+      if (switcher && shots) writeFileSync(join(shots, `${theme}-switcher-cloud.png`), await capture());
       await run(`(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await new Promise((r) => setTimeout(r, 200)); })()`);
       rmSync(join(directory, 'agent-backend.json'), { force: true });
       await useProfile(null);
@@ -626,7 +706,37 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
       }
       console.log(`[serra] smoke contrast in ${theme}:`, JSON.stringify(reports.map(({ route, checked, low }) => ({ route, checked, low: low.length }))));
     }
+    // Each tinted accent, in light and dark: the Appearance picker sets it (the page, the saved pref, the card), and
+    // every screen's text reads at AA. Each screen opens once and is read in all eight looks, each the exact <html>
+    // state the picker produced, with transitions held so colours are read at rest. Graphite goes back last and must
+    // leave no override behind.
+    const looks: Look[] = [];
+    for (const accent of accents.filter((a) => a !== 'graphite')) {
+      expectAccent(accent, await run(accentControlScript(accent)));
+      const style = await run<string>('document.documentElement.style.cssText');
+      for (const theme of ['light', 'dark'] as const) looks.push({ accent, theme, style });
+    }
+    const counts = new Map(looks.map((look) => [`${look.accent} ${look.theme}`, [] as { route: string; checked: number; low: number }[]]));
+    for (const route of routes) {
+      await run(openScreenScript(route));
+      for (const look of looks) {
+        const name = `${look.accent} ${look.theme}`;
+        const report = await run<ContrastReport>(lookScript(look, route));
+        counts.get(name)?.push({ route, checked: report.checked, low: report.low.length });
+        if (shots) writeFileSync(join(shots, `${look.accent}-${look.theme}-${route}.png`), await capture());
+        if (report.checked === 0) failures.push(noText(name, route, report));
+        for (const item of report.low) failures.push(`${name}: "${item.text}" on ${route} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
+      }
+    }
+    await run(lookScript(null, ''));
+    for (const [name, list] of counts) console.log(`[serra] smoke contrast in ${name}:`, JSON.stringify(list));
+    expectAccent('graphite', await run(accentControlScript('graphite')));
   } finally {
+    if (shots && devtools.isAttached()) {
+      await devtools.sendCommand('Emulation.clearDeviceMetricsOverride').catch(() => {});
+      devtools.detach();
+    }
+    await run(accentControlScript('graphite')).catch(() => null);
     await run(themeControlScript('system')).catch(() => null);
     await useProfile(null).catch(() => null);
     rmSync(join(directory, '..'), { recursive: true, force: true });
@@ -1583,8 +1693,8 @@ export const runSmokeChecks = async (window: BrowserWindow, resendStatus: () => 
     // "Welcome back" when profiles already exist on this Mac (they are only read).
     !/^Welcome (to Serra|back)$/.test(report.renderer.setup.heading ?? '') && 'setup did not open on its welcome',
     report.renderer.setup.sidebar && 'setup shows the sidebar',
-    report.renderer.gated.length !== report.renderer.visited.length - 3 && `with no profile, ${report.renderer.gated.length} of ${report.renderer.visited.length} screens showed the setup state, not all but Updates, Appearance and Command line`,
-    ...['updates', 'settings-appearance', 'settings-command-line'].filter((route) => report.renderer.gated.includes(route)).map((route) => `${route} is gated but works without a profile`),
+    report.renderer.gated.length !== report.renderer.visited.length - 4 && `with no profile, ${report.renderer.gated.length} of ${report.renderer.visited.length} screens showed the setup state, not all but Updates, Appearance, Voice and Command line`,
+    ...['updates', 'settings-appearance', 'settings-voice', 'settings-command-line'].filter((route) => report.renderer.gated.includes(route)).map((route) => `${route} is gated but works without a profile`),
     report.renderer.visited.length < 15 && 'the sidebar does not list every screen',
     ...report.renderer.visited.filter((v) => v.heading !== v.label).map((v) => `sidebar item ${v.route} did not open its screen`),
     ...report.renderer.palette.notOpened.map((route) => `⌘K did not open the command palette on ${route}`),
