@@ -950,7 +950,7 @@ test('a settled Orca job stays quiet while Orca is down, across a restart, and i
   await bot.poll();
   assert.ok(slack.callsTo('chat.postMessage').some((call) => /Updated\./.test(String(call.text))), 'the reply was posted and the job settled');
 
-  // Each idle check and the restart's reconcile try Orca; none of them may say it's down.
+  // Each idle check tries Orca and fails; neither they nor a restart (its reconcile and next idle check) may say it's down.
   down = true;
   for (let check = 0; check < 3; check += 1) {
     await clock.advance(2 * 60_000);
