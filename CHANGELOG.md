@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+## 0.1.0-alpha.14 (2026-12-15)
+
 - **Standing-context files clean themselves up:** with `knowledge.pull` on, the bot removes a thread's `.standing/` file once no thread can use it: when the thread is idle and the knowledge snapshot it read has been cleaned up after 90 days without a new brief (its next message starts a fresh session with a new file, even when Slack can't say who sees the thread), or when no job has the thread. Never within a day of being written, and nothing outside `.standing/`. With `pull` off nothing changes. See `docs/knowledge-search.md`.
 - **Usage-limit recovery for jobs:** when a turn hits a provider usage or rate limit on T3, ACP or Orca, Serra detects it (`t3 thread show --json` top-level `error`, ACP `rate_limit` / Codex `usageLimitExceeded`, Orca error entries) and recovers according to **Settings › Worker › Usage limit** (saved under `usageLimit` in `agent-backend.json`, rollback-safe): **Ask in chat** (default when unset, posting an owner-only card with fallback, wait, or leave options), **Retry once on a fallback model** (T3 reconfigures the thread in place to keep worktree changes; ACP/Orca continues from the job's branch), **Wait and retry on reset** (parses reset times or backs off 15 minutes, survives restarts), or **Leave in Needs you**. Each turn retries at most once; chat threads get a one-line status notice, and **Jobs** shows active fallback retries, scheduled retry times, or a final **Failed** row if recovery also fails. See `docs/agent-backends.md`.
 - Fixed: idle Orca threads no longer post "Orca isn't running" during background follow-up polls after the job has already settled.
