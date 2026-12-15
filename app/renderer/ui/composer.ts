@@ -15,7 +15,7 @@ export const composerInputClass = 'resize-none bg-transparent text-ink outline-n
 
 /** The round send (or start) button. Disabled is an outline, never a grey disc. */
 export const sendButtonClass = cx(
-  'grid size-8 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors duration-150 enabled:hover:bg-accent/88',
+  'grid size-8 shrink-0 place-items-center rounded-full press bg-accent text-accent-ink enabled:hover:bg-accent/88',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
   'disabled:cursor-not-allowed disabled:border disabled:border-line-strong disabled:bg-transparent disabled:text-faint',
 );

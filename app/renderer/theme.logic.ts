@@ -20,49 +20,60 @@ export const applyTheme = (theme: Theme, root: ThemeRoot): void => {
   else root.dataset.theme = theme;
 };
 
-export interface ThemeStore {
-  current(): Theme;
+/** One app pref shown in the window at once and saved after: the theme, the accent. */
+export interface ChoiceStore<T extends string> {
+  current(): T;
   subscribe(listener: () => void): () => void;
-  /** The theme saved in prefs at launch. Applies it without saving it again. */
-  load(theme: Theme): void;
+  /** The value saved in prefs at launch. Applies it without saving it again. */
+  load(value: T): void;
   /**
-   * Applies `theme` straight away, then saves it (main sets macOS's `nativeTheme` from the saved prefs). When saving
-   * fails, the window goes back to the theme it had and the error is thrown for the caller to show.
+   * Applies `value` straight away, then saves it. When saving fails, the window goes back to the value it had and the
+   * error is thrown for the caller to show.
    */
-  set(theme: Theme): Promise<void>;
+  set(value: T): Promise<void>;
 }
 
-export const createThemeStore = ({ apply, save }: {
-  apply(theme: Theme): void;
-  /** Saves the theme in prefs and returns the one saved. */
-  save(theme: Theme): Promise<Theme>;
-}): ThemeStore => {
-  let theme: Theme = 'system';
+export interface ChoiceIo<T extends string> {
+  apply(value: T): void;
+  /** Saves the value in prefs and returns the one saved. */
+  save(value: T): Promise<T>;
+}
+
+export const createChoiceStore = <T extends string>(
+  name: string, values: readonly T[], labels: Record<T, string>, fallback: T, { apply, save }: ChoiceIo<T>,
+): ChoiceStore<T> => {
+  const valid = (value: unknown): value is T => values.includes(value as T);
+  let current: T = fallback;
   const listeners = new Set<() => void>();
-  const show = (next: Theme): void => {
-    theme = next;
+  const show = (next: T): void => {
+    current = next;
     apply(next);
     for (const listener of listeners) listener();
   };
   return {
-    current: () => theme,
+    current: () => current,
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    load: (next) => show(isTheme(next) ? next : 'system'),
+    load: (next) => show(valid(next) ? next : fallback),
     set: async (next) => {
-      if (!isTheme(next)) throw new Error(`Theme must be ${themes.map((t) => themeLabels[t]).join(', ')}.`);
-      const before = theme;
+      if (!valid(next)) throw new Error(`${name} must be ${values.map((value) => labels[value]).join(', ')}.`);
+      const before = current;
       show(next);
       try {
         const saved = await save(next);
         // Another change may have come in while this one saved; the latest one wins.
-        if (theme === next && saved !== next) show(saved);
+        if (current === next && saved !== next) show(saved);
       } catch (error) {
-        if (theme === next) show(before);
+        if (current === next) show(before);
         throw error;
       }
     },
   };
 };
+
+/** main sets macOS's `nativeTheme` from the saved prefs. */
+export type ThemeStore = ChoiceStore<Theme>;
+
+export const createThemeStore = (io: ChoiceIo<Theme>): ThemeStore => createChoiceStore('Theme', themes, themeLabels, 'system', io);
 
 /** The Appearance page's control, in ⌘K: Switch theme… then System, Light or Dark. */
 export const switchThemeAction = (store: ThemeStore, words: PlatformWords = MAC): Action => ({

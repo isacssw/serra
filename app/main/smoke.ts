@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, nativeTheme } from 'electron';
-import type { Theme } from './bridge.ts';
+import type { Accent, Theme } from './bridge.ts';
+import { accents } from './prefs.ts';
 import { codeRoot } from '../../src/config.ts';
 import { createJournal } from '../../src/knowledge-journal.ts';
 import { createProfile } from '../../src/setup.ts';
@@ -295,6 +296,26 @@ const themeControlScript = (theme: Theme): string => `(async () => {${themeHelpe
   return report('${theme}', 'Settings › Appearance');
 })()`;
 
+/** What the window shows after an accent change, read in the page. */
+interface AccentReport { dataAccent: string | null; saved: unknown; checked: string | null; overrides: number }
+
+/** Picks an accent card on Settings › Appearance and waits for the window and the saved pref to follow. */
+const accentControlScript = (accent: Accent): string => `(async () => {${themeHelpers}
+  await openAppearance();
+  document.querySelector('[data-serra-main] input[data-accent-option="${accent}"]')?.click();
+  const want = ${JSON.stringify(accent === 'graphite' ? null : accent)};
+  await wait(() => (document.documentElement.dataset.accent ?? null) === want);
+  await wait(async () => (await window.serra.app.getPrefs()).accent === '${accent}');
+  // Past the cross-fade.
+  await new Promise((r) => setTimeout(r, 400));
+  return {
+    dataAccent: document.documentElement.dataset.accent ?? null,
+    saved: (await window.serra.app.getPrefs()).accent,
+    checked: document.querySelector('[data-serra-main] input[data-accent-option]:checked')?.value ?? null,
+    overrides: [...document.documentElement.style].filter((name) => name.startsWith('--color-')).length,
+  };
+})()`;
+
 /** Picks a theme with ⌘K › Switch theme…, then checks the Appearance control followed. */
 const themePaletteScript = (theme: Theme, label: string): string => `(async () => {${themeHelpers}
   const dialog = () => document.querySelector('dialog[data-command-palette]');
@@ -447,6 +468,8 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
   const directory = layoutProfile();
   const shots = process.env.SERRA_SMOKE_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
+  // Screenshots from every run at one size, so before and after line up whatever the display.
+  if (shots) window.setContentSize(1280, 820);
   const run = async <T>(script: string): Promise<T> => await window.webContents.executeJavaScript(script) as T;
   const expect = (theme: Theme, report: ThemeReport): void => {
     const where = `${report.how} → ${theme}`;
@@ -456,6 +479,13 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
     if (report.checked !== theme) failures.push(`${where}: the Appearance control shows ${report.checked}`);
     if (nativeTheme.themeSource !== theme) failures.push(`${where}: nativeTheme.themeSource is ${nativeTheme.themeSource}`);
     if (theme !== 'system' && report.prefersDark !== (theme === 'dark')) failures.push(`${where}: the page's prefers-color-scheme did not follow nativeTheme`);
+  };
+  const expectAccent = (accent: Accent, report: AccentReport): void => {
+    console.log(`[serra] smoke accent → ${accent}: data-accent ${report.dataAccent ?? '(none)'}, saved ${String(report.saved)}, card ${report.checked}, overrides ${report.overrides}`);
+    if (report.dataAccent !== (accent === 'graphite' ? null : accent)) failures.push(`accent → ${accent}: data-accent is ${report.dataAccent ?? '(none)'}`);
+    if (report.saved !== accent) failures.push(`accent → ${accent}: the pref saved is ${String(report.saved)}`);
+    if (report.checked !== accent) failures.push(`accent → ${accent}: the Appearance picker shows ${report.checked}`);
+    if ((accent === 'graphite') !== (report.overrides === 0)) failures.push(`accent → ${accent}: <html> holds ${report.overrides} colour overrides`);
   };
   /** Selects a profile (or none) the way setup does, so the shell's gate and setup's state follow. */
   const useProfile = (dir: string | null): Promise<unknown> => run(`(async () => {
@@ -626,7 +656,26 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
       }
       console.log(`[serra] smoke contrast in ${theme}:`, JSON.stringify(reports.map(({ route, checked, low }) => ({ route, checked, low: low.length }))));
     }
+    // Each tinted accent, in light and dark: the Appearance picker sets it (the page, the saved pref, the card), and
+    // every screen's text reads at AA. Graphite goes back last and must leave no override behind.
+    for (const accent of accents.filter((a) => a !== 'graphite')) {
+      expectAccent(accent, await run(accentControlScript(accent)));
+      for (const theme of ['light', 'dark'] as const) {
+        await run(themeControlScript(theme));
+        const counts: { route: string; checked: number; low: number }[] = [];
+        for (const route of routes) {
+          const report = await run<ContrastReport>(contrastScript(route));
+          counts.push({ route, checked: report.checked, low: report.low.length });
+          if (shots) writeFileSync(join(shots, `${accent}-${theme}-${route}.png`), (await window.webContents.capturePage()).toPNG());
+          if (report.checked === 0) failures.push(noText(`${accent} ${theme}`, route, report));
+          for (const item of report.low) failures.push(`${accent} ${theme}: "${item.text}" on ${route} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
+        }
+        console.log(`[serra] smoke contrast in ${accent} ${theme}:`, JSON.stringify(counts));
+      }
+    }
+    expectAccent('graphite', await run(accentControlScript('graphite')));
   } finally {
+    await run(accentControlScript('graphite')).catch(() => null);
     await run(themeControlScript('system')).catch(() => null);
     await useProfile(null).catch(() => null);
     rmSync(join(directory, '..'), { recursive: true, force: true });

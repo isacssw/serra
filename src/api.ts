@@ -48,9 +48,13 @@ import type {
 
 export type Theme = 'system' | 'light' | 'dark';
 
+/** The window's palette: Graphite (the original monochrome look) or one of four tinted ones, in light and dark alike. */
+export type Accent = 'graphite' | 'iris' | 'tide' | 'jade' | 'dune';
+
 /** App preferences, kept by the app (electron-store), never in the bot's profile. */
 export interface AppPrefs {
   theme: Theme;
+  accent: Accent;
   /** The route the window showed last, restored on launch. */
   lastScreen: string | null;
   window: { width: number; height: number; x?: number; y?: number; maximized: boolean };

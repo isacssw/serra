@@ -1,16 +1,16 @@
-// The window's entry point: apply prefs (theme, last screen), then render the app.
+// The window's entry point: apply prefs (theme, accent, last screen), then render the app.
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { serra } from './bridge.ts';
 import { initialPath } from './routes.ts';
 import { isSetupPath, SETUP_PATH } from './setup/setup.logic.ts';
-import { themeStore } from './theme.ts';
+import { accentStore, goLive, themeStore } from './theme.ts';
 import './styles.css';
 
 const boot = async (): Promise<void> => {
   const prefs = await serra()?.app.getPrefs().catch(() => null);
-  if (prefs) themeStore.load(prefs.theme);
+  if (prefs) { themeStore.load(prefs.theme); accentStore.load(prefs.accent); }
   const setup = await serra()?.setup.progress().catch(() => null) ?? null;
   // Open on the saved screen unless the URL already names one (a reload keeps where it was).
   if (!window.location.hash || window.location.hash === '#/') {
@@ -26,6 +26,7 @@ const boot = async (): Promise<void> => {
   const root = document.getElementById('root');
   if (!root) throw new Error('The page has no #root element.');
   createRoot(root).render(<StrictMode><App setup={setup} /></StrictMode>);
+  requestAnimationFrame(goLive);
 };
 
 void boot();

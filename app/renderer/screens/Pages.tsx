@@ -19,7 +19,7 @@ const readBody = (page: KnowledgePage, body: string): string => {
   const card = aboutCard(page.path, body);
   return card.title.toLowerCase() === pageLabel(page).toLowerCase() ? card.body : body;
 };
-import { Badge, Button, cx, Dialog, EmptyState, Page, useToast } from '../ui/index.ts';
+import { Badge, Button, cx, Dialog, EmptyState, Page, useToast, SkeletonText } from '../ui/index.ts';
 import { fieldClass } from '../ui/field.ts';
 import {
   badgeLabel, currentRules, badgeTitle, badgeTone, editorState, filterPages, groupByArea, keepSelection, localDate, markVerified,
@@ -491,7 +491,7 @@ export const Pages = () => {
                 ))}
               </ul>
             )}
-            {page && saved === null && !readError && <p className="text-[13px] text-muted">Loading…</p>}
+            {page && saved === null && !readError && <SkeletonText label="Loading the page" />}
             {page && state && (
               <>
                 <RulesNote

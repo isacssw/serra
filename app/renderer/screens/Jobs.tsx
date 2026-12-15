@@ -17,7 +17,7 @@ import { othersNeedingYou, profileRows, showsSwitcher } from '../profiles.logic.
 import { resumePath } from '../setup/setup.logic.ts';
 import { useSetup } from '../setup/SetupState.tsx';
 import { useFirstTry } from '../setup/ChatStep.tsx';
-import { Avatar, Badge, BrandMark, Button, Dialog, EmptyState, Page, Select, cx, useToast } from '../ui/index.ts';
+import { Avatar, Badge, BrandMark, Button, Dialog, EmptyState, Page, Select, cx, useToast, SkeletonRows } from '../ui/index.ts';
 import { registerActions } from '../commands/registry.ts';
 import { RunChat, type ChatRun } from './chat/RunChat.tsx';
 import {
@@ -426,7 +426,7 @@ export const Jobs = ({ group }: { group: JobGroup }) => {
           </p>
         )}
         <OthersNeedYou />
-        {load.state === 'loading' && <p className="flex items-center gap-2 text-sm text-muted"><LoaderCircle size={14} className="animate-spin" /> Loading jobs…</p>}
+        {load.state === 'loading' && <SkeletonRows label="Loading jobs" rows={3} />}
         {load.state === 'error' && (
           <div role="alert" className="flex items-center justify-between gap-4 rounded-lg border border-down/40 px-3 py-2 text-sm text-down">
             <span>{load.message}</span>
@@ -466,7 +466,7 @@ export const Jobs = ({ group }: { group: JobGroup }) => {
                       className={EMPTY_CLASS}
                       icon={<ListChecks size={18} strokeWidth={1.75} />}
                       title="Finish setup to get requests"
-                      action={<Button size="sm" onClick={() => void navigate(resumePath(setup.progress))}>Continue setup</Button>}
+                      action={<Button size="sm" variant="primary" onClick={() => void navigate(resumePath(setup.progress))}>Continue setup</Button>}
                     />
                   )
                   : (

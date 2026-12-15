@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Button } from './Button.tsx';
 
@@ -17,15 +17,24 @@ export interface DialogProps {
 export const Dialog = ({ open, onClose, title, description, children, actions }: DialogProps) => {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  // Closing animates (styles.css), so the content stays until the dialog has faded out.
+  const [closing, setClosing] = useState(false);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      setClosing(false);
       dialog.showModal();
       // The browser focuses the first control (the close button); a dialog can name a safer one with data-autofocus.
       dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     }
-    if (!open && dialog.open) dialog.close();
+    if (!open && dialog.open) {
+      dialog.close();
+      setClosing(true);
+      const timer = setTimeout(() => setClosing(false), 200);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
   }, [open]);
   return (
     <dialog
@@ -35,7 +44,7 @@ export const Dialog = ({ open, onClose, title, description, children, actions }:
       onClick={(event) => { if (event.target === ref.current) onClose(); }}
       className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-2xl border-0 bg-overlay p-0 text-ink shadow-overlay backdrop:bg-scrim"
     >
-      {open && (
+      {(open || closing) && (
         <div className="flex flex-col gap-4 p-5">
           <div className="flex items-start justify-between gap-4">
             <div className="flex flex-col gap-1">

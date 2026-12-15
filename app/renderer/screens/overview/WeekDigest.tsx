@@ -73,7 +73,7 @@ export const ReviewControls = ({ weekly, ran, onChanged }: { weekly: boolean; ra
     <div className="flex items-center gap-3">
       <button type="button" role="switch" aria-checked={weekly} onClick={() => void toggle()} className="group flex h-8 items-center gap-2 rounded-lg px-1 text-[13px] text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus">
         <span aria-hidden className={cx('relative h-4 w-7 rounded-full border transition-colors duration-150', weekly ? 'border-transparent bg-accent' : 'border-line-control bg-field')}>
-          <span className={cx('absolute top-1/2 size-3 -translate-y-1/2 rounded-full shadow-sm transition-[left] duration-150', weekly ? 'left-[13px] bg-accent-ink' : 'left-0.5 bg-faint')} />
+          <span className={cx('absolute top-1/2 size-3 -translate-y-1/2 rounded-full shadow-sm transition-[left] duration-(--motion-spring) ease-spring', weekly ? 'left-[13px] bg-accent-ink' : 'left-0.5 bg-faint')} />
         </span>
         Weekly review
       </button>

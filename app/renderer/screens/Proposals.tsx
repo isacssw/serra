@@ -10,7 +10,7 @@ import type { UndoHandle } from '../../main/bridge.ts';
 import type { InterviewPreview } from '../../../src/tasks.ts';
 import { serra } from '../bridge.ts';
 import { REFRESH_COUNTS, announceTaskStart } from '../shell/events.ts';
-import { Button, cx, Dialog, EmptyState, Page, Select, TextArea, useToast } from '../ui/index.ts';
+import { Button, cx, Dialog, EmptyState, Page, Select, TextArea, useToast, SkeletonText } from '../ui/index.ts';
 import { PageBody } from './PageBody.tsx';
 import { aboutCard, sectionTitle } from './about.logic.ts';
 import { RuleDiff } from './proposals/RuleDiff.tsx';
@@ -255,7 +255,7 @@ export const Proposals = () => {
           <Queue proposals={proposals} selected={selected} onSelect={setSelected} />
           <div className="flex min-w-0 flex-1 flex-col gap-5 pt-5 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:border-l lg:border-line lg:pr-1 lg:pl-8">
             {diffError && <p role="alert" className="text-sm text-down">{diffError}</p>}
-            {!diff && !diffError && <p className="text-[13px] text-muted">Loading…</p>}
+            {!diff && !diffError && <SkeletonText label="Loading the change" lines={3} />}
             {diff && bridge && (
               <>
                 <header className="flex flex-col gap-1">

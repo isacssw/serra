@@ -1,11 +1,12 @@
-// App preferences: window size and place, theme, last screen, the profile folder the app manages, and when to ask
+// App preferences: window size and place, theme and accent, last screen, the profile folder the app manages, and when to ask
 // for a GitHub star.
 // Pure logic here; `prefs-store.ts` keeps them in electron-store. Nothing about the bot lives in prefs.
 import { isAbsolute } from 'node:path';
-import type { AppPrefs, StarPromptState, Theme } from './bridge.ts';
+import type { Accent, AppPrefs, StarPromptState, Theme } from './bridge.ts';
 
 export const defaultPrefs: AppPrefs = {
   theme: 'system',
+  accent: 'graphite',
   lastScreen: null,
   window: { width: 1100, height: 720, maximized: false },
   profileDir: null,
@@ -22,6 +23,7 @@ export interface PrefsStore {
 }
 
 const themes: readonly Theme[] = ['system', 'light', 'dark'];
+export const accents: readonly Accent[] = ['graphite', 'iris', 'tide', 'jade', 'dune'];
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** The setup form's fields (`ProfileDraft`), the only keys a saved draft may hold. */
 const DRAFT_FIELDS = ['botName', 'botId', 'ownerName', 'ownerSlackUserId', 'githubLogin', 'projectPath', 'remote', 'baseRef', 'githubRepo', 't3Bin', 'directory', 'chat', 'agent'];
@@ -64,6 +66,9 @@ const parseField = (key: string, value: unknown): Partial<AppPrefs> => {
     case 'theme':
       if (!themes.includes(value as Theme)) throw new Error(`theme must be one of ${themes.join(', ')}.`);
       return { theme: value as Theme };
+    case 'accent':
+      if (!accents.includes(value as Accent)) throw new Error(`accent must be one of ${accents.join(', ')}.`);
+      return { accent: value as Accent };
     case 'lastScreen':
       if (value !== null && (typeof value !== 'string' || value.length > 200)) throw new Error('lastScreen must be a route or null.');
       return { lastScreen: value };

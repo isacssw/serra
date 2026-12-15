@@ -10,6 +10,7 @@ export { GitHubMark } from './GitHubMark.tsx';
 export { Input } from './Input.tsx';
 export { Segmented } from './Segmented.tsx';
 export { Select } from './Select.tsx';
+export { SkeletonRows, SkeletonText } from './Skeleton.tsx';
 export { TextArea } from './TextArea.tsx';
 export { Page } from './Page.tsx';
 export { Table, TBody, Td, Th, THead, Tr } from './Table.tsx';

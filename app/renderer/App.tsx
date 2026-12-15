@@ -44,6 +44,7 @@ import { MoveDialog } from './shell/MoveDialog.tsx';
 import { useBadgeCounts, useBotStatus } from './shell/live.ts';
 import { FollowNavigation } from './shell/navigate.ts';
 import { focusScreen, Shortcuts } from './shell/Shortcuts.tsx';
+import { ScreenTransitions } from './shell/screen-transition.ts';
 import { Sidebar } from './shell/Sidebar.tsx';
 import { StarPrompt } from './shell/StarPrompt.tsx';
 import { UpdatePrompt } from './shell/UpdatePrompt.tsx';
@@ -135,6 +136,7 @@ const Shell = () => {
       <AddSheet />
       <MoveDialog />
       <ScrollToTop />
+      <ScreenTransitions />
       <StarPrompt status={status} jobs={currentJobs} />
       <UpdatePrompt />
       <AppMenuOffer />

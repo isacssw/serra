@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { CLOSE_COMMAND_PALETTE } from './events.ts';
+import { transitionTo } from './screen-transition.ts';
 import { isMac } from './keys.ts';
 import { NEW_TASK_PATH, shortcutPath } from './shortcuts.logic.ts';
 
@@ -32,7 +33,7 @@ export const Shortcuts = () => {
       event.preventDefault();
       const palette = document.querySelector('dialog[data-command-palette][open]');
       window.dispatchEvent(new Event(CLOSE_COMMAND_PALETTE));
-      void navigate(path);
+      transitionTo((to) => { void navigate(to); }, path);
       // With the palette open, focus moves as it closes, so don't treat that as the owner moving on.
       focusScreen(path, palette ? null : document.activeElement);
     };
