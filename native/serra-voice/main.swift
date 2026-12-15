@@ -248,7 +248,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
       if a.quality.rawValue != b.quality.rawValue { return a.quality.rawValue > b.quality.rawValue }
       return (a.language == "en-US" ? 0 : 1) < (b.language == "en-US" ? 0 : 1)
     }
-    voice = english.first { $0.name == wanted || $0.identifier == wanted }
+    // Settings lists "Zoe (Premium)"; the voice's own name is "Zoe". Either works, and the best quality of a name wins.
+    let wantedName = wanted?.replacingOccurrences(of: #"\s*\((?:Premium|Enhanced)\)$"#, with: "", options: .regularExpression)
+    voice = byQuality.first { $0.identifier == wanted || $0.name == wanted || $0.name == wantedName }
       ?? byQuality.first { $0.quality != .default }
       ?? english.first { $0.name == "Samantha" }
       ?? AVSpeechSynthesisVoice(language: "en-US")

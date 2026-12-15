@@ -21,8 +21,13 @@ saved. The first time, macOS asks for permission to use the microphone. Voice ne
 bubble takes typed messages only.
 
 Serra speaks with the best system voice installed. The built-in compact voices sound robotic. For a natural voice, open
-System Settings › Accessibility › Spoken Content › System Voice › Manage Voices, and download a **Premium** or
-**Enhanced** voice. Serra uses it the next time it starts. To choose a specific voice, set `SERRA_VOICE` to its name.
+System Settings › Accessibility › Read & Speak (called Spoken Content before macOS 26), click ⓘ next to System voice,
+and under English download a **Premium** voice (such as Zoe or Ava) or an **Enhanced** one. Eloquence and novelty voices
+sound robotic, and Siri voices can't be used by other apps. Serra uses the new voice the next time it starts. To choose a
+specific voice, set `SERRA_VOICE` to its full name as listed, such as `SERRA_VOICE="Zoe (Premium)"`.
+
+When a job finishes without writing anything, the bubble shows that and stays silent. Serra names a job by your request
+without its greeting ("Hey, I want you to…"), and doesn't name the job you're talking to at all.
 
 ## Trying it without real jobs
 

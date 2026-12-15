@@ -39,11 +39,25 @@ export const parseUtterance = (raw: string): Utterance => {
 export const chatBackend = (backend: string | undefined): 'acp' | 't3' | 'orca' =>
   backend?.startsWith('acp') ? 'acp' : backend === 'orca' ? 'orca' : 't3';
 
-/** A job's title as it is spoken: short, without a trailing period. */
-const spokenTitle = (title: string): string => {
-  const words = title.trim().replace(/[.:;]+$/, '').split(/\s+/);
-  return words.length > 7 ? `${words.slice(0, 7).join(' ')}…` : words.join(' ');
+/** How a spoken request opens before it says anything: greetings, Serra's name, and "I just want you to"-style asks. */
+const OPENER = /^(?:(?:hey|hi|hello|ok(?:ay)?|so|right|um+|uh+|serra)\b[\s,.!]*|(?:i\s+|i'd\s+)?(?:just\s+|really\s+)?(?:want|need|would like|like)\s+(?:you\s+)?to\s+|(?:can|could|would|will)\s+you\s+(?:please\s+)?|please\s+|let's\s+|go ahead and\s+)+/i;
+const SMALL_WORD = /^(?:a|an|the|to|of|for|and|or|in|on|with|that|this|it|my|me)$/i;
+
+/**
+ * A job's name as Serra says it: a new job's title is the request as spoken, so its greeting and "I want you to" are
+ * taken off and it is cut to a few words, never mid-phrase on a small word. `Hey, I just want you to fix the login bug
+ * on staging` → `Fix the login bug on staging`.
+ */
+export const jobName = (title: string): string => {
+  const bare = title.trim().replace(OPENER, '').replace(/[.:;!?…]+$/, '');
+  const words = bare.split(/\s+/).filter(Boolean).slice(0, 6);
+  while (words.length > 2 && SMALL_WORD.test(words.at(-1) ?? '')) words.pop();
+  const name = words.join(' ');
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : 'that job';
 };
+
+/** A job named mid-sentence, quoted so the words read as a name. */
+const quoted = (title: string): string => `“${jobName(title)}”`;
 
 export interface JobRow { key: string; group: 'needs you' | 'running' | 'done'; title: string; lastActivityAt: string; chat?: { threadId: string; backend: 'acp' | 't3' | 'orca' } }
 
@@ -56,7 +70,7 @@ export const targetsFrom = (jobs: JobRow[], max = 5): VoiceTarget[] => {
   return [NEW_JOB, ...rows.flatMap((job): VoiceTarget[] => (job.chat ? [{
     id: job.chat.threadId,
     kind: 'job',
-    title: job.title,
+    title: jobName(job.title),
     threadId: job.chat.threadId,
     backend: job.chat.backend,
     status: job.group === 'needs you' ? 'waiting' : job.group === 'running' ? 'running' : 'idle',
@@ -64,26 +78,32 @@ export const targetsFrom = (jobs: JobRow[], max = 5): VoiceTarget[] => {
 };
 
 /** Serra's fixed lines. Each takes only titles and counts, never worker text. */
+/**
+ * Serra's own lines, in the first person, like a coworker answering. A `job` of null is the job you are talking to,
+ * which needs no name ("It needs your OK"); any other job is named.
+ */
 export const lines = {
-  starting: (): string => 'On it. Starting a new job.',
-  sent: (job: string): string => `Sent to ${spokenTitle(job)}.`,
-  queued: (job: string): string => `Sent. ${spokenTitle(job)} is busy, so it'll read that next.`,
-  needsYou: (job: string): string => `${spokenTitle(job)} needs you.`,
-  permission: (job: string): string => `${spokenTitle(job)} wants your OK to go on. Take a look.`,
-  waitingIn: (job: string, where: 'T3' | 'Orca'): string => `${spokenTitle(job)} is waiting for you in ${where}.`,
-  replied: (job: string): string => `${spokenTitle(job)} replied. The details are on screen.`,
-  failed: (job: string): string => `${spokenTitle(job)} hit a problem. The details are on screen.`,
-  noReply: (job: string): string => `Still nothing from ${spokenTitle(job)}.`,
+  starting: (): string => "On it. I'll start a new job for that.",
+  sent: (job: string | null): string => (job ? `Got it. I've passed that on to ${quoted(job)}.` : "Got it. I've passed that on."),
+  queued: (job: string | null): string => `Got it. ${job ? `${quoted(job)} is` : "It's"} still busy, so it'll pick that up next.`,
+  needsYou: (job: string | null): string => (job ? `${quoted(job)} needs you. Take a look.` : 'It needs you. Take a look.'),
+  permission: (job: string | null): string => `${job ? quoted(job) : 'It'} needs your OK to go on. Take a look.`,
+  waitingIn: (job: string | null, where: 'T3' | 'Orca'): string => `${job ? `${quoted(job)} is` : "It's"} waiting for you in ${where}.`,
+  replied: (job: string | null): string => (job ? `${quoted(job)} is done. The details are on screen.` : "That's done. The details are on screen."),
+  /** Shown, never said: the worker finished without anything to tell you. */
+  quietDone: (job: string | null): string => (job ? `${quoted(job)} finished, with nothing to report.` : 'Finished, with nothing to report.'),
+  failed: (job: string | null): string => (job ? `${quoted(job)} ran into a problem. The details are on screen.` : 'That ran into a problem. The details are on screen.'),
+  noReply: (job: string | null): string => (job ? `Still nothing back from ${quoted(job)}.` : 'Still nothing back on that.'),
   didntCatch: (): string => "Sorry, I didn't catch that.",
-  startBot: (): string => 'Serra is stopped. Start it to send that.',
+  startBot: (): string => "I'm stopped right now. Start me, then send that again.",
   needsYouCount: (titles: string[]): string => (titles.length === 0
     ? 'Nothing needs you right now.'
-    : titles.length === 1 ? `One job needs you: ${spokenTitle(titles[0] ?? '')}.` : `${titles.length} jobs need you. First up: ${spokenTitle(titles[0] ?? '')}.`),
+    : titles.length === 1 ? `One job needs you: ${quoted(titles[0] ?? '')}.` : `${titles.length} jobs need you. First up, ${quoted(titles[0] ?? '')}.`),
   runningCount: (titles: string[]): string => (titles.length === 0
-    ? 'Nothing is running right now.'
-    : titles.length === 1 ? `One job is running: ${spokenTitle(titles[0] ?? '')}.` : `${titles.length} jobs are running, including ${spokenTitle(titles[0] ?? '')}.`),
+    ? "Nothing's running right now."
+    : titles.length === 1 ? `One job is running: ${quoted(titles[0] ?? '')}.` : `${titles.length} jobs are running, including ${quoted(titles[0] ?? '')}.`),
 } as const;
 
 /** Prefix an outcome with the job's name when it isn't the one the bubble is showing. */
 export const withJob = (job: string, lead: string, current: string | null): string =>
-  (current && current === job ? lead : `${spokenTitle(job)}: ${lead}`);
+  (current && current === job ? lead : `${quoted(job)}: ${lead}`);

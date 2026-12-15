@@ -7,7 +7,7 @@ import type { RunChat } from '../../../src/agent/runs-view.ts';
 import type { StartedTask } from '../../../src/tasks.ts';
 import type { HelperCommand, HelperEvent, SpeechHelper } from './helper.ts';
 import { safeForSpeech, spokenLead } from './speech.logic.ts';
-import { chatBackend, lines, NEW_JOB, parseUtterance, RING_MS, STICKY_MS, targetsFrom, withJob, type JobRow } from './voice.logic.ts';
+import { chatBackend, jobName, lines, NEW_JOB, parseUtterance, RING_MS, STICKY_MS, targetsFrom, withJob, type JobRow } from './voice.logic.ts';
 import { baselineOf, newWatch, observe, type Line, type Snapshot, type Watch } from './watch.logic.ts';
 
 type Run = { threadId: string; backend: 'acp' | 't3' | 'orca' };
@@ -75,6 +75,9 @@ const snapshotOf = (chat: RunChat): Snapshot => ({
   lines: chat.lines.flatMap((entry): Line[] => (entry.role === 'user' || entry.role === 'assistant' ? [{ role: entry.role, text: entry.text }] : [])),
   waiting: chat.waiting[0] ? { requestId: chat.waiting[0].requestId } : null,
 });
+
+/** What the bot records for a run that wrote nothing. */
+const QUIET = /^\s*\(quiet\)\s*$/i;
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -153,6 +156,9 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
       update({ targets: known, target: known.find((entry) => entry.id === target.id) ?? target });
     } catch (error) { log(`[serra] voice: could not list jobs: ${message(error)}`); }
   };
+  /** Null for the job you are talking to (Serra says "it"), else its title, so the line names it. */
+  const nameFor = (title: string): string | null =>
+    ((view.target.kind === 'job' && view.target.title === title) || view.activity?.job === title ? null : title);
   const stick = (target: VoiceTarget): void => {
     sticky = target.kind === 'job' ? { target, until: now() + STICKY_MS } : null;
     update({ target });
@@ -267,10 +273,11 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
         const started = await engine.start(text);
         if (at !== generation) return;
         const run: Run = { threadId: started.threadId, backend: chatBackend(started.backend) };
-        const job: VoiceTarget = { id: run.threadId, kind: 'job', title: started.title, threadId: run.threadId, backend: run.backend, status: 'running' };
+        // A new job's title is the request as said: the bubble shows and says it by its name.
+        const job: VoiceTarget = { id: run.threadId, kind: 'job', title: jobName(started.title), threadId: run.threadId, backend: run.backend, status: 'running' };
         stick(job);
-        watch(run, started.title, [], { id: `send-${now()}`, text, first: true });
-        update({ phase: 'idle', activity: { job: started.title, state: 'starting', since: now() } });
+        watch(run, job.title, [], { id: `send-${now()}`, text, first: true });
+        update({ phase: 'idle', activity: { job: job.title, state: 'starting', since: now() } });
         say(lines.starting());
         void refreshTargets();
       } else {
@@ -286,7 +293,7 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
         watch(run, target.title, baseline, { id: `send-${now()}`, text });
         stick(target);
         update({ phase: 'idle', activity: { job: target.title, state: 'working', since: now() } });
-        say(busyRun ? lines.queued(target.title) : lines.sent(target.title));
+        say(busyRun ? lines.queued(nameFor(target.title)) : lines.sent(nameFor(target.title)));
       }
     } catch (error) {
       if (at !== generation) return;
@@ -342,21 +349,29 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
       for (const event of events) {
         switch (event.kind) {
           case 'reply': {
+            // The bot's mark for a run that wrote nothing: shown, never read out.
+            if (QUIET.test(event.text)) {
+              const quiet = lines.quietDone(shown === entry.title ? null : entry.title);
+              update({ activity: { job: entry.title, state: 'done', since: now() }, caption: { id: `quiet-${now()}`, text: quiet, upTo: quiet.length, speaking: false } });
+              show();
+              settle();
+              break;
+            }
             const lead = spokenLead(event.text);
             update({ activity: { job: entry.title, state: 'done', since: now() } });
             cue('done');
-            say(lead ? withJob(entry.title, lead, shown) : lines.replied(entry.title));
+            say(lead ? withJob(entry.title, lead, shown) : lines.replied(shown === entry.title ? null : entry.title));
             break;
           }
-          case 'replied': update({ activity: { job: entry.title, state: 'done', since: now() } }); say(lines.replied(entry.title)); break;
-          case 'failed': update({ activity: { job: entry.title, state: 'failed', since: now() } }); say(lines.failed(entry.title)); break;
-          case 'neutral': say(event.failed ? lines.failed(entry.title) : lines.replied(entry.title)); break;
+          case 'replied': update({ activity: { job: entry.title, state: 'done', since: now() } }); say(lines.replied(nameFor(entry.title))); break;
+          case 'failed': update({ activity: { job: entry.title, state: 'failed', since: now() } }); say(lines.failed(nameFor(entry.title))); break;
+          case 'neutral': say(event.failed ? lines.failed(nameFor(entry.title)) : lines.replied(nameFor(entry.title))); break;
           case 'waiting': {
             const card = cardFrom(chat, entry.title);
             update({ card, activity: { job: entry.title, state: 'waiting', since: now() } });
             cue('attention');
             show();
-            say(card?.permission ? lines.permission(entry.title) : lines.needsYou(entry.title));
+            say(card?.permission ? lines.permission(shown === entry.title ? null : entry.title) : lines.needsYou(shown === entry.title ? null : entry.title));
             break;
           }
           case 'waiting-elsewhere': {
@@ -364,7 +379,7 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
             update({ elsewhere: { job: entry.title, where, link: chat.link ?? null }, activity: { job: entry.title, state: 'waiting', since: now() } });
             cue('attention');
             show();
-            say(lines.waitingIn(entry.title, where));
+            say(lines.waitingIn(shown === entry.title ? null : entry.title, where));
             break;
           }
         }
@@ -374,7 +389,8 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
       if (!entry.watch.pending.length && chat.status !== 'waiting') watched.delete(entry.key);
       else if (now() - entry.since > GIVE_UP_MS) {
         watched.delete(entry.key);
-        update({ caption: { id: `quiet-${now()}`, text: lines.noReply(entry.title), upTo: lines.noReply(entry.title).length, speaking: false } });
+        const still = lines.noReply(nameFor(entry.title));
+        update({ caption: { id: `quiet-${now()}`, text: still, upTo: still.length, speaking: false } });
       }
     } catch (error) {
       log(`[serra] voice: could not read ${entry.title}: ${message(error)}`);

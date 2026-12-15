@@ -23,9 +23,10 @@ const speakInlineCode = (sentence: string): string | null => {
 
 /** Markdown emphasis, links and list marks as plain words. */
 const plain = (text: string): string => text
-  .replace(PR_URL, (_match, number: string) => `pull request ${number}`)
+  // Links first: a pull request's URL inside `[PR #130](…)` would otherwise be rewritten and break the link.
   .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
   .replace(/\[([^\]]+)\]\((?:[^)]*)\)/g, '$1')
+  .replace(PR_URL, (_match, number: string) => `pull request ${number}`)
   .replace(/(\*\*|__)(.+?)\1/g, '$2')
   .replace(/(^|[\s(])[*_]([^*_\n]+)[*_](?=[\s).,!?:;]|$)/g, '$1$2')
   .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '')
@@ -56,7 +57,8 @@ export const spokenLead = (markdown: string, max = MAX_WORDS): string | null => 
   for (const raw of sentencesOf(first.replace(/\n/g, ' '))) {
     const withCode = speakInlineCode(raw);
     if (withCode === null) continue;
-    const prOnly = withCode.replace(PR_URL, 'pull request');
+    // A Markdown link is heard as its words, so only a bare URL drops the sentence.
+    const prOnly = withCode.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(PR_URL, 'pull request');
     if (URL.test(prOnly) || PATH.test(prOnly)) continue;
     const sentence = plain(withCode);
     if (!sentence) continue;

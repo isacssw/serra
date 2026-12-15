@@ -7,7 +7,7 @@ import type { RunChat } from '../src/agent/runs-view.ts';
 import type { HelperCommand, HelperEvent } from '../app/main/voice/helper.ts';
 import { createVoiceSession, type VoiceEngine } from '../app/main/voice/session.ts';
 import { safeForSpeech, spokenLead } from '../app/main/voice/speech.logic.ts';
-import { chatBackend, lines, parseUtterance, targetsFrom } from '../app/main/voice/voice.logic.ts';
+import { chatBackend, jobName, lines, parseUtterance, targetsFrom } from '../app/main/voice/voice.logic.ts';
 import { baselineOf, newWatch, observe, type Line, type Watch } from '../app/main/voice/watch.logic.ts';
 import { captionPieces, elapsed, hotkeyLabel, moodOf } from '../app/renderer/voice/pill.logic.ts';
 
@@ -37,6 +37,14 @@ test('a sentence with a path or a URL is dropped whole; a pull request is read a
   assert.equal(spokenLead('Set `const x = require("y")` first.'), null);
 });
 
+test('a Markdown link is read as its words, a pull request link included', () => {
+  assert.equal(
+    spokenLead("Voice isn't in the Serra you have installed yet. It's in [PR #130](https://github.com/acme/project/pull/130), which is open.\n\nMore."),
+    "Voice isn't in the Serra you have installed yet. It's in PR #130, which is open.",
+  );
+  assert.equal(spokenLead('The fix is in [the docs](https://example.com/docs).'), 'The fix is in the docs.');
+});
+
 test('a long reply is cut at a sentence end, and a single long sentence at a word', () => {
   const sentence = 'This sentence has exactly ten words in it for counting.';
   const lead = spokenLead(Array.from({ length: 6 }, () => sentence).join(' '));
@@ -61,6 +69,16 @@ test('an utterance is a status question, a new job, a follow-up, or nothing', ()
   assert.deepEqual(parseUtterance('New job: add dark mode to settings'), { kind: 'say', text: 'Add dark mode to settings', newJob: true });
   assert.deepEqual(parseUtterance('also cover the expired case'), { kind: 'say', text: 'also cover the expired case', newJob: false });
   assert.deepEqual(parseUtterance('new task'), { kind: 'empty' });
+});
+
+test('Serra names a job by its request without the greeting, and the job you are talking to not at all', () => {
+  assert.equal(jobName('Hey, I just want you to fix the login bug on staging.'), 'Fix the login bug on staging');
+  assert.equal(jobName('Can you please add a dark mode toggle to the settings page'), 'Add a dark mode toggle');
+  assert.equal(jobName('Serra, rename the deploy step'), 'Rename the deploy step');
+  assert.equal(jobName('Hey'), 'that job');
+  assert.equal(lines.sent(null), "Got it. I've passed that on.");
+  assert.equal(lines.sent('Hey, I just want you to fix the login bug'), "Got it. I've passed that on to “Fix the login bug”.");
+  assert.ok(!lines.permission(null).includes('“'));
 });
 
 test('the picker lists New job, then jobs that need you, then running, then done', () => {
@@ -240,7 +258,7 @@ test('a permission card is announced, and answered by a click', async (t) => {
   const card = voice.view().card;
   assert.equal(card?.permission, true);
   assert.deepEqual(card?.options.map((option) => option.label), ['Allow once', 'Deny']);
-  assert.equal(voice.commands.filter((command) => command.cmd === 'speak').at(-1)?.text, lines.permission('Fix the login bug'));
+  assert.equal(voice.commands.filter((command) => command.cmd === 'speak').at(-1)?.text, lines.permission(null));
 
   voice.session.handlers.act({ kind: 'answer', value: 'allow' });
   await voice.tick(0);
@@ -261,7 +279,7 @@ test('a follow-up to a job that is busy says it is queued', async (t) => {
   busy.session.handlers.act({ kind: 'send' });
   await busy.tick(0);
   assert.ok(busy.calls.includes('reply:Also cover the expired case'));
-  assert.equal(busy.commands.filter((command) => command.cmd === 'speak').at(-1)?.text, lines.queued('Fix the login bug'));
+  assert.equal(busy.commands.filter((command) => command.cmd === 'speak').at(-1)?.text, lines.queued(null));
 });
 
 test('a follow-up’s answer is spoken even when the job hands out its live lines', async (t) => {
@@ -291,6 +309,24 @@ test('a follow-up’s answer is spoken even when the job hands out its live line
   live.status = 'idle';
   await said();
   assert.equal(voice.commands.filter((command) => command.cmd === 'speak').at(-1)?.text, 'Covered the expired case too.');
+});
+
+test('a job that finished without a word shows it, and says nothing', async (t) => {
+  let entries: Line[] = [user('Tidy the README')];
+  let status: RunChat['status'] = 'running';
+  const voice = harness(t, { chat: (threadId) => chatOf(threadId, status, entries) });
+  voice.session.handlers.act({ kind: 'type' });
+  voice.session.handlers.act({ kind: 'draft', text: 'Tidy the README' });
+  voice.session.handlers.act({ kind: 'send' });
+  await voice.tick(0);
+  voice.emit({ type: 'spoken', id: 'say-1', how: 'done' });
+  entries = [user('Tidy the README'), bot('(quiet)')];
+  status = 'idle';
+  await voice.tick(1000);
+  const spoken = voice.commands.filter((command) => command.cmd === 'speak').map((command) => (command.cmd === 'speak' ? command.text : ''));
+  assert.deepEqual(spoken, [lines.starting()]);
+  assert.equal(voice.view().caption?.text, lines.quietDone(null));
+  assert.equal(voice.view().activity?.state, 'done');
 });
 
 test('muted, Serra’s words show as a caption and nothing is spoken', async (t) => {
