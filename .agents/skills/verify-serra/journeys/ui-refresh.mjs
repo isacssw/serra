@@ -12,16 +12,22 @@ export default async ({ page, out, assert, need, note, shot, go }) => {
     mkdirSync(dir, { recursive: true });
     const cdp = await page.context().newCDPSession(page);
     const times = [];
+    let recording = true;
     cdp.on('Page.screencastFrame', async (frame) => {
+      // Frames still in flight after the stop belong to the restored window size: drop them.
+      if (!recording) return;
       writeFileSync(join(dir, `${String(times.length).padStart(4, '0')}.jpg`), Buffer.from(frame.data, 'base64'));
       times.push(frame.metadata.timestamp);
       await cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
     });
     // One fixed viewport, the smoke screenshots' size: the window alone can report two sizes and mix frame scales.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
+    await page.waitForFunction(() => window.innerWidth === 1280 && window.innerHeight === 820);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, everyNthFrame: 1, maxWidth: 1280, maxHeight: 820 });
     try { await page.waitForTimeout(300); await act(); await page.waitForTimeout(700); }
     finally {
+      recording = false;
       await cdp.send('Page.stopScreencast').catch(() => {});
       await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
       writeFileSync(join(dir, 'times.json'), JSON.stringify(times));

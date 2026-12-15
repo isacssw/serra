@@ -71,9 +71,9 @@ const ScoreChart = ({ overview }: { overview: KnowledgeOverview }) => {
     <div className="flex flex-col gap-1">
       <div className="relative">
         <svg viewBox={`0 0 ${width} ${height}`} className="h-auto w-full" role="img" aria-label={`Health score over time, from ${overview.points[0]?.score ?? 0} to ${overview.health.score}.`}>
-          {chart.grid.map((line) => <line key={line.label} x1={36} x2={width - 8} y1={line.y} y2={line.y} className="stroke-line-subtle" strokeWidth={1} />)}
+          {chart.grid.map((line) => <line key={line.label} x1={36} x2={width - 8} y1={line.y} y2={line.y} className="stroke-line-subtle" strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
           <path d={chart.area} className="fill-data/10" />
-          <path d={chart.line} fill="none" className="stroke-data" strokeWidth={2} strokeLinejoin="round" />
+          <path d={chart.line} fill="none" className="stroke-data" strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
           {shown && <line x1={shown.x} x2={shown.x} y1={8} y2={height - 30} className="stroke-line-strong" strokeWidth={1} />}
           {chart.dots.map((dot, at) => (
             <g
@@ -87,8 +87,8 @@ const ScoreChart = ({ overview }: { overview: KnowledgeOverview }) => {
               className="outline-none focus-visible:[&>circle]:stroke-focus"
             >
               <rect x={dot.x - 6} y={8} width={12} height={height - 38} fill="transparent" />
-              {dot.point.change && at !== chart.dots.length - 1 && active !== at && <circle cx={dot.x} cy={dot.y} r={3} className="fill-canvas stroke-data" strokeWidth={1.5} />}
-              {(at === chart.dots.length - 1 || active === at) && <circle cx={dot.x} cy={dot.y} r={4.5} className="fill-data stroke-canvas" strokeWidth={2} />}
+              {dot.point.change && at !== chart.dots.length - 1 && active !== at && <circle cx={dot.x} cy={dot.y} r={4} className="fill-canvas stroke-data" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+              {(at === chart.dots.length - 1 || active === at) && <circle cx={dot.x} cy={dot.y} r={6} className="fill-data stroke-canvas" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
             </g>
           ))}
         </svg>

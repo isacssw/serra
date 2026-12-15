@@ -44,13 +44,15 @@ const icons: Record<ToastTone, ReactNode> = {
 const ToastItem = ({ toast, onDismiss }: { toast: ToastEntry; onDismiss: (id: number) => void }) => {
   const tone = toast.tone ?? 'info';
   const duration = toast.duration ?? (tone === 'error' ? 0 : 6000);
-  // A toast under the pointer or holding focus waits (WCAG 2.2.1); leaving starts its time again.
+  // A toast under the pointer or holding focus waits (WCAG 2.2.1), then goes on with the time it had left.
   const [held, setHeld] = useState({ pointer: false, focus: false });
   const waiting = held.pointer || held.focus;
+  const left = useRef(duration);
   useEffect(() => {
     if (duration <= 0 || waiting) return;
-    const timer = setTimeout(() => onDismiss(toast.id), duration);
-    return () => clearTimeout(timer);
+    const started = Date.now();
+    const timer = setTimeout(() => onDismiss(toast.id), left.current);
+    return () => { clearTimeout(timer); left.current = Math.max(0, left.current - (Date.now() - started)); };
   }, [toast.id, duration, onDismiss, waiting]);
   return (
     <div

@@ -71,7 +71,7 @@ const ThemeControl = () => {
   );
 };
 
-/** A small window drawn in `accent`'s own colours (in the mode the app shows now): sidebar, selection, a button. */
+/** A small window drawn in `accent`'s own colours (in the mode the app shows now): sidebar, selection, a meter, a button. */
 const Preview = ({ accent }: { accent: Accent }) => (
   <span aria-hidden style={accentStyle(accent)} className="flex h-[72px] overflow-hidden rounded-[9px] border border-line bg-canvas">
     <span className="flex w-[34%] flex-col gap-1 border-r border-line bg-sidebar p-1.5">
@@ -88,6 +88,7 @@ const Preview = ({ accent }: { accent: Accent }) => (
       <span className="flex flex-col gap-1 rounded-[4px] border border-line bg-panel p-1.5">
         <span className="h-0.5 w-5/6 rounded-full bg-muted/70" />
         <span className="h-0.5 w-2/3 rounded-full bg-faint/60" />
+        <span className="mt-0.5 h-1 rounded-full bg-track"><span className="block h-full w-3/5 rounded-full bg-data" /></span>
       </span>
       <span className="mt-auto ml-auto h-2.5 w-8 rounded-[3px] bg-accent" />
     </span>

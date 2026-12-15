@@ -165,7 +165,8 @@ body {
 @keyframes serra-rise { from { opacity: 0; translate: 0 var(--motion-rise); } }
 dialog {
   opacity: 0;
-  scale: var(--motion-pop);
+  /* Half the pop of a menu: a dialog carries text, and a smaller grow reads as settling rather than zooming. */
+  scale: calc(1 - (1 - var(--motion-pop)) / 2);
   translate: 0 var(--motion-rise);
   transition:
     opacity var(--motion-fast) var(--ease-in),
@@ -180,8 +181,8 @@ dialog[open] {
   translate: 0 0;
   transition:
     opacity var(--motion-base) var(--ease-out),
-    scale var(--motion-spring) var(--ease-spring),
-    translate var(--motion-spring) var(--ease-spring),
+    scale var(--motion-slow) var(--ease-spring),
+    translate var(--motion-slow) var(--ease-spring),
     overlay var(--motion-base) allow-discrete,
     display var(--motion-base) allow-discrete;
 }
