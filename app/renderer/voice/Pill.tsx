@@ -24,24 +24,30 @@ const useNow = (on: boolean, ms = 1000): number => {
   return now;
 };
 
-/** The pointer is on the bubble: clicks reach it instead of passing through to the app behind. */
-const useHover = (): { onPointerEnter: () => void; onPointerLeave: () => void } => {
-  const inside = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const tell = (on: boolean): void => { void serra()?.voice.hover(on).catch(() => {}); };
-  return {
-    onPointerEnter: () => {
-      inside.current += 1;
-      if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-      if (inside.current === 1) tell(true);
-    },
-    onPointerLeave: () => {
-      inside.current = Math.max(0, inside.current - 1);
-      // Moving from the card to the capsule leaves one and enters the other; wait a moment before letting go.
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => { timer.current = null; if (inside.current === 0) tell(false); }, 60);
-    },
-  };
+/**
+ * The pointer is on the bubble: clicks reach it instead of passing through to the app behind. The window forwards
+ * pointer moves while it lets clicks through, so each move checks what is under the pointer. Enter and leave events
+ * aren't enough: a card that goes away under the pointer never sends its leave, and the bubble would stay unclickable.
+ * When the bubble hides, the app lets clicks through again, so the next time it shows, the first move tells it anew.
+ */
+const useHitTest = (shown: boolean): void => {
+  const told = useRef<boolean | null>(null);
+  useEffect(() => { if (!shown) told.current = null; }, [shown]);
+  useEffect(() => {
+    const tell = (on: boolean): void => {
+      if (told.current === on) return;
+      told.current = on;
+      void serra()?.voice.hover(on).catch(() => {});
+    };
+    const move = (event: MouseEvent): void => { tell(event.target instanceof Element && event.target.closest('.vp-hit') !== null); };
+    const out = (): void => tell(false);
+    document.addEventListener('mousemove', move);
+    document.documentElement.addEventListener('mouseleave', out);
+    return () => {
+      document.removeEventListener('mousemove', move);
+      document.documentElement.removeEventListener('mouseleave', out);
+    };
+  }, []);
 };
 
 const IconButton = ({ label, onClick, primary, tone, children, disabled }: { label: string; onClick: () => void; primary?: boolean; tone?: 'stop'; children: ReactNode; disabled?: boolean }) => (
@@ -101,12 +107,12 @@ const Notice = ({ notice }: { notice: NonNullable<VoiceView['notice']> }) => {
 };
 
 /** Above the capsule: the job the words went to, then what Serra says, or what the job is waiting on. */
-const Response = ({ view, now, hover }: { view: VoiceView; now: number; hover: ReturnType<typeof useHover> }) => {
+const Response = ({ view, now }: { view: VoiceView; now: number }) => {
   const { activity, caption, card, elsewhere, notice } = view;
   if (!activity && !caption && !card && !elsewhere && !notice) return null;
   const canOpen = activity !== null || card !== null || elsewhere !== null;
   return (
-    <section className="vp-card vp-hit" aria-label="Serra" {...hover}>
+    <section className="vp-card vp-hit" aria-label="Serra">
       {activity || view.demo ? (
         <header className="vp-card-head">
           {activity ? (
@@ -136,11 +142,11 @@ const Response = ({ view, now, hover }: { view: VoiceView; now: number; hover: R
 
 const ROW_META: Record<NonNullable<VoiceTarget['status']>, string> = { waiting: 'needs you', running: 'working', idle: 'earlier', failed: 'stopped' };
 
-const Picker = ({ view, close, hover }: { view: VoiceView; close: () => void; hover: ReturnType<typeof useHover> }) => {
+const Picker = ({ view, close }: { view: VoiceView; close: () => void }) => {
   const pick = (target: VoiceTarget): void => { act({ kind: 'target', id: target.id }); close(); };
   const key = hotkeyLabel(view.hotkey);
   return (
-    <section className="vp-card vp-picker vp-hit" aria-label="Where your words go" {...hover}>
+    <section className="vp-card vp-picker vp-hit" aria-label="Where your words go">
       <div className="vp-picker-title">Talk to</div>
       <ul role="listbox" aria-label="Jobs">
         {view.targets.map((target) => (
@@ -175,7 +181,7 @@ const LiveTranscript = ({ text }: { text: string }) => {
   return <span ref={line} className="vp-transcript vp-live" data-overflow={overflow}><span>{text}</span></span>;
 };
 
-const Capsule = ({ view, openPicker, hover }: { view: VoiceView; openPicker: () => void; hover: ReturnType<typeof useHover> }) => {
+const Capsule = ({ view, openPicker }: { view: VoiceView; openPicker: () => void }) => {
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(view.draft);
   useEffect(() => { if (view.typing) { setDraft(view.draft); input.current?.focus(); } }, [view.typing, view.draft]);
@@ -206,7 +212,7 @@ const Capsule = ({ view, openPicker, hover }: { view: VoiceView; openPicker: () 
   }
 
   return (
-    <div className="vp-capsule vp-hit" data-wide={wide} data-mood={mood} style={{ ['--vp-level' as string]: phase === 'listening' ? view.level.toFixed(3) : '0' }} {...hover}>
+    <div className="vp-capsule vp-hit" data-wide={wide} data-mood={mood} style={{ ['--vp-level' as string]: phase === 'listening' ? view.level.toFixed(3) : '0' }}>
       <button type="button" className="vp-orb-button" aria-label={phase === 'listening' ? 'Stop listening' : 'Talk'} onClick={() => act({ kind: 'toggle' })}>
         <Orb mood={mood} level={phase === 'listening' ? view.level : 0} beat={view.caption?.upTo ?? 0} />
         {view.ring ? <Ring key={view.ring.startedAt} ring={view.ring} /> : null}
@@ -258,7 +264,6 @@ const Capsule = ({ view, openPicker, hover }: { view: VoiceView; openPicker: () 
 export const Pill = () => {
   const [view, setView] = useState<VoiceView | null>(null);
   const [picking, setPicking] = useState(false);
-  const hover = useHover();
   const lastCue = useRef<number | null>(null);
 
   useEffect(() => {
@@ -289,13 +294,14 @@ export const Pill = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [onKey]);
 
+  useHitTest(view?.shown === true);
   const now = useNow(view?.activity !== null && view?.activity !== undefined);
   if (!view) return null;
   return (
     <main className="vp-stage" data-shown={view.shown}>
       <div className="vp-stack">
-        {picking ? <Picker view={view} close={() => setPicking(false)} hover={hover} /> : <Response view={view} now={now} hover={hover} />}
-        <Capsule view={view} openPicker={() => setPicking((open) => !open)} hover={hover} />
+        {picking ? <Picker view={view} close={() => setPicking(false)} /> : <Response view={view} now={now} />}
+        <Capsule view={view} openPicker={() => setPicking((open) => !open)} />
       </div>
     </main>
   );

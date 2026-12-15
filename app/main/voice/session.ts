@@ -142,7 +142,7 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
       hideTimer = null;
       if (hovered || busy()) return;
       update({ shown: false, caption: null, notice: null, elsewhere: null });
-      host.hide();
+      hovered = false; host.hide();
     }, HIDE_AFTER_MS);
   };
   const settle = (): void => { if (!busy()) hideLater(); };
@@ -507,7 +507,7 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
       }
       case 'mute': update({ muted: !view.muted }); if (!view.muted) return; hush(); return;
       case 'hush': hush(); return;
-      case 'dismiss': cancel(); hush(); update({ shown: false, caption: null, notice: null, elsewhere: null }); host.hide(); return;
+      case 'dismiss': cancel(); hush(); update({ shown: false, caption: null, notice: null, elsewhere: null }); hovered = false; host.hide(); return;
       case 'fix':
         if (action.what === 'start-bot') { update({ notice: { text: 'Starting Serra…', tone: 'info' } }); engine.startBot().then(() => update({ notice: null }), (error: unknown) => update({ notice: { text: message(error), tone: 'error' } })); return; }
         host.openSettings(action.what);
