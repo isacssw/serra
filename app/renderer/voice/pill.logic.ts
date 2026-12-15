@@ -14,8 +14,10 @@ type WordState = 'said' | 'now' | 'ahead';
 export interface CaptionPiece { text: string; state: WordState }
 
 /**
- * The caption cut into words and the spaces between them, each marked by where the voice has got to (`upTo`, a character
- * offset): words before it are said, the one it is in is being said, the rest are ahead.
+ * The caption cut into words and the spaces between them, each marked by where the voice has got to. `upTo` is a
+ * character offset: while speaking, the end of the word being said (the speech helper reports each word as it starts,
+ * as its start plus its length), so words that end before it are said, the one it falls in or ends at is being said,
+ * and the rest are ahead. Not speaking, it is all said.
  */
 export const captionPieces = (text: string, upTo: number, speaking: boolean): CaptionPiece[] => {
   const pieces: CaptionPiece[] = [];
@@ -24,7 +26,7 @@ export const captionPieces = (text: string, upTo: number, speaking: boolean): Ca
   while ((match = pattern.exec(text)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
-    const state: WordState = !speaking || end <= upTo ? 'said' : start < upTo ? 'now' : 'ahead';
+    const state: WordState = !speaking || end < upTo ? 'said' : start < upTo ? 'now' : 'ahead';
     pieces.push({ text: match[0], state: match[1] ? (state === 'now' ? 'said' : state) : state });
   }
   return pieces;

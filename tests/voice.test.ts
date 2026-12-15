@@ -177,6 +177,10 @@ test('the pill shows shortcuts the Mac way and lights caption words as they are 
   const pieces = captionPieces('Fixed the bug.', 7, true);
   assert.deepEqual(pieces.map((piece) => piece.state), ['said', 'said', 'now', 'ahead', 'ahead']);
   assert.ok(captionPieces('Fixed the bug.', 0, false).every((piece) => piece.state === 'said'));
+  // As the helper reports it: the word's start plus its length, so the word ending there is the one being said.
+  assert.deepEqual(captionPieces('Fixed the bug.', 5, true).map((piece) => piece.state), ['now', 'ahead', 'ahead', 'ahead', 'ahead']);
+  assert.deepEqual(captionPieces('Fixed the bug.', 9, true).map((piece) => piece.state), ['said', 'said', 'now', 'ahead', 'ahead']);
+  assert.ok(captionPieces('Fixed the bug.', 0, true).every((piece) => piece.state === 'ahead'));
   assert.equal(elapsed(0, 45_000), '45s');
   assert.equal(elapsed(0, 5 * 60_000), '5m');
   assert.equal(moodOf({ phase: 'idle', card: null, elsewhere: null, notice: null }), 'rest');

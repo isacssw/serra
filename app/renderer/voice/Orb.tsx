@@ -25,7 +25,8 @@ export const Orb = ({ mood, level, beat, size = 40 }: { mood: Mood; level: numbe
   const canvas = useRef<HTMLCanvasElement>(null);
   const target = useRef({ mood, level, beat });
   target.current = { mood, level, beat };
-  const redraw = reducedMotion() ? `${mood}:${beat}` : '';
+  // Reduce Motion: one still frame per mood, the same light each time, so the orb changes colour and nothing moves.
+  const redraw = reducedMotion() ? mood : '';
 
   useEffect(() => {
     const element = canvas.current;
@@ -45,7 +46,7 @@ export const Orb = ({ mood, level, beat, size = 40 }: { mood: Mood; level: numbe
     let swell = 0;
     let lastBeat = target.current.beat;
     let bump = 0;
-    let time = Math.random() * 100;
+    let time = still ? 1.2 : Math.random() * 100;
     let last = performance.now();
     let frame = 0;
 

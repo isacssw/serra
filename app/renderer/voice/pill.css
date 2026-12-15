@@ -264,8 +264,8 @@ html.voice-pill #root {
 /* Close sits on the capsule's top-right edge, out of the row, so the row stays balanced; it shows on hover or focus. */
 .vp-close {
   position: absolute;
-  top: -6px;
-  right: -6px;
+  top: -4px;
+  right: 2px;
   display: grid;
   place-items: center;
   width: 22px;
@@ -279,7 +279,7 @@ html.voice-pill #root {
   opacity: 0;
   transition: opacity var(--motion-fast) var(--vp-ease), color var(--motion-fast) var(--vp-ease);
 }
-.vp-capsule:hover .vp-close, .vp-capsule:focus-within .vp-close { opacity: 1; }
+.vp-capsule:hover .vp-close, .vp-close:focus-visible { opacity: 1; }
 .vp-close:hover { color: var(--vp-ink); }
 .vp-kbd {
   padding: 2px 7px;
@@ -311,7 +311,7 @@ html.voice-pill #root {
 }
 /* The message field sits in a clipped line, so the capsule shows that it has focus instead. */
 .vp-stage .vp-input:focus-visible { outline: none; }
-.vp-capsule:has(.vp-input:focus-visible) { outline: 2px solid var(--color-data); outline-offset: 2px; }
+.vp-capsule:has(.vp-input:focus-visible) { --vp-edge: color-mix(in oklab, var(--color-data) 85%, transparent); }
 
 /* --- The card above it ------------------------------------------------------------------------------------------ */
 
@@ -410,7 +410,14 @@ html.voice-pill #root {
 
 /* A long answer scrolls inside the card; the header, a question's buttons and notices always stay in view. */
 .vp-card > * { flex: none; }
-.vp-card > .vp-caption, .vp-picker > ul { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.vp-card > .vp-caption, .vp-picker > ul, .vp-question-text { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.vp-card > .vp-question { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.vp-question > :not(.vp-question-text) { flex: none; }
+/* Where there is more below, the lower edge fades. */
+.vp-caption[data-more="true"], .vp-picker > ul[data-more="true"], .vp-question-text[data-more="true"] {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+}
 .vp-caption {
   margin: 0;
   font-size: 16px;
@@ -419,8 +426,10 @@ html.voice-pill #root {
   letter-spacing: -0.012em;
   text-wrap: pretty;
 }
-.vp-caption[data-more="true"] { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
 .vp-caption span {
+  /* Room for the lozenge at a line's ends, without moving a letter. */
+  padding: 0 3px;
+  margin: 0 -3px;
   border-radius: 4px;
   transition: color var(--motion-base) var(--vp-ease), background-color var(--motion-fast) var(--vp-ease), box-shadow var(--motion-fast) var(--vp-ease);
 }
@@ -458,7 +467,7 @@ html.voice-pill #root {
   text-transform: uppercase;
   color: #ffcb7a;
 }
-.vp-question-text { margin: 6px 0 12px; font-size: 14px; line-height: 1.45; color: var(--vp-ink); }
+.vp-question-text { margin: 6px 0 12px; font-size: 14px; line-height: 1.45; color: var(--vp-ink); overflow-wrap: anywhere; }
 .vp-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .vp-option {
   height: 32px;
@@ -476,9 +485,15 @@ html.voice-pill #root {
 }
 .vp-option:hover { background: var(--vp-raise-hover); }
 .vp-option:active { transform: scale(calc(1 - (1 - var(--vp-press)) / 2)); transition-duration: var(--motion-instant); }
-.vp-option[data-primary="true"] { background: var(--color-accent); color: var(--color-accent-ink); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); }
-.vp-option[data-primary="true"]:hover { background: var(--color-accent-hover); }
-.vp-option[data-primary="true"]:active { background: var(--color-accent-press); }
+/* As the capsule's main button: a solid accent with a sheen that brightens on hover and deepens on press. */
+.vp-option[data-primary="true"] {
+  background-color: var(--color-accent);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 60%);
+  color: var(--color-accent-ink);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.3) inset, 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+.vp-option[data-primary="true"]:hover { background-color: var(--color-accent); background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.06) 70%); }
+.vp-option[data-primary="true"]:active { background-image: linear-gradient(180deg, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.04)); }
 
 .vp-notice {
   display: flex;
@@ -492,7 +507,7 @@ html.voice-pill #root {
   background: rgba(255, 255, 255, 0.05);
   color: var(--vp-soft);
 }
-.vp-notice:first-child { margin-top: 0; }
+.vp-notice:first-child, .vp-card-head + .vp-notice { margin-top: 0; }
 .vp-notice span { flex: 1; }
 .vp-notice[data-tone="warn"] { background: rgba(255, 178, 64, 0.1); color: #ffd9a0; }
 .vp-notice[data-tone="error"] { background: rgba(255, 92, 108, 0.12); color: #ffb3bb; }
@@ -510,6 +525,8 @@ html.voice-pill #root {
 }
 .vp-picker ul { margin: 0; padding: 0; list-style: none; }
 .vp-picker-title, .vp-picker-foot { flex: none; }
+/* Five and a half rows: with more jobs, the next one peeks under the fade, so the list reads as one that scrolls. */
+.vp-picker > ul { max-height: 198px; }
 .vp-row {
   display: flex;
   align-items: center;

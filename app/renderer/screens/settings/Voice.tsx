@@ -13,7 +13,7 @@ import { AUTOMATIC, heldKeycaps, keycaps, needsBetterVoice, readShortcut, voiceR
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 
-const KEYCAP = 'min-w-6 rounded-md border border-line-strong bg-raised px-1.5 py-0.5 text-center font-sans text-[12px] text-ink';
+const KEYCAP = 'inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-line-strong bg-raised px-1.5 font-sans text-[12px] text-ink';
 
 /** Keycaps, read-only: ⌥ Space. */
 const Keycaps = ({ caps }: { caps: string[] }) => (
@@ -31,7 +31,7 @@ const ShortcutSection = ({ settings, save }: { settings: VoiceSettings; save: (a
   const [recording, setRecording] = useState(false);
   const [held, setHeld] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
-  const stop = useCallback(() => { setRecording(false); setHeld([]); }, []);
+  const stop = useCallback(() => { setRecording(false); setHeld([]); setProblem(null); }, []);
 
   useEffect(() => {
     if (!recording) return undefined;
@@ -40,23 +40,25 @@ const ShortcutSection = ({ settings, save }: { settings: VoiceSettings; save: (a
       event.stopImmediatePropagation();
       const read = readShortcut(event);
       if (read.kind === 'waiting') { setHeld(heldKeycaps(event)); return; }
-      if (read.kind === 'cancel') { stop(); setProblem(null); return; }
+      if (read.kind === 'cancel') { stop(); return; }
       if (read.kind === 'invalid') { setHeld([]); setProblem(read.reason); return; }
       stop();
-      setProblem(null);
       void save(read.accelerator);
     };
     const up = (event: KeyboardEvent): void => { setHeld(heldKeycaps(event)); };
+    // Switching to another app ends it too: the modifiers held on the way out would never be let go here.
+    window.addEventListener('blur', stop);
     // Capture on the window, ahead of the palette's and the shell's own listeners.
     window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up, true);
     return () => {
       window.removeEventListener('keydown', down, true);
       window.removeEventListener('keyup', up, true);
+      window.removeEventListener('blur', stop);
     };
   }, [recording, save, stop]);
 
-  const note = problem ?? (recording ? 'Hold ⌘, ⌃ or ⌥ and press a key. Esc cancels.' : 'Press it anywhere to talk to Serra; press it again to stop, or to edit before your words are sent.');
+  const note = problem ?? (recording ? 'Hold ⌘, ⌃ or ⌥ and press a key. Esc cancels.' : 'Press it anywhere to talk to Serra. Press it again to stop; you can still edit your words before they’re sent.');
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -66,6 +68,8 @@ const ShortcutSection = ({ settings, save }: { settings: VoiceSettings; save: (a
             <span
               aria-hidden
               data-voice-recorder
+              // A click on the box keeps recording: Cancel keeps focus, so its blur doesn't end it.
+              onMouseDown={(event) => event.preventDefault()}
               className="inline-flex h-7 min-w-32 items-center justify-center gap-1 rounded-md border border-dashed border-focus px-2 text-[12px] text-muted"
             >
               {held.length ? <Keycaps caps={held} /> : 'Press keys…'}
@@ -85,11 +89,10 @@ const ShortcutSection = ({ settings, save }: { settings: VoiceSettings; save: (a
             variant="secondary"
             className="w-24 justify-center"
             icon={recording ? undefined : <Keyboard size={13} aria-hidden />}
-            aria-pressed={recording}
             aria-describedby="voice-shortcut-note"
             data-voice-hotkey-record={recording ? 'on' : 'off'}
             onClick={() => { if (recording) stop(); else { setProblem(null); setRecording(true); } }}
-            onBlur={() => { stop(); setProblem(null); }}
+            onBlur={stop}
           >
             {recording ? 'Cancel' : 'Change'}
           </Button>
@@ -153,11 +156,12 @@ export const Voice = () => {
   const toast = useToast();
   const [settings, setSettings] = useState<VoiceSettings | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    serra()?.voice.settings().then((next) => { if (live) setSettings(next); }, (error: unknown) => { if (live) setFailed(errorText(error)); });
+    serra()?.voice.settings().then((next) => { if (live) { setSettings(next); setFailed(null); } }, (error: unknown) => { if (live) setFailed(errorText(error)); });
     return () => { live = false; };
-  }, []);
+  }, [attempt]);
   useSettleWhenReady(platform !== 'darwin' || settings !== null || failed !== null);
 
   const saveHotkey = useCallback(async (accelerator: string | null): Promise<boolean> => {
@@ -184,7 +188,12 @@ export const Voice = () => {
   }
   return (
     <Page title="Voice">
-      {failed && <p className="text-[13px] text-down" role="alert">{failed}</p>}
+      {failed && !settings && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-panel px-5 py-4 shadow-card">
+          <p className="text-[13px] text-down">Couldn’t read the voice settings: {failed}</p>
+          <Button size="sm" variant="secondary" onClick={() => { setFailed(null); setAttempt((n) => n + 1); }}>Try again</Button>
+        </div>
+      )}
       {!settings && !failed && <Loading />}
       {settings && (
         <>
