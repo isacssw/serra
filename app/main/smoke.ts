@@ -385,13 +385,11 @@ const noText = (theme: string, name: string, report: ContrastReport): string =>
  * Opens one screen and measures every visible bit of text against the colours behind it (alpha layers composited,
  * colours resolved by drawing them on a canvas, so oklab and color-mix work). Disabled or faded text is skipped.
  */
-const contrastScript = (route: string, scopes = '[data-serra-sidebar], [data-serra-main]'): string => `(async () => {
-  const wait = async (check) => { for (let i = 0; i < 80 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); return check(); };
-  ${route.startsWith('#') ? `location.hash = '${route}'; await new Promise((r) => setTimeout(r, 100));` : `document.querySelector('[data-serra-sidebar] a[data-route="${route}"]')?.click();`}
-  await wait(() => document.querySelector('[data-serra-main] h1, [data-serra-main] [data-screen-label]'));
-  // With a profile, the sidebar counts load a moment later; the capture should show them.
-  ${route.startsWith('#') ? '' : "window.dispatchEvent(new Event('serra:refresh-counts')); await wait(() => document.querySelector('[data-serra-sidebar] a[data-route=proposals] span[aria-label]'));"}
-  await new Promise((r) => setTimeout(r, 400));
+/** Where the contrast check reads text on a screen. */
+const SCREEN_SCOPES = '[data-serra-sidebar], [data-serra-main]';
+
+/** Reads every text node in `scopes` against what is drawn behind it, in the page as it is now. */
+const contrastMeasure = (route: string, scopes: string): string => `
   const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const rgba = (css) => {
     ctx.clearRect(0, 0, 1, 1);
@@ -453,7 +451,49 @@ const contrastScript = (route: string, scopes = '[data-serra-sidebar], [data-ser
     dialogs: [...document.querySelectorAll('dialog')].map((d) => ({ open: d.open, title: d.querySelector('h2')?.textContent ?? null, opacity: getComputedStyle(d).opacity, animations: animations(d) })),
   };
   return { route: '${route}', checked, low, skipped, state };
+`;
+
+const contrastScript = (route: string, scopes = SCREEN_SCOPES): string => `(async () => {
+  const wait = async (check) => { for (let i = 0; i < 80 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); return check(); };
+  ${route.startsWith('#') ? `location.hash = '${route}'; await new Promise((r) => setTimeout(r, 100));` : `document.querySelector('[data-serra-sidebar] a[data-route="${route}"]')?.click();`}
+  await wait(() => document.querySelector('[data-serra-main] h1, [data-serra-main] [data-screen-label]'));
+  // With a profile, the sidebar counts load a moment later; the capture should show them.
+  ${route.startsWith('#') ? '' : "window.dispatchEvent(new Event('serra:refresh-counts')); await wait(() => document.querySelector('[data-serra-sidebar] a[data-route=proposals] span[aria-label]'));"}
+  await new Promise((r) => setTimeout(r, 400));
+${contrastMeasure(route, scopes)}})()`;
+
+/** A palette in one mode, as the Appearance picker left <html>: its inline colour tokens. */
+interface Look { accent: Accent; theme: 'light' | 'dark'; style: string }
+
+/** Opens a sidebar screen the way `contrastScript` does, without reading it. */
+const openScreenScript = (route: string): string => `(async () => {
+  const wait = async (check) => { for (let i = 0; i < 80 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); return check(); };
+  document.querySelector('[data-serra-sidebar] a[data-route="${route}"]')?.click();
+  await wait(() => document.querySelector('[data-serra-main] h1, [data-serra-main] [data-screen-label]'));
+  window.dispatchEvent(new Event('serra:refresh-counts'));
+  await wait(() => document.querySelector('[data-serra-sidebar] a[data-route=proposals] span[aria-label]'));
+  await new Promise((r) => setTimeout(r, 400));
 })()`;
+
+/**
+ * Puts `look` on <html> with transitions held, so every colour is at rest at once, then reads the screen. `null`
+ * lets transitions run again (the caller restores the real accent and theme through the picker).
+ */
+const lookScript = (look: Look | null, route: string): string => look === null
+  ? "document.getElementById('serra-smoke-hold')?.remove()"
+  : `(async () => {
+  const root = document.documentElement;
+  if (!document.getElementById('serra-smoke-hold')) {
+    const hold = document.createElement('style');
+    hold.id = 'serra-smoke-hold';
+    hold.textContent = '*, *::before, *::after { transition: none !important; }';
+    document.head.append(hold);
+  }
+  root.style.cssText = ${JSON.stringify(look.style)};
+  root.dataset.theme = '${look.theme}';
+  root.dataset.accent = '${look.accent}';
+  getComputedStyle(root).color;
+${contrastMeasure(route, SCREEN_SCOPES)}})()`;
 
 /** The screens the contrast check visits: every sidebar item but Diagnostics (its checks reach T3, GitHub, Slack). */
 const routesScript = `[...document.querySelectorAll('[data-serra-sidebar] a[data-route]')].map((a) => a.dataset.route).filter((r) => r !== 'diagnostics')`;
@@ -663,22 +703,29 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
       console.log(`[serra] smoke contrast in ${theme}:`, JSON.stringify(reports.map(({ route, checked, low }) => ({ route, checked, low: low.length }))));
     }
     // Each tinted accent, in light and dark: the Appearance picker sets it (the page, the saved pref, the card), and
-    // every screen's text reads at AA. Graphite goes back last and must leave no override behind.
+    // every screen's text reads at AA. Each screen opens once and is read in all eight looks, each the exact <html>
+    // state the picker produced, with transitions held so colours are read at rest. Graphite goes back last and must
+    // leave no override behind.
+    const looks: Look[] = [];
     for (const accent of accents.filter((a) => a !== 'graphite')) {
       expectAccent(accent, await run(accentControlScript(accent)));
-      for (const theme of ['light', 'dark'] as const) {
-        await run(themeControlScript(theme));
-        const counts: { route: string; checked: number; low: number }[] = [];
-        for (const route of routes) {
-          const report = await run<ContrastReport>(contrastScript(route));
-          counts.push({ route, checked: report.checked, low: report.low.length });
-          if (shots) writeFileSync(join(shots, `${accent}-${theme}-${route}.png`), await capture());
-          if (report.checked === 0) failures.push(noText(`${accent} ${theme}`, route, report));
-          for (const item of report.low) failures.push(`${accent} ${theme}: "${item.text}" on ${route} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
-        }
-        console.log(`[serra] smoke contrast in ${accent} ${theme}:`, JSON.stringify(counts));
+      const style = await run<string>('document.documentElement.style.cssText');
+      for (const theme of ['light', 'dark'] as const) looks.push({ accent, theme, style });
+    }
+    const counts = new Map(looks.map((look) => [`${look.accent} ${look.theme}`, [] as { route: string; checked: number; low: number }[]]));
+    for (const route of routes) {
+      await run(openScreenScript(route));
+      for (const look of looks) {
+        const name = `${look.accent} ${look.theme}`;
+        const report = await run<ContrastReport>(lookScript(look, route));
+        counts.get(name)?.push({ route, checked: report.checked, low: report.low.length });
+        if (shots) writeFileSync(join(shots, `${look.accent}-${look.theme}-${route}.png`), await capture());
+        if (report.checked === 0) failures.push(noText(name, route, report));
+        for (const item of report.low) failures.push(`${name}: "${item.text}" on ${route} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
       }
     }
+    await run(lookScript(null, ''));
+    for (const [name, list] of counts) console.log(`[serra] smoke contrast in ${name}:`, JSON.stringify(list));
     expectAccent('graphite', await run(accentControlScript('graphite')));
   } finally {
     if (shots && devtools.isAttached()) {

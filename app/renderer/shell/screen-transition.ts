@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { inSettings } from '../routes.ts';
+import { startTransition } from '../view-transition.ts';
 
 let settle: (() => void) | null = null;
 /** Screens still waiting for their first data (`useSettleWhenReady`); the new screen is pictured once none are. */
@@ -43,16 +44,15 @@ export const transitionTo = (navigate: (path: string) => void, path: string): vo
   const menu = inSettings(here) !== inSettings(path);
   const swap = ++swaps;
   if (menu) root.dataset.menuswap = '';
-  const transition = document.startViewTransition({
-    update: () => new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 250);
-      settle = () => { clearTimeout(timer); resolve(); };
-      navigate(path);
-    }),
-    types: menu ? ['screen', 'menu'] : ['screen'],
-  });
+  const transition = startTransition(() => new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 250);
+    settle = () => { clearTimeout(timer); resolve(); };
+    navigate(path);
+  }), menu ? ['screen', 'menu'] : ['screen']);
   // A quick second change skips this one; only the newest may clear the flag.
-  void transition.finished.finally(() => { if (swap === swaps) delete root.dataset.menuswap; });
+  const done = (): void => { if (swap === swaps) delete root.dataset.menuswap; };
+  if (transition) void transition.finished.finally(done);
+  else done();
 };
 
 const plainClick = (event: MouseEvent): boolean =>

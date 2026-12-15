@@ -5,6 +5,7 @@ import type { Accent, Theme } from '../main/bridge.ts';
 import { serra } from './bridge.ts';
 import { applyAccent, createAccentStore } from './accent.logic.ts';
 import { applyTheme, createThemeStore } from './theme.logic.ts';
+import { startTransition } from './view-transition.ts';
 
 let live = false;
 
@@ -21,9 +22,11 @@ const crossFade = (change: () => void): void => {
   const root = document.documentElement;
   root.dataset.crossfade = '';
   const fade = ++fades;
-  const transition = document.startViewTransition({ update: change, types: ['theme'] });
+  const transition = startTransition(change, ['theme']);
   // A quick second pick skips this fade; only the newest one may name the window's parts again.
-  void transition.finished.finally(() => { if (fade === fades) delete root.dataset.crossfade; });
+  const done = (): void => { if (fade === fades) delete root.dataset.crossfade; };
+  if (transition) void transition.finished.finally(done);
+  else done();
 };
 
 export const themeStore = createThemeStore({
