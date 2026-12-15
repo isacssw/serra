@@ -5,8 +5,10 @@
 //
 // Commands: {"cmd":"listen","session":"s1"} · {"cmd":"listen","session":"s1","file":"/path.aiff"} (a recording played at
 // real-time pace, for tests and demos) · {"cmd":"stop"} (finish now) · {"cmd":"cancel"} (drop the turn) ·
-// {"cmd":"speak","id":"u1","text":"…"} · {"cmd":"hush"} (stop speaking) · {"cmd":"quit"}.
-// Events: ready · permission · level · partial · final · cancelled · speaking · word · spoken · error.
+// {"cmd":"speak","id":"u1","text":"…","voice":"…"?} (voice: this once, for a preview) · {"cmd":"hush"} (stop speaking) ·
+// {"cmd":"voices"} (the English voices installed) · {"cmd":"voice","id":"…"|null} (use it from now on; null: automatic) ·
+// {"cmd":"quit"}.
+// Events: ready · permission · level · partial · final · cancelled · speaking · word · spoken · voices · voice · error.
 import AVFoundation
 import Foundation
 import Speech
@@ -239,32 +241,50 @@ func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter, to fo
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
   private let synthesizer = AVSpeechSynthesizer()
   private var ids: [ObjectIdentifier: String] = [:]
-  let voice: AVSpeechSynthesisVoice?
+  private(set) var voice: AVSpeechSynthesisVoice?
 
-  override init() {
-    let wanted = ProcessInfo.processInfo.environment["SERRA_VOICE"]
-    let english = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
-    let byQuality = english.sorted { a, b in
+  /** English voices, best quality first, and US English first among equals. Novelty voices (Bubbles, Bad News…) left out. */
+  static func english() -> [AVSpeechSynthesisVoice] {
+    AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") && !$0.voiceTraits.contains(.isNoveltyVoice) }.sorted { a, b in
       if a.quality.rawValue != b.quality.rawValue { return a.quality.rawValue > b.quality.rawValue }
-      return (a.language == "en-US" ? 0 : 1) < (b.language == "en-US" ? 0 : 1)
+      if (a.language == "en-US") != (b.language == "en-US") { return a.language == "en-US" }
+      return a.name < b.name
     }
-    // Settings lists "Zoe (Premium)"; the voice's own name is "Zoe". Either works, and the best quality of a name wins.
+  }
+
+  /**
+   * The voice to use: `wanted` by identifier or name (Settings shows "Zoe (Premium)", the voice's own name is "Zoe"),
+   * else the best one that isn't a compact voice, else Samantha. Nil or empty means automatic.
+   */
+  static func pick(_ wanted: String?) -> AVSpeechSynthesisVoice? {
+    let english = english()
+    let wanted = wanted?.isEmpty == true ? nil : wanted
     let wantedName = wanted?.replacingOccurrences(of: #"\s*\((?:Premium|Enhanced)\)$"#, with: "", options: .regularExpression)
-    voice = byQuality.first { $0.identifier == wanted || $0.name == wanted || $0.name == wantedName }
-      ?? byQuality.first { $0.quality != .default }
+    return english.first { $0.identifier == wanted || $0.name == wanted || $0.name == wantedName }
+      ?? english.first { $0.quality != .default }
       ?? english.first { $0.name == "Samantha" }
       ?? AVSpeechSynthesisVoice(language: "en-US")
+  }
+
+  override init() {
+    voice = Speaker.pick(ProcessInfo.processInfo.environment["SERRA_VOICE"])
     super.init()
     synthesizer.delegate = self
   }
 
-  var quality: String {
+  /** Switches the voice for everything said from now on. */
+  func use(_ wanted: String?) { voice = Speaker.pick(wanted ?? ProcessInfo.processInfo.environment["SERRA_VOICE"]) }
+
+  static func quality(_ voice: AVSpeechSynthesisVoice?) -> String {
     switch voice?.quality { case .premium: "premium"; case .enhanced: "enhanced"; default: "compact" }
   }
 
-  func speak(id: String, text: String) {
+  var quality: String { Speaker.quality(voice) }
+
+  /** Says `text`; `with` names another voice for this once (a preview in Settings). */
+  func speak(id: String, text: String, with other: String? = nil) {
     let utterance = AVSpeechUtterance(string: text)
-    utterance.voice = voice
+    utterance.voice = other.map { Speaker.pick($0) } ?? voice
     utterance.rate = 0.52
     utterance.pitchMultiplier = 1.0
     utterance.postUtteranceDelay = 0.05
@@ -307,8 +327,14 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
   case "cancel": listener.cancel()
   case "speak":
     guard let text = command["text"] as? String, !text.isEmpty else { return }
-    speaker.speak(id: command["id"] as? String ?? "", text: text)
+    speaker.hush()
+    speaker.speak(id: command["id"] as? String ?? "", text: text, with: command["voice"] as? String)
   case "hush": speaker.hush()
+  case "voices":
+    emit(["type": "voices", "voices": Speaker.english().map { ["id": $0.identifier, "name": $0.name, "language": $0.language, "quality": Speaker.quality($0)] }])
+  case "voice":
+    speaker.use(command["id"] as? String)
+    emit(["type": "voice", "voice": speaker.voice?.name ?? "", "id": speaker.voice?.identifier ?? "", "quality": speaker.quality])
   case "quit": exit(0)
   default: emit(["type": "error", "code": "command", "message": "Unknown command \(name)."])
   }

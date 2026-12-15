@@ -2,7 +2,7 @@
 // only a view of `VoiceView`; it can hide or reload without losing a turn. Words go to jobs through the same calls as
 // Jobs › Chat (`tasks.start`, `jobs.reply`, `jobs.answer` for ACP). Replies are found by the watcher (watch.logic.ts)
 // and spoken once, as their opening sentences (speech.logic.ts), with Serra's own fixed lines (voice.logic.ts).
-import type { SerraApi, VoiceAction, VoiceCard, VoiceTarget, VoiceView } from '../../../src/api.ts';
+import type { SerraApi, VoiceAction, VoiceCard, VoiceOption, VoiceTarget, VoiceView } from '../../../src/api.ts';
 import type { RunChat } from '../../../src/agent/runs-view.ts';
 import type { StartedTask } from '../../../src/tasks.ts';
 import type { HelperCommand, HelperEvent, SpeechHelper } from './helper.ts';
@@ -45,6 +45,8 @@ export interface VoiceSessionDeps {
   helper: (onEvent: (event: HelperEvent) => void) => SpeechHelper | null;
   scrub: (text: string) => string;
   hotkey: string | null;
+  /** The voice chosen in Settings, by id; null or absent: the best installed. */
+  voiceId?: string | null;
   demo?: boolean;
   /** For a recorded utterance instead of the microphone (demos and tests). */
   utteranceFile?: string;
@@ -84,8 +86,16 @@ const QUIET = /^\s*\(quiet\)\s*$/i;
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export interface VoiceSession {
-  /** Answered in this process, so every call returns at once. */
-  handlers: SerraApi['voice'];
+  /** The bubble's own calls, answered in this process, so every call returns at once. Settings' are start.ts's. */
+  handlers: Pick<SerraApi['voice'], 'view' | 'act' | 'hover'>;
+  /** The English voices installed, as the speech helper lists them; empty when it can't run or doesn't answer. */
+  voices(): Promise<VoiceOption[]>;
+  /** Speaks with `id` from now on (null: the best installed). */
+  useVoice(id: string | null): void;
+  /** A short sample in `id`'s voice (null: the one in use). */
+  preview(id: string | null): void;
+  /** The shortcut changed in Settings: the bubble shows the new one. */
+  hotkeyChanged(hotkey: string | null): void;
   /** The global hotkey. */
   toggle(): void;
   /** Another profile is in use: whatever was under way for the old one is dropped. */
@@ -109,6 +119,10 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
   let ringTimer: NodeJS.Timeout | null = null;
   let hideTimer: NodeJS.Timeout | null = null;
   let hovered = false;
+  /** Settings › Voice: the voice chosen (null: the best installed) and the helper's list of voices. */
+  let chosenVoice = deps.voiceId ?? null;
+  let voiceList: VoiceOption[] = [];
+  const voiceWaiters: ((list: VoiceOption[]) => void)[] = [];
   let pushQueued = false;
   const watched = new Map<string, Watched>();
   const queue: Say[] = [];
@@ -427,6 +441,16 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
     switch (event.type) {
       case 'ready':
         update({ voice: { name: event.voice, quality: event.quality }, available: true });
+        // A helper (re)started speaks with the voice chosen in Settings, and lists the voices for it.
+        if (chosenVoice) send({ cmd: 'voice', id: chosenVoice });
+        send({ cmd: 'voices' });
+        return;
+      case 'voices':
+        voiceList = event.voices;
+        for (const waiter of voiceWaiters.splice(0)) waiter(voiceList);
+        return;
+      case 'voice':
+        update({ voice: { name: event.voice, quality: event.quality } });
         return;
       case 'permission':
         if (event.microphone === 'denied') update({ notice: { text: 'Serra can’t use the microphone.', tone: 'error', action: 'microphone' } });
@@ -516,6 +540,21 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
   };
 
   return {
+    voices: async () => {
+      if (voiceList.length || !helper) return voiceList;
+      return await new Promise<VoiceOption[]>((resolve) => {
+        const done = (list: VoiceOption[]): void => { clearTimeout(timer); resolve(list); };
+        const timer = setTimeout(() => { const at = voiceWaiters.indexOf(done); if (at >= 0) voiceWaiters.splice(at, 1); resolve(voiceList); }, 3000);
+        voiceWaiters.push(done);
+        send({ cmd: 'voices' });
+      });
+    },
+    useVoice: (id) => { chosenVoice = id; send({ cmd: 'voice', id }); },
+    preview: (id) => {
+      if (speaking || view.phase === 'listening') return;
+      send({ cmd: 'speak', id: `preview-${now()}`, text: lines.sample(), ...(id ? { voice: id } : {}) });
+    },
+    hotkeyChanged: (hotkey) => update({ hotkey }),
     handlers: {
       view: () => ({ ...view }),
       act,

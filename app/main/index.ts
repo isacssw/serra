@@ -364,6 +364,7 @@ const start = async (): Promise<void> => {
     appDir, preload, pageUrl, isAppUrl: isAppPage, handlers: engine, quiet: smoke,
     showAt: (route) => showAt(route),
     scrub: (text) => scrub(text),
+    prefs: { get: () => prefs.get().voice, set: (voice) => prefs.set({ ...prefs.get(), voice }) },
     identity: () => {
       const dir = profileDirOrNull();
       try {

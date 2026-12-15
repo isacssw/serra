@@ -112,6 +112,8 @@ export const lines = {
   quietDone: (job: string | null): string => (job ? `${quoted(job)} finished, with nothing to report.` : 'Finished, with nothing to report.'),
   failed: (job: string | null): string => (job ? `${quoted(job)} ran into a problem. The details are on screen.` : 'That ran into a problem. The details are on screen.'),
   noReply: (job: string | null): string => (job ? `Still nothing back from ${quoted(job)}.` : 'Still nothing back on that.'),
+  /** Settings › Voice's preview. */
+  sample: (): string => "Hi, I'm your Serra voice. Here's how I'll sound when your jobs answer.",
   didntCatch: (n = 0): string => nth(["Sorry, I didn't catch that.", 'Sorry, say that again?'], n),
   who: (me: Identity): string => {
     const owner = firstName(me.owner);

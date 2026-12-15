@@ -10,6 +10,8 @@ import { safeForSpeech, spokenLead } from '../app/main/voice/speech.logic.ts';
 import { chatBackend, jobName, lines, parseUtterance, targetsFrom } from '../app/main/voice/voice.logic.ts';
 import { baselineOf, newWatch, observe, type Line, type Watch } from '../app/main/voice/watch.logic.ts';
 import { captionPieces, elapsed, hotkeyLabel, moodOf } from '../app/renderer/voice/pill.logic.ts';
+import { AUTOMATIC, keycaps, needsBetterVoice, readShortcut, voiceRows } from '../app/renderer/screens/settings/voice-settings.logic.ts';
+import { readPrefs } from '../app/main/prefs.ts';
 
 // --- What is spoken -------------------------------------------------------------------------------------------------
 
@@ -366,4 +368,57 @@ test('muted, Serra’s words show as a caption and nothing is spoken', async (t)
   await voice.tick(0);
   assert.equal(voice.commands.filter((command) => command.cmd === 'speak').length, 0);
   assert.equal(voice.view().caption?.text, lines.didntCatch());
+});
+
+// --- Settings › Voice ---------------------------------------------------------------------------------------------------
+
+test('a key press becomes the shortcut only with ⌘, ⌃ or ⌥; Esc cancels and modifiers alone wait', () => {
+  const press = (code: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) =>
+    readShortcut({ key: '', code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
+  assert.deepEqual(press('Space', { altKey: true }), { kind: 'shortcut', accelerator: 'Alt+Space' });
+  assert.deepEqual(press('KeyJ', { ctrlKey: true, shiftKey: true }), { kind: 'shortcut', accelerator: 'Control+Shift+J' });
+  assert.deepEqual(press('F5'), { kind: 'shortcut', accelerator: 'F5' });
+  assert.equal(press('KeyJ').kind, 'invalid');
+  assert.equal(press('KeyJ', { shiftKey: true }).kind, 'invalid');
+  assert.deepEqual(press('Escape'), { kind: 'cancel' });
+  assert.deepEqual(press('AltLeft', { altKey: true }), { kind: 'waiting' });
+  assert.deepEqual(keycaps('Control+Alt+Space'), ['⌃', '⌥', 'Space']);
+});
+
+test('the voice picker offers Automatic, then Premium, Enhanced and Standard voices with where each is from', () => {
+  const voices = [
+    { id: 'samantha', name: 'Samantha', language: 'en-US', quality: 'compact' as const },
+    { id: 'zoe', name: 'Zoe (Premium)', language: 'en-US', quality: 'premium' as const },
+    { id: 'daniel', name: 'Daniel (Enhanced)', language: 'en-GB', quality: 'enhanced' as const },
+  ];
+  const rows = voiceRows(voices, 'Zoe (Premium)');
+  assert.deepEqual(rows.map((row) => [row.value, row.group ?? '', row.detail ?? '']), [
+    [AUTOMATIC, '', 'the best installed: Zoe (Premium)'],
+    ['zoe', 'Premium', 'US'],
+    ['daniel', 'Enhanced', 'UK'],
+    ['samantha', 'Standard', 'US'],
+  ]);
+  assert.equal(needsBetterVoice(voices), false);
+  assert.equal(needsBetterVoice([voices[0]!]), true);
+});
+
+test('the voice choices are kept in prefs, and a broken entry falls back to the defaults', () => {
+  assert.deepEqual(readPrefs({ voice: { hotkey: 'Control+Shift+J', voiceId: 'zoe' } }).voice, { hotkey: 'Control+Shift+J', voiceId: 'zoe' });
+  assert.deepEqual(readPrefs({ voice: 'loud' }).voice, { hotkey: null, voiceId: null });
+  assert.deepEqual(readPrefs({}).voice, { hotkey: null, voiceId: null });
+});
+
+test('a voice chosen in Settings is used at once, and again whenever the speech helper restarts', async (t) => {
+  const voice = harness(t);
+  voice.emit({ type: 'ready', voice: 'Samantha', quality: 'compact', microphone: 'granted' });
+  assert.deepEqual(voice.commands.at(-1), { cmd: 'voices' });
+  voice.session.useVoice('zoe');
+  assert.deepEqual(voice.commands.at(-1), { cmd: 'voice', id: 'zoe' });
+  voice.emit({ type: 'voice', voice: 'Zoe (Premium)', id: 'zoe', quality: 'premium' });
+  assert.deepEqual(voice.view().voice, { name: 'Zoe (Premium)', quality: 'premium' });
+  voice.emit({ type: 'ready', voice: 'Samantha', quality: 'compact', microphone: 'granted' });
+  assert.ok(voice.commands.slice(-2).some((command) => command.cmd === 'voice' && command.id === 'zoe'));
+  voice.session.preview('daniel');
+  const sample = voice.commands.at(-1);
+  assert.ok(sample?.cmd === 'speak' && sample.voice === 'daniel' && sample.text === lines.sample());
 });

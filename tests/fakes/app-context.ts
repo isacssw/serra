@@ -44,6 +44,10 @@ const noVoice: Handlers<'voice'> = {
   view: () => { throw new Error('No voice bubble in this test.'); },
   act: () => { throw new Error('No voice bubble in this test.'); },
   hover: () => {},
+  settings: () => { throw new Error('No voice bubble in this test.'); },
+  setHotkey: () => { throw new Error('No voice bubble in this test.'); },
+  setVoice: () => { throw new Error('No voice bubble in this test.'); },
+  preview: () => {},
 };
 
 /** Everything either half may need. */

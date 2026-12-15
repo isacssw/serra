@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { globalShortcut, shell, type BrowserWindow } from 'electron';
-import type { Handlers, VoiceView } from '../../../src/api.ts';
+import type { Handlers, VoiceSettings, VoiceView } from '../../../src/api.ts';
 import { pushChannel } from '../bridge.ts';
 import { demoEngine } from './demo.ts';
 import { startHelper } from './helper.ts';
@@ -33,13 +33,19 @@ export interface VoiceOptions {
   /** Shows the main window on a route, as a notification click does. */
   showAt: (route: string) => Promise<void>;
   scrub: (text: string) => string;
+  /** Settings › Voice's choices, kept in the app's prefs. */
+  prefs: { get(): VoiceChoices; set(next: VoiceChoices): void };
   /** The active profile's bot and owner names, for "who are you". */
   identity: () => Identity;
   /** The smoke test: the bridge answers, but no shortcut is taken and no helper starts. */
   quiet?: boolean;
 }
 
-export interface Voice extends Pick<VoiceSession, 'handlers' | 'profileChanged'> {
+/** What Settings › Voice keeps: null for the defaults. */
+interface VoiceChoices { hotkey: string | null; voiceId: string | null }
+
+export interface Voice extends Pick<VoiceSession, 'profileChanged'> {
+  handlers: Handlers<'voice'>;
   toggle(): void;
   close(): void;
 }
@@ -77,18 +83,30 @@ export const startVoice = (options: VoiceOptions): Voice => {
   // The shortcut is taken first, so the view names the one that was free; it calls the session made just below.
   let toggle = (): void => {};
   let hotkey: string | null = null;
-  for (const accelerator of options.quiet ? [] : HOTKEYS) {
-    try {
-      if (globalShortcut.register(accelerator, () => toggle())) { hotkey = accelerator; break; }
-    } catch (error) { console.error(`[serra] voice: could not register ${accelerator}:`, error); }
+  /** Takes the first of `accelerators` no other app holds, letting go of the one held before. */
+  const takeHotkey = (accelerators: string[]): string | null => {
+    if (hotkey) globalShortcut.unregister(hotkey);
+    hotkey = null;
+    for (const accelerator of accelerators) {
+      try {
+        if (globalShortcut.register(accelerator, () => toggle())) { hotkey = accelerator; break; }
+      } catch (error) { console.error(`[serra] voice: could not register ${accelerator}:`, error); }
+    }
+    return hotkey;
+  };
+  const chosen = options.prefs.get();
+  if (!options.quiet) {
+    // A chosen shortcut another app took since falls back to the defaults, so the bubble can still be called.
+    takeHotkey(chosen.hotkey ? [chosen.hotkey, ...HOTKEYS] : HOTKEYS);
+    if (!hotkey) console.error('[serra] voice: no shortcut was free; use the menubar’s Talk to Serra');
   }
-  if (!hotkey && !options.quiet) console.error('[serra] voice: no shortcut was free; use the menubar’s Talk to Serra');
 
   const session = createVoiceSession({
     engine,
     demo,
     ...(utteranceFile && existsSync(utteranceFile) ? { utteranceFile } : {}),
     hotkey,
+    voiceId: chosen.voiceId,
     scrub: options.scrub,
     helper: (onEvent) => options.quiet ? null : startHelper(helperPath(options.appDir), onEvent, (line) => console.error(line)),
     host: {
@@ -117,8 +135,38 @@ export const startVoice = (options: VoiceOptions): Voice => {
 
   toggle = () => session.toggle();
 
+  const settings = async (): Promise<VoiceSettings> => {
+    const prefs = options.prefs.get();
+    const view = session.handlers.view();
+    return { available: view.available, hotkey, chosenHotkey: prefs.hotkey, voices: await session.voices(), chosenVoice: prefs.voiceId, voice: view.voice };
+  };
+  const handlers: Handlers<'voice'> = {
+    ...session.handlers,
+    settings,
+    setHotkey: async (accelerator) => {
+      if (options.quiet) return await settings();
+      const before = hotkey;
+      const taken = takeHotkey(accelerator ? [accelerator] : HOTKEYS);
+      if (!taken) {
+        if (before) takeHotkey([before]);
+        throw new Error(accelerator ? 'Another app or macOS already uses that shortcut. Try a different one.' : 'Neither ⌥Space nor ⌃⌥Space is free.');
+      }
+      options.prefs.set({ ...options.prefs.get(), hotkey: accelerator });
+      session.hotkeyChanged(taken);
+      return await settings();
+    },
+    setVoice: async (id) => {
+      options.prefs.set({ ...options.prefs.get(), voiceId: id });
+      session.useVoice(id);
+      // The helper answers the switch with the voice now in use; give it a moment to land in the view.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return await settings();
+    },
+    preview: (id) => session.preview(id),
+  };
+
   return {
-    handlers: session.handlers,
+    handlers,
     toggle,
     profileChanged: () => session.profileChanged(),
     close: () => {

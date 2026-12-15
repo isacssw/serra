@@ -16,6 +16,8 @@ export type HelperEvent =
   | { type: 'speaking'; id: string }
   | { type: 'word'; id: string; start: number; length: number }
   | { type: 'spoken'; id: string; how: 'done' | 'stopped' }
+  | { type: 'voices'; voices: { id: string; name: string; language: string; quality: 'premium' | 'enhanced' | 'compact' }[] }
+  | { type: 'voice'; voice: string; id: string; quality: 'premium' | 'enhanced' | 'compact' }
   | { type: 'error'; session?: string; code: string; message: string }
   | { type: 'gone' };
 
@@ -23,8 +25,10 @@ export type HelperCommand =
   | { cmd: 'listen'; session: string; file?: string }
   | { cmd: 'stop' }
   | { cmd: 'cancel' }
-  | { cmd: 'speak'; id: string; text: string }
-  | { cmd: 'hush' };
+  | { cmd: 'speak'; id: string; text: string; voice?: string }
+  | { cmd: 'hush' }
+  | { cmd: 'voices' }
+  | { cmd: 'voice'; id: string | null };
 
 export interface SpeechHelper {
   send(command: HelperCommand): void;

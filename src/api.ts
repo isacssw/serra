@@ -64,6 +64,8 @@ export interface AppPrefs {
   starPrompt: StarPromptState;
   /** The newest app release version already notified about (OS or in-app), so background checks don't re-notify. */
   updateNotifiedVersion: string | null;
+  /** Settings › Voice: the bubble's shortcut (an Electron accelerator) and voice (its id); null for the defaults. */
+  voice: { hotkey: string | null; voiceId: string | null };
 }
 
 /** What setup found on this Mac: the profile in use and any others, each summarised (SERRA-51). */
@@ -283,6 +285,25 @@ interface PersonAdded { slackUserId: string; changed: boolean; applies: AppliesW
  * (plain data, no functions or class instances). The renderer sees each method returning a Promise.
  * The ticket named on each namespace fills in its handlers.
  */
+/** An English system voice the bubble can speak with. */
+export interface VoiceOption { id: string; name: string; language: string; quality: 'premium' | 'enhanced' | 'compact' }
+
+/** Settings › Voice: the shortcut and the voice, as chosen and as in use. */
+export interface VoiceSettings {
+  /** False where voice can't run (before macOS 26, or without the speech helper): the page says so. */
+  available: boolean;
+  /** The shortcut in use now, or null when none could be taken. */
+  hotkey: string | null;
+  /** The shortcut chosen in Settings, or null for the default (⌥Space, else ⌃⌥Space). */
+  chosenHotkey: string | null;
+  /** The English voices installed, best first. Empty until the speech helper answers. */
+  voices: VoiceOption[];
+  /** The voice chosen, by id, or null for the best one installed. */
+  chosenVoice: string | null;
+  /** The voice in use now. */
+  voice: { name: string; quality: 'premium' | 'enhanced' | 'compact' } | null;
+}
+
 /** The voice bubble (app/main/voice): what it shows, pushed on `on.voice` whenever it changes. */
 type VoicePhase = 'idle' | 'listening' | 'thinking' | 'review' | 'sending' | 'speaking';
 
@@ -734,6 +755,14 @@ export interface SerraApi {
     act(action: VoiceAction): void;
     /** The pointer is over the bubble (it takes clicks) or not (clicks pass through to what's behind). */
     hover(inside: boolean): void;
+    /** Settings › Voice. */
+    settings(): VoiceSettings;
+    /** Takes `accelerator` as the bubble's shortcut (null: the default). Throws, keeping the old one, when it's taken. */
+    setHotkey(accelerator: string | null): VoiceSettings;
+    /** Speaks with the voice `id` from now on (null: the best installed). */
+    setVoice(id: string | null): VoiceSettings;
+    /** Says a short sample in the voice `id` (null: the one in use). */
+    preview(id: string | null): void;
   };
   /** Meetings (SERRA-62): the opt-in, which transcript sources work, and each meeting's edits for review. */
   meetings: {
@@ -842,7 +871,7 @@ const methods = <N extends Namespace>() => <const L extends readonly string[]>(l
 export const bridgeMethods = {
   app: methods<'app'>()(['info', 'getPrefs', 'setPrefs', 'openExternal', 'openProfileFolder', 'rendered', 'installCli', 'appMenu', 'addToAppMenu', 'removeFromAppMenu', 'appMenuOffered']),
   servers: methods<'servers'>()(['probe', 'pair', 'cancel', 'pairOverSsh', 'list', 'status', 'retry', 'devices', 'revoke', 'forget', 'update', 'updateState']),
-  voice: methods<'voice'>()(['view', 'act', 'hover']),
+  voice: methods<'voice'>()(['view', 'act', 'hover', 'settings', 'setHotkey', 'setVoice', 'preview']),
   moves: methods<'moves'>()(['preflight', 'start', 'restorePreflight', 'restore', 'stop', 'resume', 'list', 'dismiss', 'backups']),
   setup: methods<'setup'>()([
     'progress', 'detect', 'useProfile', 'chooseFolder', 'defaults', 'detectProject', 'create', 'manifest', 'confirmOwner', 'installService',
