@@ -227,8 +227,9 @@ details[open]::details-content { block-size: auto; }
 [data-serra-main] { view-transition-name: serra-main; }
 [data-serra-sidebar] nav:not([hidden]) [data-nav-pill] { view-transition-name: serra-nav-current; }
 ::view-transition-group(root) { animation-duration: var(--motion-fast); }
-::view-transition-old(serra-main) { animation: serra-vt-out var(--motion-fast) var(--ease-in) both; }
-::view-transition-new(serra-main) { animation: serra-vt-in var(--motion-base) var(--ease-out) both; }
+/* Out before in, so the two screens never show at once. */
+::view-transition-old(serra-main) { animation: serra-vt-out var(--motion-instant) var(--ease-in) both; }
+::view-transition-new(serra-main) { animation: serra-vt-in var(--motion-base) var(--ease-out) 50ms both; }
 ::view-transition-group(serra-main) { animation: none; }
 ::view-transition-group(serra-nav-current) { animation-duration: var(--motion-spring); animation-timing-function: var(--ease-spring); }
 @keyframes serra-vt-out { to { opacity: 0; } }

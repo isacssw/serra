@@ -206,7 +206,7 @@ Most settings are in the app. Each bot has one private profile folder, `~/.local
 | Alerts | Channels whose messages it investigates without a mention (`messageTriggers`) |
 | Brief & policy, Meetings | Its instructions, and meeting capture (off by default) |
 | Secrets, Tools | Where the chat tokens are, and the MCP servers and CLIs jobs will have |
-| Profiles, Appearance, Updates, Diagnostics | The app itself: your bots' order and colours, and more |
+| Profiles, Appearance, Updates, Diagnostics | The app itself: your bots' order and colours, the theme and accent palette, and more |
 
 Other places: chat tokens in the Keychain (service `dev.serra.<bot-id>`), the service at
 `~/Library/LaunchAgents/dev.serra.<bot-id>.plist`, the app's preferences in
