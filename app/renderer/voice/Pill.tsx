@@ -4,14 +4,30 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowUp, Check, ChevronDown, CornerDownLeft, ExternalLink, Keyboard, Mic, Pencil, Plus, ShieldAlert, Square, Volume2, VolumeX, X } from 'lucide-react';
 import type { VoiceAction, VoiceTarget, VoiceView } from '../../../src/api.ts';
+import { applyAccent } from '../accent.logic.ts';
 import { serra } from '../bridge.ts';
+import { useLingering } from '../ui/Dialog.tsx';
 import { Orb } from './Orb.tsx';
-import { activityLabel, captionPieces, elapsed, hotkeyLabel, moodOf, statusLine } from './pill.logic.ts';
+import { activityLabel, captionPieces, elapsed, hasResponse, hotkeyLabel, moodOf, pillStyle, statusLine } from './pill.logic.ts';
 import { playCue } from './sounds.ts';
 import { Wave } from './Wave.tsx';
 import './pill.css';
 
 const act = (action: VoiceAction): void => { void serra()?.voice.act(action).catch(() => {}); };
+
+/** The glass and its greys (pill.logic.ts), set once on the stage. */
+const STAGE_STYLE = pillStyle();
+
+/**
+ * The bubble's main buttons and focus ring wear the accent picked in Settings › Appearance. It is read each time the
+ * bubble shows, so a change made in the main window is there the next time it is called up.
+ */
+const useAccent = (shown: boolean): void => {
+  useEffect(() => {
+    if (!shown) return;
+    void serra()?.app.getPrefs().then((prefs) => applyAccent(prefs.accent, document.documentElement)).catch(() => {});
+  }, [shown]);
+};
 
 /** Re-renders every `ms` while `on`, for the card's "12s". */
 const useNow = (on: boolean, ms = 1000): number => {
@@ -106,13 +122,19 @@ const Notice = ({ notice }: { notice: NonNullable<VoiceView['notice']> }) => {
   );
 };
 
+/** A card above the capsule. One that is going away fades out, takes no clicks and is left out of the hit test. */
+const cardProps = (leaving: boolean, className = '') => ({
+  className: `vp-card${className ? ` ${className}` : ''}${leaving ? '' : ' vp-hit'}`,
+  'data-leaving': leaving || undefined,
+  inert: leaving || undefined,
+});
+
 /** Above the capsule: the job the words went to, then what Serra says, or what the job is waiting on. */
-const Response = ({ view, now }: { view: VoiceView; now: number }) => {
+const Response = ({ view, now, leaving }: { view: VoiceView; now: number; leaving: boolean }) => {
   const { activity, caption, card, elsewhere, notice } = view;
-  if (!activity && !caption && !card && !elsewhere && !notice) return null;
   const canOpen = activity !== null || card !== null || elsewhere !== null;
   return (
-    <section className="vp-card vp-hit" aria-label="Serra">
+    <section {...cardProps(leaving)} aria-label="Serra">
       {activity || view.demo ? (
         <header className="vp-card-head">
           {activity ? (
@@ -142,11 +164,11 @@ const Response = ({ view, now }: { view: VoiceView; now: number }) => {
 
 const ROW_META: Record<NonNullable<VoiceTarget['status']>, string> = { waiting: 'needs you', running: 'working', idle: 'earlier', failed: 'stopped' };
 
-const Picker = ({ view, close }: { view: VoiceView; close: () => void }) => {
+const Picker = ({ view, close, leaving }: { view: VoiceView; close: () => void; leaving: boolean }) => {
   const pick = (target: VoiceTarget): void => { act({ kind: 'target', id: target.id }); close(); };
   const key = hotkeyLabel(view.hotkey);
   return (
-    <section className="vp-card vp-picker vp-hit" aria-label="Where your words go">
+    <section {...cardProps(leaving, 'vp-picker')} aria-label="Where your words go">
       <div className="vp-picker-title">Talk to</div>
       <ul role="listbox" aria-label="Jobs">
         {view.targets.map((target) => (
@@ -295,12 +317,20 @@ export const Pill = () => {
   }, [onKey]);
 
   useHitTest(view?.shown === true);
+  useAccent(view?.shown === true);
   const now = useNow(view?.activity !== null && view?.activity !== undefined);
+  // The card above the capsule, kept a moment after it goes so it can fade out like the app's dialogs.
+  const slot = !view ? null : picking ? 'picker' : hasResponse(view) ? 'response' : null;
+  const keptSlot = useLingering(slot);
+  const keptView = useLingering(slot ? view : null);
   if (!view) return null;
+  const leaving = slot === null;
+  const cardView = leaving ? keptView ?? view : view;
   return (
-    <main className="vp-stage" data-shown={view.shown}>
+    <main className="vp-stage" data-shown={view.shown} style={STAGE_STYLE}>
       <div className="vp-stack">
-        {picking ? <Picker view={view} close={() => setPicking(false)} /> : <Response view={view} now={now} />}
+        {keptSlot === 'picker' ? <Picker view={cardView} close={() => setPicking(false)} leaving={leaving} />
+          : keptSlot === 'response' && hasResponse(cardView) ? <Response view={cardView} now={now} leaving={leaving} /> : null}
         <Capsule view={view} openPicker={() => setPicking((open) => !open)} />
       </div>
     </main>

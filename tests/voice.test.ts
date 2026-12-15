@@ -9,7 +9,7 @@ import { createVoiceSession, type VoiceEngine } from '../app/main/voice/session.
 import { safeForSpeech, spokenLead } from '../app/main/voice/speech.logic.ts';
 import { chatBackend, jobName, lines, parseUtterance, targetsFrom } from '../app/main/voice/voice.logic.ts';
 import { baselineOf, newWatch, observe, type Line, type Watch } from '../app/main/voice/watch.logic.ts';
-import { captionPieces, elapsed, hotkeyLabel, moodOf } from '../app/renderer/voice/pill.logic.ts';
+import { captionPieces, elapsed, hasResponse, hotkeyLabel, moodOf, PILL_GLASS, PILL_INK, PILL_RAISE } from '../app/renderer/voice/pill.logic.ts';
 import { AUTOMATIC, keycaps, needsBetterVoice, readShortcut, voiceRows } from '../app/renderer/screens/settings/voice-settings.logic.ts';
 import { readPrefs } from '../app/main/prefs.ts';
 
@@ -421,4 +421,45 @@ test('a voice chosen in Settings is used at once, and again whenever the speech 
   voice.session.preview('daniel');
   const sample = voice.commands.at(-1);
   assert.ok(sample?.cmd === 'speak' && sample.voice === 'daniel' && sample.text === lines.sample());
+});
+
+// The bubble floats over any app; its glass is least dark at the top edge, over a white window. Its greys are read there.
+type Rgba = [number, number, number, number];
+const parseRgba = (css: string): Rgba => {
+  const parts = /rgba?\(([^)]+)\)/.exec(css)?.[1]?.split(',').map(Number) ?? [];
+  assert.ok(parts.length >= 3, `can't read ${css}`);
+  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 1];
+};
+const overColour = ([r, g, b, a]: Rgba, [br, bg, bb]: Rgba): Rgba => [r * a + br * (1 - a), g * a + bg * (1 - a), b * a + bb * (1 - a), 1];
+const lightness = ([r, g, b]: Rgba): number => {
+  const channel = (value: number): number => { const v = value / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+};
+const contrastOn = (text: Rgba, back: Rgba): number => {
+  const [high, low] = [lightness(overColour(text, back)), lightness(back)].sort((x, y) => y - x);
+  return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
+};
+
+test('every word in the voice bubble reads at AA, even over a white window', () => {
+  const glass = overColour(parseRgba(PILL_GLASS.top), [255, 255, 255, 1]);
+  const control = overColour([255, 255, 255, PILL_RAISE], glass);
+  const rows: [string, string, Rgba][] = [
+    ['what was heard', PILL_INK.ink, glass],
+    ['a second line on a control', PILL_INK.soft, control],
+    ['a hint, time or target on a control', PILL_INK.faint, control],
+    ['words the voice hasn’t reached', PILL_INK.ahead, glass],
+  ];
+  for (const [what, ink, back] of rows) {
+    const ratio = contrastOn(parseRgba(ink), back);
+    assert.ok(ratio >= 4.5, `${what} reads at ${ratio.toFixed(2)}:1`);
+  }
+  // Still a step between them: said words stand out from those ahead, and hints from second lines.
+  assert.ok(parseRgba(PILL_INK.ahead)[3] < parseRgba(PILL_INK.faint)[3] && parseRgba(PILL_INK.faint)[3] < parseRgba(PILL_INK.soft)[3]);
+});
+
+test('the bubble shows a card only when there is an answer, a question, a job or a notice', () => {
+  const none = { activity: null, caption: null, card: null, elsewhere: null, notice: null };
+  assert.equal(hasResponse(none), false);
+  assert.equal(hasResponse({ ...none, notice: { text: 'Voice needs macOS 26.', tone: 'warn' } }), true);
+  assert.equal(hasResponse({ ...none, caption: { id: 'c1', text: 'Done.', upTo: 0, speaking: false } }), true);
 });

@@ -5,7 +5,8 @@ import { Keyboard, Play, RotateCcw } from 'lucide-react';
 import type { VoiceSettings } from '../../../../src/api.ts';
 import { serra } from '../../bridge.ts';
 import { platform } from '../../platform.ts';
-import { Button, Page, Select, useToast } from '../../ui/index.ts';
+import { useSettleWhenReady } from '../../shell/screen-transition.ts';
+import { Button, cx, Page, Select, SkeletonRows, useToast } from '../../ui/index.ts';
 import { hotkeyLabel } from '../../voice/pill.logic.ts';
 import { AUTOMATIC, keycaps, needsBetterVoice, readShortcut, voiceRows } from './voice-settings.logic.ts';
 
@@ -62,6 +63,7 @@ const ShortcutCard = ({ settings, save }: { settings: VoiceSettings; save: (acce
             size="sm"
             variant={recording ? 'primary' : 'secondary'}
             icon={<Keyboard size={13} aria-hidden />}
+            aria-pressed={recording}
             data-voice-hotkey-record={recording ? 'on' : 'off'}
             onClick={() => { setRecording((on) => !on); setHint(null); }}
             onKeyDown={onKeyDown}
@@ -71,7 +73,10 @@ const ShortcutCard = ({ settings, save }: { settings: VoiceSettings; save: (acce
           </Button>
         </div>
       </div>
-      {(recording || hint) && <p className="text-xs text-muted" role="status">{hint ?? 'Hold ⌘, ⌃ or ⌥ and press a key. Esc cancels.'}</p>}
+      {/* Always in the page, so a screen reader hears the prompt when recording starts. */}
+      <p className={cx('text-xs text-muted', !recording && !hint && 'sr-only')} role="status">
+        {recording || hint ? hint ?? 'Hold ⌘, ⌃ or ⌥ and press a key. Esc cancels.' : ''}
+      </p>
     </Card>
   );
 };
@@ -116,6 +121,7 @@ export const Voice = () => {
     serra()?.voice.settings().then((next) => { if (live) setSettings(next); }, (error: unknown) => { if (live) setFailed(errorText(error)); });
     return () => { live = false; };
   }, []);
+  useSettleWhenReady(platform !== 'darwin' || settings !== null || failed !== null);
 
   const saveHotkey = useCallback(async (accelerator: string | null): Promise<void> => {
     try {
@@ -136,7 +142,8 @@ export const Voice = () => {
   }
   return (
     <Page title="Voice">
-      {failed && <p className="text-[13px] text-down">{failed}</p>}
+      {failed && <p className="text-[13px] text-down" role="alert">{failed}</p>}
+      {!settings && !failed && <SkeletonRows label="Loading voice settings" rows={2} icon={false} />}
       {settings && (
         <>
           {!settings.available && <p className="text-[13px] text-muted">Voice needs macOS 26. The shortcut still opens the bubble for typing.</p>}

@@ -73,3 +73,37 @@ export const statusLine = (view: Pick<VoiceView, 'phase' | 'target' | 'ring' | '
     case 'idle': return view.typing ? `To ${where} · Return to send` : `To ${where}`;
   }
 };
+
+/**
+ * The bubble's glass and the greys of its words. It floats over any app, so its look is its own, the app's dark look;
+ * tests/voice.test.ts holds every grey to WCAG AA (4.5:1) on the lightest glass over a white window, where it reads worst.
+ * Pill.tsx sets them on the stage as `--vp-*`.
+ */
+export const PILL_GLASS = { top: 'rgba(34, 35, 42, 0.95)', middle: 'rgba(20, 21, 27, 0.96)', bottom: 'rgba(14, 15, 19, 0.97)' } as const;
+/** How much a control lifts off the glass (`--vp-raise`), and as much again under the pointer. */
+export const PILL_RAISE = 0.07;
+export const PILL_INK = {
+  /** Words: what was heard, what Serra says. */
+  ink: 'rgb(244, 244, 246)',
+  /** Second lines and icons on a raised control. */
+  soft: 'rgba(235, 237, 245, 0.74)',
+  /** Hints, times and where the words go, also on a control or a hovered row. */
+  faint: 'rgba(235, 237, 245, 0.62)',
+  /** Serra's words the voice hasn't reached yet. */
+  ahead: 'rgba(235, 237, 245, 0.55)',
+} as const;
+
+/** The stage's custom properties, from the values above. */
+export const pillStyle = (): Record<string, string> => ({
+  '--vp-glass': `linear-gradient(180deg, ${PILL_GLASS.top} 0%, ${PILL_GLASS.middle} 55%, ${PILL_GLASS.bottom} 100%)`,
+  '--vp-raise': `rgba(255, 255, 255, ${PILL_RAISE})`,
+  '--vp-raise-hover': `rgba(255, 255, 255, ${PILL_RAISE * 2})`,
+  '--vp-ink': PILL_INK.ink,
+  '--vp-soft': PILL_INK.soft,
+  '--vp-faint': PILL_INK.faint,
+  '--vp-ahead': PILL_INK.ahead,
+});
+
+/** Whether the bubble's card has anything to show above the capsule. */
+export const hasResponse = (view: Pick<VoiceView, 'activity' | 'caption' | 'card' | 'elsewhere' | 'notice'>): boolean =>
+  view.activity !== null || view.caption !== null || view.card !== null || view.elsewhere !== null || view.notice !== null;
