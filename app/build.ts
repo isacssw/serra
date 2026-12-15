@@ -1,7 +1,7 @@
 // Bundles the Electron main process with esbuild. Run with `pnpm app:build`.
 // See docs/app/electron-build.md for why the app is bundled and why esbuild.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,3 +79,21 @@ const commit = (() => {
 })();
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
 writeFileSync(join(root, 'app/out/release-source', RELEASE_INFO), JSON.stringify({ version, ...(commit ? { commit } : {}) }, null, 2) + '\n');
+
+// The voice bubble's speech helper (native/serra-voice, app/main/voice/helper.ts): a Swift command-line tool, built on
+// a Mac only. It lands in app/out/native, so the packaged app carries it with the bundle. Without Xcode's command-line
+// tools, or on macOS before 26, the build goes on and the bubble takes text only.
+if (process.platform === 'darwin') {
+  const helper = join(root, 'app/out/native/serra-voice');
+  mkdirSync(dirname(helper), { recursive: true });
+  try {
+    // Through xcrun, so the selected Xcode's Swift is used.
+    execFileSync('xcrun', [
+      'swiftc', '-O', join(root, 'native/serra-voice/main.swift'), '-o', helper,
+      // Its own Info.plist, so macOS can say why it asks for the microphone.
+      '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', join(root, 'native/serra-voice/Info.plist'),
+    ], { stdio: 'inherit' });
+  } catch {
+    console.warn('[build] the voice helper did not build (it needs Xcode 26\'s Swift); the voice bubble will take text only');
+  }
+}

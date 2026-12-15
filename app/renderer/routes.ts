@@ -62,6 +62,7 @@ export const routes = [
   { id: 'settings-profiles', path: '/settings/profiles', label: 'Profiles', section: 'settings', group: 'App', needs: 'profile', orServer: true, ticket: 'SB-10' },
   { id: 'settings-servers', path: '/settings/servers', label: 'Servers', section: 'settings', group: 'App', ticket: 'SB-33' },
   { id: 'settings-appearance', path: '/settings/appearance', label: 'Appearance', section: 'settings', group: 'App', ticket: 'APP-28' },
+  { id: 'settings-voice', path: '/settings/voice', label: 'Voice', section: 'settings', group: 'App', ticket: 'VOICE-1' },
   { id: 'updates', path: '/settings/updates', label: 'Updates', section: 'settings', group: 'App', ticket: 'APP-19' },
   { id: 'settings-command-line', path: '/settings/command-line', label: 'Command line', section: 'settings', group: 'App', ticket: 'CLI-1' },
   { id: 'diagnostics', path: '/settings/diagnostics', label: 'Diagnostics', section: 'settings', group: 'App', needs: 'profile', ticket: 'APP-22' },

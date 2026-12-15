@@ -39,6 +39,17 @@ const noMoves: Handlers<'moves'> = {
   backups: () => [],
 };
 
+/** No voice bubble in tests: the Mac's microphone and speaker aren't there. */
+const noVoice: Handlers<'voice'> = {
+  view: () => { throw new Error('No voice bubble in this test.'); },
+  act: () => { throw new Error('No voice bubble in this test.'); },
+  hover: () => {},
+  settings: () => { throw new Error('No voice bubble in this test.'); },
+  setHotkey: () => { throw new Error('No voice bubble in this test.'); },
+  setVoice: () => { throw new Error('No voice bubble in this test.'); },
+  preview: () => {},
+};
+
 /** Everything either half may need. */
 export type AppContext = Omit<CoreContext, 'host' | 'selectProfile' | 'runtime' | 'appUpdater'> & HostPort & {
   prefs: PrefsStore;
@@ -81,4 +92,4 @@ export const engineContext = (app: AppContext): CoreContext => ({
 
 /** Every namespace, routed as the app routes them. */
 export const createHandlers = (app: AppContext, names?: ProfileNames, servers: Handlers<'servers'> = noServers, moves: Handlers<'moves'> = noMoves): AllHandlers =>
-  routeHandlers(appHandlers(hostContext(app)), servers, moves, createEngine(engineContext(app), names));
+  routeHandlers(appHandlers(hostContext(app)), servers, moves, noVoice, createEngine(engineContext(app), names));

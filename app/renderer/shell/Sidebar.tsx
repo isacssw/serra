@@ -3,10 +3,7 @@
 // Settings' own grouped sub-menu with a way back. Same colour as the content, set apart by one hairline (styles.css).
 import { useEffect, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router';
-import {
-  Gauge, Activity, AudioLines, Bell, BookOpen, Box, ChevronLeft, Cpu, Download, FileText, Inbox, KeyRound, Layers, ScrollText, Search,
-  Plus, Server, Settings, SquarePen, SquareTerminal, SunMoon, UserRound, UserRoundPlus, Users, Waypoints, type LucideProps,
-} from 'lucide-react';
+import { Gauge, Activity, AudioLines, Bell, BookOpen, Box, ChevronLeft, Cpu, Download, FileText, Inbox, KeyRound, Layers, ScrollText, Search, Plus, Server, Settings, SquarePen, SquareTerminal, SunMoon, UserRound, UserRoundPlus, Users, Waypoints, type LucideProps, Mic } from 'lucide-react';
 import type { BotStatus } from '../../../src/contracts.ts';
 import { badgeText, type BadgeCounts } from '../badges.logic.ts';
 import { defaultPath, inSettings, routeForPath, routes, sections, settingsGroups, type BadgeKey, type Route, type RouteId } from '../routes.ts';
@@ -45,6 +42,7 @@ export const routeIcons: Partial<Record<RouteId, ComponentType<LucideProps>>> = 
   diagnostics: SquareTerminal,
   'settings-profiles': UserRoundPlus,
   'settings-appearance': SunMoon,
+  'settings-voice': Mic,
   'settings-servers': Server,
 };
 
