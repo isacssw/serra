@@ -468,8 +468,14 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
   const directory = layoutProfile();
   const shots = process.env.SERRA_SMOKE_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
-  // Screenshots from every run at one size, so before and after line up whatever the display.
-  if (shots) window.setContentSize(1280, 820);
+  // Screenshots from every run at one size, so before and after line up whatever the display allows the window.
+  const { debugger: devtools } = window.webContents;
+  if (shots) {
+    if (!devtools.isAttached()) devtools.attach('1.3');
+    await devtools.sendCommand('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 2, mobile: false });
+  }
+  const capture = async (): Promise<Buffer> =>
+    Buffer.from((await devtools.sendCommand('Page.captureScreenshot', { format: 'png' }) as { data: string }).data, 'base64');
   const run = async <T>(script: string): Promise<T> => await window.webContents.executeJavaScript(script) as T;
   const expect = (theme: Theme, report: ThemeReport): void => {
     const where = `${report.how} → ${theme}`;
@@ -516,23 +522,23 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         reports.push(report);
         if (theme === 'light' && KNOWLEDGE_ROUTES.includes(route)) await countWords(route);
         if (shots) {
-          writeFileSync(join(shots, `${theme}-${route}.png`), (await window.webContents.capturePage()).toPNG());
+          writeFileSync(join(shots, `${theme}-${route}.png`), await capture());
           // Pages with a page open, and its Retire dialog.
           if (route === 'pages') {
             await run(`(async () => { location.hash = '#/knowledge/pages?page=owner%2Fworking-style.md'; await new Promise((r) => setTimeout(r, 400)); (document.querySelector('[data-serra-main] nav[aria-label="Pages"]')?.nextElementSibling ?? document.querySelector('[data-serra-main] textarea'))?.scrollIntoView({ block: 'start' }); await new Promise((r) => setTimeout(r, 150)); })()`);
             if (theme === 'light') await countWords('pages-detail');
-            writeFileSync(join(shots, `${theme}-pages-detail.png`), (await window.webContents.capturePage()).toPNG());
+            writeFileSync(join(shots, `${theme}-pages-detail.png`), await capture());
             await run(`(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Retire…')?.click(); await new Promise((r) => setTimeout(r, 300)); })()`);
-            writeFileSync(join(shots, `${theme}-pages-retire.png`), (await window.webContents.capturePage()).toPNG());
+            writeFileSync(join(shots, `${theme}-pages-retire.png`), await capture());
             await run(`(async () => { [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Cancel')?.click(); await new Promise((r) => setTimeout(r, 200)); })()`);
           }
           // Overview is long: what the notes do, and its lower half, scrolled into view.
           if (route === 'knowledge-overview') {
             // Details open: what each page does, then the rest.
             await run(`(async () => { for (const d of document.querySelectorAll('[data-serra-main] details')) d.open = true; await new Promise((r) => setTimeout(r, 150)); document.querySelector('#value-title')?.scrollIntoView({ block: 'start' }); await new Promise((r) => setTimeout(r, 150)); })()`);
-            writeFileSync(join(shots, `${theme}-${route}-value.png`), (await window.webContents.capturePage()).toPNG());
+            writeFileSync(join(shots, `${theme}-${route}-value.png`), await capture());
             await run(`(async () => { for (const el of document.querySelectorAll('*')) if (el.scrollHeight > el.clientHeight + 40 && getComputedStyle(el).overflowY.match(/auto|scroll/)) el.scrollTop = el.scrollHeight; await new Promise((r) => setTimeout(r, 150)); })()`);
-            writeFileSync(join(shots, `${theme}-${route}-end.png`), (await window.webContents.capturePage()).toPNG());
+            writeFileSync(join(shots, `${theme}-${route}-end.png`), await capture());
           }
         }
         if (report.checked === 0) failures.push(noText(theme, route, report));
@@ -543,7 +549,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
           const report = await run<ContrastReport>(contrastScript(hash));
           const name = `${tag}${hash.slice(2).replaceAll('/', '-')}`;
           reports.push({ ...report, route: name });
-          if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), (await window.webContents.capturePage()).toPNG());
+          if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), await capture());
           if (report.checked === 0) failures.push(noText(theme, name, report));
           for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${name} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
         }
@@ -565,7 +571,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         const report = await run<ContrastReport>(contrastScript('#/jobs/needs-you', 'dialog[open]'));
         const name = `add-${step}`;
         reports.push({ ...report, route: name });
-        if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), (await window.webContents.capturePage()).toPNG());
+        if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), await capture());
         if (report.checked === 0) failures.push(noText(theme, name, report));
         for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${name} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
         await run(`(async () => { document.querySelector('dialog[open] button[aria-label="Close"]')?.click(); await new Promise((r) => setTimeout(r, 200)); })()`);
@@ -578,7 +584,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         if (!ready) { failures.push(`${theme}: ${name} didn't open`); return; }
         const report = await run<ContrastReport>(contrastScript(hash, scope));
         reports.push({ ...report, route: name });
-        if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), (await window.webContents.capturePage()).toPNG());
+        if (shots) writeFileSync(join(shots, `${theme}-${name}.png`), await capture());
         if (report.checked === 0) failures.push(noText(theme, name, report));
         for (const item of report.low) failures.push(`${theme}: "${item.text}" on ${name} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
       };
@@ -643,7 +649,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         await new Promise((r) => setTimeout(r, 500));
         return Boolean(document.querySelector('[role="menu"] [data-cloud]'));
       })()`);
-      if (switcher && shots) writeFileSync(join(shots, `${theme}-switcher-cloud.png`), (await window.webContents.capturePage()).toPNG());
+      if (switcher && shots) writeFileSync(join(shots, `${theme}-switcher-cloud.png`), await capture());
       await run(`(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await new Promise((r) => setTimeout(r, 200)); })()`);
       rmSync(join(directory, 'agent-backend.json'), { force: true });
       await useProfile(null);
@@ -666,7 +672,7 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
         for (const route of routes) {
           const report = await run<ContrastReport>(contrastScript(route));
           counts.push({ route, checked: report.checked, low: report.low.length });
-          if (shots) writeFileSync(join(shots, `${accent}-${theme}-${route}.png`), (await window.webContents.capturePage()).toPNG());
+          if (shots) writeFileSync(join(shots, `${accent}-${theme}-${route}.png`), await capture());
           if (report.checked === 0) failures.push(noText(`${accent} ${theme}`, route, report));
           for (const item of report.low) failures.push(`${accent} ${theme}: "${item.text}" on ${route} reads at ${item.ratio}:1 (${item.color} on ${item.background})`);
         }
@@ -675,6 +681,10 @@ const runThemeChecks = async (window: BrowserWindow): Promise<string[]> => {
     }
     expectAccent('graphite', await run(accentControlScript('graphite')));
   } finally {
+    if (shots && devtools.isAttached()) {
+      await devtools.sendCommand('Emulation.clearDeviceMetricsOverride').catch(() => {});
+      devtools.detach();
+    }
     await run(accentControlScript('graphite')).catch(() => null);
     await run(themeControlScript('system')).catch(() => null);
     await useProfile(null).catch(() => null);
