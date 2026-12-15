@@ -9,6 +9,7 @@ import { pushChannel } from '../bridge.ts';
 import { demoEngine } from './demo.ts';
 import { startHelper } from './helper.ts';
 import { createVoiceSession, type VoiceEngine, type VoiceSession } from './session.ts';
+import type { Identity } from './voice.logic.ts';
 import { createPillWindow, placePill } from './window.ts';
 
 type EngineHandlers = { tasks: Handlers<'tasks'>; jobs: Handlers<'jobs'>; bot: Handlers<'bot'> };
@@ -32,6 +33,8 @@ export interface VoiceOptions {
   /** Shows the main window on a route, as a notification click does. */
   showAt: (route: string) => Promise<void>;
   scrub: (text: string) => string;
+  /** The active profile's bot and owner names, for "who are you". */
+  identity: () => Identity;
   /** The smoke test: the bridge answers, but no shortcut is taken and no helper starts. */
   quiet?: boolean;
 }
@@ -44,18 +47,19 @@ export interface Voice extends Pick<VoiceSession, 'handlers' | 'profileChanged'>
 /** Built by `pnpm app:build` into app/out, which the packaged app carries as it is. */
 const helperPath = (appDir: string): string => join(appDir, 'out/native/serra-voice');
 
-const engineOver = (handlers: EngineHandlers): VoiceEngine => ({
+const engineOver = (handlers: EngineHandlers, identity: () => Identity): VoiceEngine => ({
   start: async (text) => await handlers.tasks.start(text),
   list: async () => await handlers.jobs.list(),
   chat: async (run) => await handlers.jobs.chat(run),
   reply: async (run, text) => { await handlers.jobs.reply(run, text); },
   answer: async (threadId, requestId, answers) => { await handlers.jobs.answer(threadId, requestId, answers); },
   startBot: async () => { await handlers.bot.start(); },
+  identity: async () => identity(),
 });
 
 export const startVoice = (options: VoiceOptions): Voice => {
   const demo = process.env.SERRA_VOICE_DEMO === '1';
-  const engine = demo ? demoEngine() : engineOver(options.handlers);
+  const engine = demo ? demoEngine() : engineOver(options.handlers, options.identity);
   const utteranceFile = process.env.SERRA_VOICE_FILE;
   let pill: BrowserWindow | null = null;
   let latest: VoiceView | null = null;

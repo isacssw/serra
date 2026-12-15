@@ -7,7 +7,7 @@ import type { RunChat } from '../../../src/agent/runs-view.ts';
 import type { StartedTask } from '../../../src/tasks.ts';
 import type { HelperCommand, HelperEvent, SpeechHelper } from './helper.ts';
 import { safeForSpeech, spokenLead } from './speech.logic.ts';
-import { chatBackend, jobName, lines, NEW_JOB, parseUtterance, RING_MS, STICKY_MS, targetsFrom, withJob, type JobRow } from './voice.logic.ts';
+import { chatBackend, jobName, lines, NEW_JOB, parseUtterance, RING_MS, STICKY_MS, targetsFrom, withJob, type Identity, type JobRow } from './voice.logic.ts';
 import { baselineOf, newWatch, observe, type Line, type Snapshot, type Watch } from './watch.logic.ts';
 
 type Run = { threadId: string; backend: 'acp' | 't3' | 'orca' };
@@ -20,6 +20,8 @@ export interface VoiceEngine {
   reply(run: Run, text: string): Promise<void>;
   answer(threadId: string, requestId: string, answers: Record<string, unknown>): Promise<void>;
   startBot(): Promise<void>;
+  /** The bot's and the owner's names from the active profile, for "who are you". */
+  identity(): Promise<Identity>;
 }
 
 interface VoiceHost {
@@ -156,6 +158,10 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
       update({ targets: known, target: known.find((entry) => entry.id === target.id) ?? target });
     } catch (error) { log(`[serra] voice: could not list jobs: ${message(error)}`); }
   };
+  /** How many times each line was said, so its wording turns over. */
+  const said = new Map<string, number>();
+  const turn = (line: string): number => { const n = said.get(line) ?? 0; said.set(line, n + 1); return n; };
+
   /** Null for the job you are talking to (Serra says "it"), else its title, so the line names it. */
   const nameFor = (title: string): string | null =>
     ((view.target.kind === 'job' && view.target.title === title) || view.activity?.job === title ? null : title);
@@ -243,13 +249,24 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
 
   const heard = (text: string): void => {
     const utterance = parseUtterance(text);
-    if (utterance.kind === 'empty') { update({ phase: 'idle', transcript: '' }); cue('end'); say(lines.didntCatch()); return; }
+    if (utterance.kind === 'empty') { update({ phase: 'idle', transcript: '' }); cue('end'); say(lines.didntCatch(turn('didntCatch'))); return; }
     if (utterance.kind === 'status') { update({ phase: 'idle', transcript: text }); cue('end'); void answerStatus(utterance.asks); return; }
+    if (utterance.kind === 'about') { update({ phase: 'idle', transcript: text }); cue('end'); void answerAbout(utterance.asks); return; }
     if (utterance.newJob) stick(NEW_JOB);
     update({ phase: 'review', transcript: utterance.text, ring: { startedAt: now(), ms: RING_MS } });
     cue('end');
     const at = generation;
     ringTimer = setTimeout(() => { ringTimer = null; if (at === generation && view.phase === 'review') void dispatch(view.transcript); }, RING_MS);
+  };
+
+  /** Who Serra is, read once per profile. */
+  let identity: Promise<Identity> | null = null;
+  const answerAbout = async (asks: 'who' | 'abilities'): Promise<void> => {
+    if (asks === 'abilities') { say(lines.abilities()); return; }
+    identity ??= engine.identity().catch((): Identity => ({ bot: null, owner: null }));
+    const at = generation;
+    const me = await identity;
+    if (at === generation) say(lines.who(me));
   };
 
   const answerStatus = async (asks: 'needs-you' | 'running'): Promise<void> => {
@@ -278,7 +295,7 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
         stick(job);
         watch(run, job.title, [], { id: `send-${now()}`, text, first: true });
         update({ phase: 'idle', activity: { job: job.title, state: 'starting', since: now() } });
-        say(lines.starting());
+        say(lines.starting(turn('starting')));
         void refreshTargets();
       } else {
         const run: Run = { threadId: target.threadId, backend: target.backend };
@@ -293,7 +310,7 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
         watch(run, target.title, baseline, { id: `send-${now()}`, text });
         stick(target);
         update({ phase: 'idle', activity: { job: target.title, state: 'working', since: now() } });
-        say(busyRun ? lines.queued(nameFor(target.title)) : lines.sent(nameFor(target.title)));
+        say(busyRun ? lines.queued(nameFor(target.title)) : lines.sent(nameFor(target.title), turn('sent')));
       }
     } catch (error) {
       if (at !== generation) return;
@@ -463,6 +480,7 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
         if (!view.typing) return;
         const utterance = parseUtterance(view.draft);
         if (utterance.kind === 'status') { update({ typing: false, draft: '' }); void answerStatus(utterance.asks); return; }
+        if (utterance.kind === 'about') { update({ typing: false, draft: '' }); void answerAbout(utterance.asks); return; }
         if (utterance.kind === 'say' && utterance.newJob) stick(NEW_JOB);
         void dispatch(utterance.kind === 'say' ? utterance.text : view.draft);
         return;
@@ -511,6 +529,7 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
     toggle,
     profileChanged: () => {
       generation += 1;
+      identity = null;
       clearRing();
       if (view.phase === 'listening' || view.phase === 'thinking') send({ cmd: 'cancel' });
       hush();

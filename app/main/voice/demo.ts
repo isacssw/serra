@@ -105,5 +105,6 @@ export const demoEngine = (): VoiceEngine => {
       }, 2500);
     },
     startBot: async () => {},
+    identity: async () => ({ bot: 'Serra', owner: null }),
   };
 };

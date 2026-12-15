@@ -13,10 +13,14 @@ export const RING_MS = 2000;
 export type Utterance =
   | { kind: 'empty' }
   | { kind: 'status'; asks: 'needs-you' | 'running' }
+  /** About Serra itself, answered on the spot from the profile, never sent to a job. */
+  | { kind: 'about'; asks: 'who' | 'abilities' }
   | { kind: 'say'; text: string; newJob: boolean };
 
 const STATUS_NEEDS = /^(?:hey serra[,.]?\s*)?(?:what|who)(?:'s| is| does)?\s+(?:needs?|waiting on)\s+(?:me|my attention|you)\??$/i;
 const STATUS_RUNNING = /^(?:hey serra[,.]?\s*)?(?:what's|what is|whats)\s+(?:running|going on|happening)(?:\s+now)?\??$/i;
+const ABOUT_WHO = /^(?:hey serra[,.]?\s*)?(?:who (?:are|r) (?:you|u)|what(?:'s| is) your name|what are you|introduce yourself|tell me about yourself)\??$/i;
+const ABOUT_ABILITIES = /^(?:hey serra[,.]?\s*)?(?:what can (?:you|i) (?:do|say|ask)(?: here)?|how do (?:you|i) (?:work|use (?:you|this))|help(?: me)?)\??$/i;
 const NEW_JOB_PREFIX = /^(?:hey serra[,.]?\s*)?(?:start\s+)?(?:a\s+)?new\s+(?:job|task)\b[\s,.:;-]*/i;
 
 /** What a final transcript asks for. A "New job…" prefix is taken off the words sent. */
@@ -26,6 +30,8 @@ export const parseUtterance = (raw: string): Utterance => {
   const bare = text.replace(/[.!]+$/, '');
   if (STATUS_NEEDS.test(bare)) return { kind: 'status', asks: 'needs-you' };
   if (STATUS_RUNNING.test(bare)) return { kind: 'status', asks: 'running' };
+  if (ABOUT_WHO.test(bare)) return { kind: 'about', asks: 'who' };
+  if (ABOUT_ABILITIES.test(bare)) return { kind: 'about', asks: 'abilities' };
   const prefixed = NEW_JOB_PREFIX.exec(text);
   if (prefixed) {
     const rest = text.slice(prefixed[0].length).trim();
@@ -78,13 +84,23 @@ export const targetsFrom = (jobs: JobRow[], max = 5): VoiceTarget[] => {
 };
 
 /** Serra's fixed lines. Each takes only titles and counts, never worker text. */
+/** Who Serra is, from the profile: the bot's name and the owner's. Null fields fall back to plain words. */
+export interface Identity { bot: string | null; owner: string | null }
+
+/** The `n`th wording of a line, so the same words don't come back every turn. */
+const nth = (options: readonly string[], n: number): string => options[((n % options.length) + options.length) % options.length] ?? '';
+
+const firstName = (name: string | null): string | null => name?.trim().split(/\s+/)[0] || null;
+
 /**
  * Serra's own lines, in the first person, like a coworker answering. A `job` of null is the job you are talking to,
  * which needs no name ("It needs your OK"); any other job is named.
  */
 export const lines = {
-  starting: (): string => "On it. I'll start a new job for that.",
-  sent: (job: string | null): string => (job ? `Got it. I've passed that on to ${quoted(job)}.` : "Got it. I've passed that on."),
+  starting: (n = 0): string => nth(["On it. I'll start a new job for that.", 'Sure, starting that now.', "Okay, I'll get a job going.", 'Got it. Starting on that.'], n),
+  sent: (job: string | null, n = 0): string => (job
+    ? nth([`Got it. I've passed that on to ${quoted(job)}.`, `Sent to ${quoted(job)}.`, `Okay, ${quoted(job)} has it now.`], n)
+    : nth(["Got it. I've passed that on.", "Okay, sent. I'll tell you when it answers.", 'Passed along.'], n)),
   queued: (job: string | null): string => `Got it. ${job ? `${quoted(job)} is` : "It's"} still busy, so it'll pick that up next.`,
   needsYou: (job: string | null): string => (job ? `${quoted(job)} needs you. Take a look.` : 'It needs you. Take a look.'),
   permission: (job: string | null): string => `${job ? quoted(job) : 'It'} needs your OK to go on. Take a look.`,
@@ -94,7 +110,12 @@ export const lines = {
   quietDone: (job: string | null): string => (job ? `${quoted(job)} finished, with nothing to report.` : 'Finished, with nothing to report.'),
   failed: (job: string | null): string => (job ? `${quoted(job)} ran into a problem. The details are on screen.` : 'That ran into a problem. The details are on screen.'),
   noReply: (job: string | null): string => (job ? `Still nothing back from ${quoted(job)}.` : 'Still nothing back on that.'),
-  didntCatch: (): string => "Sorry, I didn't catch that.",
+  didntCatch: (n = 0): string => nth(["Sorry, I didn't catch that.", 'Sorry, say that again?'], n),
+  who: (me: Identity): string => {
+    const owner = firstName(me.owner);
+    return `I'm ${me.bot?.trim() || 'Serra'}${owner ? `, ${owner}'s assistant` : ', your assistant'}. I start jobs on this Mac and keep an eye on them, and I'll tell you what they say as they answer.`;
+  },
+  abilities: (): string => "Tell me what you need and I'll start a job for it. Talk again and it goes to the same job. You can also ask what's running, or what needs you. Anything that needs your OK shows up here, for you to click.",
   startBot: (): string => "I'm stopped right now. Start me, then send that again.",
   needsYouCount: (titles: string[]): string => (titles.length === 0
     ? 'Nothing needs you right now.'

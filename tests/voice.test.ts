@@ -81,6 +81,21 @@ test('Serra names a job by its request without the greeting, and the job you are
   assert.ok(!lines.permission(null).includes('“'));
 });
 
+test('asked who it is or what it can do, Serra answers from the profile without starting a job', () => {
+  assert.deepEqual(parseUtterance('Who are you?'), { kind: 'about', asks: 'who' });
+  assert.deepEqual(parseUtterance("Hey Serra, what's your name"), { kind: 'about', asks: 'who' });
+  assert.deepEqual(parseUtterance('What can you do?'), { kind: 'about', asks: 'abilities' });
+  assert.equal(parseUtterance('Who are you going to ask about the deploy?').kind, 'say');
+  assert.equal(lines.who({ bot: 'Atlas', owner: 'Sam Rivers' }).split('.')[0], "I'm Atlas, Sam's assistant");
+  assert.equal(lines.who({ bot: null, owner: null }).split('.')[0], "I'm Serra, your assistant");
+});
+
+test('Serra’s lines turn over instead of repeating', () => {
+  assert.notEqual(lines.starting(0), lines.starting(1));
+  assert.equal(lines.starting(0), lines.starting(4));
+  assert.notEqual(lines.sent(null, 0), lines.sent(null, 1));
+});
+
 test('the picker lists New job, then jobs that need you, then running, then done', () => {
   const targets = targetsFrom([
     { key: 'a', group: 'done', title: 'Old', lastActivityAt: '2026-01-01', chat: { threadId: 't-a', backend: 'acp' } },
@@ -182,6 +197,7 @@ const harness = (t: TestContext, options: { chat?: (threadId: string) => RunChat
     reply: async (_run, text) => { calls.push(`reply:${text}`); options.onReply?.(text); },
     answer: async (threadId, requestId, answers) => { calls.push(`answer:${threadId}:${requestId}:${JSON.stringify(answers)}`); },
     startBot: async () => { calls.push('startBot'); },
+    identity: async () => ({ bot: 'Atlas', owner: 'Sam Rivers' }),
   };
   const session = createVoiceSession({
     engine,
@@ -327,6 +343,15 @@ test('a job that finished without a word shows it, and says nothing', async (t) 
   assert.deepEqual(spoken, [lines.starting()]);
   assert.equal(voice.view().caption?.text, lines.quietDone(null));
   assert.equal(voice.view().activity?.state, 'done');
+});
+
+test('"Who are you?" is answered on the spot, and no job is started', async (t) => {
+  const voice = harness(t);
+  voice.session.toggle();
+  voice.emit({ type: 'final', session: 's1', text: 'Who are you?', reason: 'pause', finalizeMs: 40 });
+  await voice.tick(3000);
+  assert.deepEqual(voice.calls, []);
+  assert.equal(voice.commands.filter((command) => command.cmd === 'speak').at(-1)?.text, lines.who({ bot: 'Atlas', owner: 'Sam Rivers' }));
 });
 
 test('muted, Serra’s words show as a caption and nothing is spoken', async (t) => {

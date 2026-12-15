@@ -5,7 +5,7 @@ import { homedir, hostname, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, shell } from 'electron';
-import { defaultProfileRoot, profileArgument } from '../../src/config.ts';
+import { defaultProfileRoot, profileArgument, readProfileFile } from '../../src/config.ts';
 import { pushChannel } from './bridge.ts';
 import { createEngine } from '../../src/handlers/index.ts';
 import type { CoreContext } from '../../src/handlers/context.ts';
@@ -364,6 +364,13 @@ const start = async (): Promise<void> => {
     appDir, preload, pageUrl, isAppUrl: isAppPage, handlers: engine, quiet: smoke,
     showAt: (route) => showAt(route),
     scrub: (text) => scrub(text),
+    identity: () => {
+      const dir = profileDirOrNull();
+      try {
+        const profile = dir ? readProfileFile(dir) : null;
+        return { bot: profile?.bot.name ?? null, owner: profile?.owner.name ?? null };
+      } catch { return { bot: null, owner: null }; }
+    },
   });
   const handlers = routeHandlers(appHandlers(host), serverHandlers(pairing, health, app.getVersion()), moves.handlers, voice.handlers, engine);
   // Stops the app causes itself don't notify; wrapped before registering so the window and menubar share it.

@@ -14,6 +14,8 @@ you want. If another app already uses ⌥Space, the bubble takes **⌃⌥Space**
 - **Questions and approvals:** when a job needs your OK, the bubble shows the question with its buttons. You answer
   by clicking, never by voice. A T3 or Orca job sends you to T3 or Orca.
 - **Status:** ask "What needs me?" or "What's running?".
+- **About Serra:** ask "Who are you?" or "What can you do?". Serra answers straight away, using the bot's and your
+  name from the profile, and starts no job.
 - **Typing:** click the keyboard to type instead. Esc closes the bubble.
 
 Everything you say is turned into text on your Mac by Apple's speech recognition. No audio leaves the Mac, and none is
