@@ -241,9 +241,9 @@ html.voice-pill #root {
 .vp-icon:active:not(:disabled) { transform: scale(var(--vp-press)); transition-duration: var(--motion-instant); }
 .vp-icon:disabled { opacity: 0.35; cursor: default; }
 /*
- * The main action wears the app's accent: near-white on Graphite, the palette's colour on the others. A sheen sits on
- * top; pointing at it brightens the sheen and pressing deepens it, so the accent itself stays solid (its hover and
- * press tokens are see-through, made for flat buttons on a page, and would let the dark glass dull it).
+ * The main action wears the app's accent: near-white on Graphite, the palette's colour on the others, with a sheen on
+ * top. Hover and press take the accent's own hover and press colours, as the app's buttons do, which keep the label at
+ * AA on every palette (a brighter sheen would wash a white label out on the tinted ones).
  */
 .vp-icon[data-primary="true"] {
   background-color: var(--color-accent);
@@ -251,8 +251,8 @@ html.voice-pill #root {
   color: var(--color-accent-ink);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 4px 12px rgba(0, 0, 0, 0.35);
 }
-.vp-icon[data-primary="true"]:hover:not(:disabled) { background-color: var(--color-accent); background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.06) 70%); color: var(--color-accent-ink); }
-.vp-icon[data-primary="true"]:active:not(:disabled) { background-image: linear-gradient(180deg, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.04)); }
+.vp-icon[data-primary="true"]:hover:not(:disabled) { background-color: var(--color-accent-hover); color: var(--color-accent-ink); }
+.vp-icon[data-primary="true"]:active:not(:disabled) { background-color: var(--color-accent-press); }
 .vp-icon[data-tone="stop"] {
   background: linear-gradient(180deg, #ff6b78, #e5414f);
   color: #ffffff;
@@ -411,12 +411,14 @@ html.voice-pill #root {
 /* A long answer scrolls inside the card; the header, a question's buttons and notices always stay in view. */
 .vp-card > * { flex: none; }
 .vp-card > .vp-caption, .vp-picker > ul, .vp-question-text { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.vp-card > .vp-question { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.vp-card > .vp-question { flex: none; display: flex; flex-direction: column; }
+/* What is being asked is never squeezed: a long answer above gives way first; a long question scrolls in its own box. */
+.vp-question-text { max-height: 4lh; }
 .vp-question > :not(.vp-question-text) { flex: none; }
 /* Where there is more below, the lower edge fades. */
 .vp-caption[data-more="true"], .vp-picker > ul[data-more="true"], .vp-question-text[data-more="true"] {
-  -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
-  mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+  -webkit-mask-image: linear-gradient(#000 calc(100% - min(28px, 35%)), transparent);
+  mask-image: linear-gradient(#000 calc(100% - min(28px, 35%)), transparent);
 }
 .vp-caption {
   margin: 0;
@@ -485,15 +487,15 @@ html.voice-pill #root {
 }
 .vp-option:hover { background: var(--vp-raise-hover); }
 .vp-option:active { transform: scale(calc(1 - (1 - var(--vp-press)) / 2)); transition-duration: var(--motion-instant); }
-/* As the capsule's main button: a solid accent with a sheen that brightens on hover and deepens on press. */
+/* As the capsule's main button: the accent with a sheen, and the accent's hover and press colours. */
 .vp-option[data-primary="true"] {
   background-color: var(--color-accent);
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 60%);
   color: var(--color-accent-ink);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.3) inset, 0 4px 12px rgba(0, 0, 0, 0.35);
 }
-.vp-option[data-primary="true"]:hover { background-color: var(--color-accent); background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.06) 70%); }
-.vp-option[data-primary="true"]:active { background-image: linear-gradient(180deg, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.04)); }
+.vp-option[data-primary="true"]:hover { background-color: var(--color-accent-hover); }
+.vp-option[data-primary="true"]:active { background-color: var(--color-accent-press); }
 
 .vp-notice {
   display: flex;

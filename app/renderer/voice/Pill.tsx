@@ -123,9 +123,18 @@ const Caption = ({ caption }: { caption: NonNullable<VoiceView['caption']> }) =>
     const now = element?.querySelector('[data-state="now"]');
     if (!element || !now || performance.now() - handScrolled.current < HAND_SCROLL_MS) return;
     // Keep the word a line clear of the fade at the bottom; instant, so Reduce Motion needs nothing else.
-    const below = now.getBoundingClientRect().bottom - (element.getBoundingClientRect().bottom - 32);
+    const word = now.getBoundingClientRect();
+    const view = element.getBoundingClientRect();
+    const below = word.bottom - (view.bottom - 32);
     if (below > 0) element.scrollTop += below;
+    else if (word.top < view.top) element.scrollTop -= view.top - word.top;
   }, [caption.upTo, box]);
+  // A new answer starts at its top, following the voice again (the element stays, so the live region keeps speaking).
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+    handScrolled.current = -Infinity;
+    measure();
+  }, [caption.id, box, measure]);
   const byHand = (): void => { handScrolled.current = performance.now(); };
   return (
     <p ref={box} className="vp-caption" aria-live="polite" data-more={more} onScroll={measure} onWheel={byHand} onPointerDown={byHand}>
@@ -224,6 +233,7 @@ const Picker = ({ view, close, leaving }: { view: VoiceView; close: () => void; 
   const pick = (target: VoiceTarget): void => { act({ kind: 'target', id: target.id }); close(); };
   const key = hotkeyLabel(view.hotkey);
   const [list, more, measure] = useHasMore<HTMLUListElement>();
+  useLayoutEffect(measure, [view.targets.length, measure]);
   const current = Math.max(0, view.targets.findIndex((target) => target.id === view.target.id));
   useEffect(() => {
     if (leaving) return;
@@ -368,10 +378,11 @@ export const Pill = () => {
   const [picking, setPicking] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const lastCue = useRef<number | null>(null);
-  /** Closes the picker; focus that was in it goes back to the line that opened it. */
+  /** Closes the picker. */
   const closePicker = useCallback(() => {
     setPicking(false);
-    if (document.activeElement?.closest('.vp-picker')) trigger.current?.focus();
+    // Focus that was in it goes back where the person was: the message they are typing, or the line that opened it.
+    if (document.activeElement?.closest('.vp-picker')) (document.querySelector<HTMLElement>('.vp-input') ?? trigger.current)?.focus();
   }, []);
 
   useEffect(() => {
