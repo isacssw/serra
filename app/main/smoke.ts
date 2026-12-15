@@ -486,13 +486,17 @@ const lookScript = (look: Look | null, route: string): string => look === null
   if (!document.getElementById('serra-smoke-hold')) {
     const hold = document.createElement('style');
     hold.id = 'serra-smoke-hold';
-    hold.textContent = '*, *::before, *::after { transition: none !important; }';
+    hold.textContent = '*, *::before, *::after, ::details-content { transition: none !important; }';
     document.head.append(hold);
   }
+  // A closed <details> keeps its content's style from when it last rendered (Chromium skips that subtree), so the
+  // text would read in the look before this one. Open them: what a person sees once they expand it is measured.
+  for (const details of document.querySelectorAll('[data-serra-main] details:not([open])')) details.open = true;
   root.style.cssText = ${JSON.stringify(look.style)};
   root.dataset.theme = '${look.theme}';
   root.dataset.accent = '${look.accent}';
   getComputedStyle(root).color;
+  await new Promise((r) => requestAnimationFrame(() => r()));
 ${contrastMeasure(route, SCREEN_SCOPES)}})()`;
 
 /** The screens the contrast check visits: every sidebar item but Diagnostics (its checks reach T3, GitHub, Slack). */
