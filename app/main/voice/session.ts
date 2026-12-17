@@ -545,7 +545,8 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
 
   return {
     voices: async () => {
-      if (!helper) return voiceList;
+      // A helper that gave up won't answer: keep the last list rather than make Settings wait.
+      if (!helper || (!view.available && voiceList.length)) return voiceList;
       return await new Promise<VoiceOption[]>((resolve) => {
         const done = (list: VoiceOption[]): void => { clearTimeout(timer); resolve(list); };
         const timer = setTimeout(() => { const at = voiceWaiters.indexOf(done); if (at >= 0) voiceWaiters.splice(at, 1); resolve(voiceList); }, 3000);

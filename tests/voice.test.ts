@@ -450,6 +450,20 @@ test('a helper that goes quiet leaves the picker with the last list it gave', as
   assert.deepEqual(await asked, [samantha]);
 });
 
+test('once the speech helper has given up, the picker keeps its last list without waiting', async (t) => {
+  const voice = harness(t);
+  const samantha = { id: 'com.apple.voice.compact.en-US.Samantha', name: 'Samantha', language: 'en-US', quality: 'compact' as const };
+  voice.emit({ type: 'ready', voice: 'Samantha', quality: 'compact', microphone: 'granted' });
+  voice.emit({ type: 'voices', voices: [samantha] });
+  voice.emit({ type: 'gone' });
+  const before = voice.commands.length;
+  let listed: unknown = null;
+  void voice.session.voices().then((list) => { listed = list; });
+  await voice.settle();
+  assert.deepEqual(listed, [samantha]);
+  assert.equal(voice.commands.length, before);
+});
+
 test('when macOS reports new voices, an automatic choice picks again so a better download is used', (t) => {
   const voice = harness(t);
   voice.emit({ type: 'ready', voice: 'Samantha', quality: 'compact', microphone: 'granted' });
