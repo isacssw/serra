@@ -427,6 +427,41 @@ test('a voice chosen in Settings is used at once, and again whenever the speech 
   assert.ok(sample?.cmd === 'speak' && sample.voice === 'daniel' && sample.text === lines.sample());
 });
 
+test('a voice downloaded while Serra runs shows in the picker the next time Settings asks', async (t) => {
+  const voice = harness(t);
+  const samantha = { id: 'com.apple.voice.compact.en-US.Samantha', name: 'Samantha', language: 'en-US', quality: 'compact' as const };
+  const ava = { id: 'com.apple.voice.enhanced.en-US.Ava', name: 'Ava (Enhanced)', language: 'en-US', quality: 'enhanced' as const };
+  voice.emit({ type: 'ready', voice: 'Samantha', quality: 'compact', microphone: 'granted' });
+  voice.emit({ type: 'voices', voices: [samantha] });
+  const before = voice.commands.length;
+  const asked = voice.session.voices();
+  await voice.settle();
+  assert.deepEqual(voice.commands.slice(before), [{ cmd: 'voices' }], 'Settings asks the helper for the list each time');
+  voice.emit({ type: 'voices', voices: [ava, samantha] });
+  assert.deepEqual((await asked).map((row) => row.name), ['Ava (Enhanced)', 'Samantha']);
+});
+
+test('a helper that goes quiet leaves the picker with the last list it gave', async (t) => {
+  const voice = harness(t);
+  const samantha = { id: 'com.apple.voice.compact.en-US.Samantha', name: 'Samantha', language: 'en-US', quality: 'compact' as const };
+  voice.emit({ type: 'voices', voices: [samantha] });
+  const asked = voice.session.voices();
+  await voice.tick(3000);
+  assert.deepEqual(await asked, [samantha]);
+});
+
+test('when macOS reports new voices, an automatic choice picks again so a better download is used', (t) => {
+  const voice = harness(t);
+  voice.emit({ type: 'ready', voice: 'Samantha', quality: 'compact', microphone: 'granted' });
+  const before = voice.commands.length;
+  voice.emit({ type: 'voicesChanged' });
+  assert.deepEqual(voice.commands.slice(before), [{ cmd: 'voice', id: null }]);
+  voice.session.useVoice('zoe');
+  const after = voice.commands.length;
+  voice.emit({ type: 'voicesChanged' });
+  assert.deepEqual(voice.commands.slice(after), [{ cmd: 'voice', id: 'zoe' }], 'a chosen voice is looked up again too, in case it was just installed');
+});
+
 // The bubble floats over any app; its glass is least dark at the top edge, over a white window. Its greys are read there.
 type Rgba = [number, number, number, number];
 const parseRgba = (css: string): Rgba => {
