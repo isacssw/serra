@@ -25,10 +25,11 @@
 //   history of those threads and with the provider, and is never posted, committed or written to knowledge.
 import { mkdirSync, readdirSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AgentBackend, RunToolCall, WaitOutcome } from './agent/backend.ts';
 import { createT3Backend } from './agent/t3.ts';
 import { isRecord } from './json-guards.ts';
+import { withFileLock } from './knowledge-lock.ts';
 import { EXTRACTOR_SYSTEM_PROMPT } from './meeting-digest.ts';
 import { PROVIDERS, transcriptFromResult, type Fetched, type MeetingLink, type MeetingProvider, type ProviderStatus } from './meeting-sources.ts';
 import type { ensureProject, showThread, startFolderThread } from './t3.ts';
@@ -40,6 +41,8 @@ const meetingWorkspace = (home: string = homedir()): string => join(home, '.loca
 
 const PROJECT_TITLE = 'Serra meetings';
 const POLL_MS = 3000;
+const LOCK_WAIT_MS = 1000;
+const MOST_WAITS_PER_RUN = 2;
 /** A fetch or test answers in a minute or two; a long transcript's extraction can take longer. */
 const TIMEOUT_MS = 10 * 60_000;
 /** The longest first message T3 takes for a new thread. */
@@ -217,11 +220,6 @@ interface FinishedRun {
 
 const tilde = (path: string): string => path.replace(homedir(), '~');
 
-/**
- * Runs in one meetings folder go one at a time in this process: a run's before and after checks of the folder then
- * see only its own writes, never a neighbour's moved aside. (The app's Test runs in another process, in
- * `approval-required` mode, so it can't write.)
- */
 const queues = new Map<string, Promise<unknown>>();
 const oneAtATime = <T>(workspace: string, work: () => Promise<T>): Promise<T> => {
   const next = (queues.get(workspace) ?? Promise.resolve()).then(work, work);
@@ -271,7 +269,10 @@ export const createMeetingRuns = ({
    * handed to `use` with its final answer. A run Serra gives up on is stopped.
    */
   const withRun = <T>(title: string, brief: string, guarded: boolean, use: (run: FinishedRun) => Promise<T>): Promise<T> =>
-    oneAtATime(workspace, () => runIn(title, brief, guarded, use));
+    oneAtATime(workspace, () => {
+      mkdirSync(dirname(workspace), { recursive: true, mode: 0o700 });
+      return withFileLock(`${workspace}.lock`, () => runIn(title, brief, guarded, use), { staleMs: (MOST_WAITS_PER_RUN + 1) * timeoutMs, wait: () => sleep(LOCK_WAIT_MS) });
+    });
 
   /**
    * Follows a thread until a run other than `after` has ended, checks it wrote nothing, and gives its answer. A run
