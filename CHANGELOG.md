@@ -5,6 +5,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 ## Unreleased
 
 - Fixed: a voice downloaded in System Settings while Serra runs now shows in **Settings › Voice** when you come back to the window, and the bubble switches to it if the voice is on Automatic, with no restart. See `docs/voice.md`.
+- Fixed: in ClickUp, when you reply in a thread right after Serra answers there, Serra reads your reply on the next poll (about 10 seconds) again. If Serra's answer landed while a poll was still reading another channel, the poll could forget that the thread had just been active and wait up to 5 minutes.
 
 ## 0.1.0-alpha.14 (2026-12-15)
 
