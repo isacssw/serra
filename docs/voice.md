@@ -25,8 +25,8 @@ bubble takes typed messages only.
 Serra speaks with the best system voice installed. The built-in compact voices sound robotic. For a natural voice, open
 System Settings › Accessibility › Read & Speak (called Spoken Content before macOS 26), click ⓘ next to System voice,
 and under English download a **Premium** voice (such as Zoe or Ava) or an **Enhanced** one. Eloquence and novelty voices
-sound robotic, and Siri voices can't be used by other apps. Serra uses the new voice the next time it starts. To choose a
-specific voice, set `SERRA_VOICE` to its full name as listed, such as `SERRA_VOICE="Zoe (Premium)"`.
+sound robotic, and Siri voices can't be used by other apps. Serra picks the new voice up as soon as it is downloaded, with
+no restart, and **Settings › Voice** lists it when you come back to the window. To choose a specific voice, set `SERRA_VOICE` to its full name as listed, such as `SERRA_VOICE="Zoe (Premium)"`.
 
 **Settings › Voice** changes the shortcut (click **Change** and press the new one; Serra says if another app has it)
 and picks the voice, with **Preview** to hear it first. Both apply straight away. A shortcut another app takes later
