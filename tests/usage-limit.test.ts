@@ -697,6 +697,21 @@ test('a fallback retry the daemon died sending is sent after a restart, and neve
     assert.equal(f.primary.sent.length, 1, 'retries at most once');
     assert.ok(f.posts().some((text) => /also failed\. Left in Needs you\./.test(text)));
   });
+
+  await t.test('a fallback thread whose run IDs repeat the old thread\'s is followed, not started again', async (t) => {
+    const f = botFixture(t, { primaryKind: 'acp', policy: { action: 'fallback', fallback: { backend: 'acp', agent: 'codex', model: 'gpt-5' } } });
+    const job = await f.start();
+    f.primary.failRateLimit(job.threadId, 'Claude Code hit its usage or rate limit.');
+    await f.bot.poll();
+    const moved = f.store.getJob(KEY)!;
+    f.fallback.reply(moved.threadId, 'Finished on Codex.');
+
+    const restarted = f.restart();
+    await restarted.bot.reconcile();
+    await restarted.bot.poll();
+    assert.equal(f.fallback.started.length, 1);
+    assert.ok(f.posts().some((text) => text.includes('Finished on Codex.')));
+  });
 });
 
 test('a rate-limited run\'s half-written line is never posted as its reply while its usage-limit card is up', async (t) => {
