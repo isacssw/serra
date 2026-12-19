@@ -8,7 +8,8 @@
 // {"cmd":"speak","id":"u1","text":"…","voice":"…"?} (voice: this once, for a preview) · {"cmd":"hush"} (stop speaking) ·
 // {"cmd":"voices"} (the English voices installed) · {"cmd":"voice","id":"…"|null} (use it from now on; null: automatic) ·
 // {"cmd":"quit"}.
-// Events: ready · permission · level · partial · final · cancelled · speaking · word · spoken · voices · voice · error.
+// Events: ready · permission · level · partial · final · cancelled · speaking · word · spoken · voices · voice ·
+// voicesChanged (macOS added or removed a voice; ask for voices again) · error.
 import AVFoundation
 import Foundation
 import Speech
@@ -338,6 +339,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
   case "quit": exit(0)
   default: emit(["type": "error", "code": "command", "message": "Unknown command \(name)."])
   }
+}
+
+// A voice downloaded in System Settings while this runs: speechVoices() lists it from then on.
+NotificationCenter.default.addObserver(forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil, queue: .main) { _ in
+  emit(["type": "voicesChanged"])
 }
 
 Task { @MainActor in

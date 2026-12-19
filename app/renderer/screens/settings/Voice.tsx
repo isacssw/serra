@@ -159,8 +159,13 @@ export const Voice = () => {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    serra()?.voice.settings().then((next) => { if (live) { setSettings(next); setFailed(null); } }, (error: unknown) => { if (live) setFailed(errorText(error)); });
-    return () => { live = false; };
+    const read = (): void => {
+      serra()?.voice.settings().then((next) => { if (live) { setSettings(next); setFailed(null); } }, (error: unknown) => { if (live) setFailed(errorText(error)); });
+    };
+    read();
+    // Back from System Settings, where "Get more voices…" leads: a voice downloaded there shows at once.
+    window.addEventListener('focus', read);
+    return () => { live = false; window.removeEventListener('focus', read); };
   }, [attempt]);
   useSettleWhenReady(platform !== 'darwin' || settings !== null || failed !== null);
 

@@ -6,6 +6,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 - Fixed: a reply held because the chat couldn't say who sees the thread is no longer lost when the worker's next run ends `(quiet)`; it posts once the chat answers.
 - Fixed: usage-limit recovery. A rate-limited run's half-written line is no longer posted as its reply while its usage-limit card waits for the owner. A resumed turn that ends `(quiet)` now closes the recovery, so a later limit gets its own retry instead of a false "also failed". A wait or fallback retry the bot was killed while sending is sent once after the restart, never twice.
+- Fixed: a voice downloaded in System Settings while Serra runs now shows in **Settings › Voice** when you come back to the window, and the bubble switches to it if the voice is on Automatic, with no restart. See `docs/voice.md`.
 
 ## 0.1.0-alpha.14 (2026-12-15)
 
