@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: a reply held because the chat couldn't say who sees the thread is no longer lost when the worker's next run ends `(quiet)`; it posts once the chat answers.
+- Fixed: usage-limit recovery. A rate-limited run's half-written line is no longer posted as its reply while its usage-limit card waits for the owner. A resumed turn that ends `(quiet)` now closes the recovery, so a later limit gets its own retry instead of a false "also failed". A wait or fallback retry the bot was killed while sending is sent once after the restart, never twice.
 - Fixed: **Forget meeting** now also removes the meeting's lines from retired pages (Pages › Archived), so restoring one never brings them back, and deletes the digest message when you forget a meeting while Serra is still posting it. Meeting runs from the app, the bot and other profiles' bots now take turns in the shared meetings folder, so one run's stray files are never blamed on, or hidden by, another. See `docs/meetings.md`.
 - Fixed: a voice downloaded in System Settings while Serra runs now shows in **Settings › Voice** when you come back to the window, and the bubble switches to it if the voice is on Automatic, with no restart. See `docs/voice.md`.
 - Fixed: in ClickUp, when you reply in a thread right after Serra answers there, Serra reads your reply on the next poll (about 10 seconds) again. If Serra's answer landed while a poll was still reading another channel, the poll could forget that the thread had just been active and wait up to 5 minutes.

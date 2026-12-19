@@ -461,6 +461,7 @@ const botOn = async (profileDir: string) => {
   let pendingQuestions: { requestId: string; questions: unknown[] }[] = [];
   let transcript: { role: string; runId: string; text: string }[] = [];
   let activeRunId: string | null = null;
+  let latestRunId: string | null = null;
   const store = createStore(config.statePath);
   const slack = createFakeSlack({ botUserId: 'UMOSS', external: outside });
   const clock = fakeClock(); clocks.push(clock);
@@ -485,7 +486,7 @@ const botOn = async (profileDir: string) => {
     t3: {
       startThread: async (input: { brief: string; baseRef: string }) => { started.push(input.brief); bases.push(input.baseRef); return `t3-${started.length}`; },
       sendToThread: async (_id: string, message: string) => { sent.push(message); },
-      showThread: async (id: string, _bin?: string, count = 1) => ({ thread: { threadId: id, link: 'https://t3/x', status: activeRunId ? 'running' : 'idle', latestRunId: activeRunId ?? (transcript.length ? 'run-1' : null), activeRunId, pendingRequestCount: pendingQuestions.length }, messages: transcript.slice(-count) }),
+      showThread: async (id: string, _bin?: string, count = 1) => ({ thread: { threadId: id, link: 'https://t3/x', status: activeRunId ? 'running' : 'idle', latestRunId: activeRunId ?? latestRunId ?? (transcript.length ? 'run-1' : null), activeRunId, pendingRequestCount: pendingQuestions.length }, messages: transcript.slice(-count) }),
     } as never,
     questions: { listQuestions: async () => pendingQuestions as never, answerQuestion: async (...args: unknown[]) => { answered.push(args); } },
     fetchBase: async () => {}, share: async (text) => { await hooks.beforeShare?.(); return text; },
@@ -506,12 +507,20 @@ const botOn = async (profileDir: string) => {
     transcript = [{ role: 'user', runId: 'run-1', text: 'brief' }, { role: 'assistant', runId: 'run-1', text }];
     await bot.poll();
   };
+  /** The worker answers with `text`, then starts a run of its own that writes nothing, both before the next poll. */
+  const finishThenQuietRun = async (text: string): Promise<void> => {
+    latestRunId = 'run-2';
+    await finish(text);
+  };
   /** The worker is mid-run and has written `note` so far. */
   const working = (note: string): void => {
     activeRunId = 'run-2';
     transcript = [{ role: 'user', runId: 'run-2', text: 'brief' }, { role: 'assistant', runId: 'run-2', text: note }];
   };
-  return { bot, store, config, knowledge, started, sent, answered, bases, deleted: slack.deleted, get posted() { return slack.posted.map((post) => String(post.text)); }, updated, reviews, outside, hooks, restrict, finish, working, setQuestions: (list: typeof pendingQuestions) => { pendingQuestions = list; } };
+  return { bot, store, config, knowledge, started, sent, answered, bases, deleted: slack.deleted, get posted() { return slack.posted.map((post) => String(post.text)); }, updated, reviews, outside, hooks, restrict, finish, finishThenQuietRun, working,
+    /** What T3 shows next: the thread's messages, and its running and latest runs. */
+    script: (messages: typeof transcript, active: string | null, latest: string | null) => { transcript = messages; activeRunId = active; latestRunId = latest; },
+    setQuestions: (list: typeof pendingQuestions) => { pendingQuestions = list; } };
 };
 
 test('the worker opens pages from the approved copy, and writes proposals to knowledge/proposals', async (t) => {
@@ -953,6 +962,45 @@ test('when Slack can\'t say who sees a thread right before posting, nothing goes
   run.outside.delete('FAIL');
   await run.bot.poll();
   assert.ok(run.posted.some((text) => /release:prepare/.test(text)));
+});
+
+test('a reply held while Slack can\'t say who sees the thread still posts when a quiet run of the worker\'s follows it', async (t) => {
+  const run = await botOn(fixture(t));
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '25.1', messageTs: '25.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+  run.outside.add('FAIL');
+  await run.finishThenQuietRun('Run pnpm release:prepare.');
+  assert.ok(!run.posted.some((text) => /release:prepare/.test(text)), 'nothing posts while the audience is unknown');
+  run.outside.delete('FAIL');
+  await run.bot.poll();
+  assert.ok(run.posted.some((text) => /release:prepare/.test(text)));
+  assert.equal(run.store.getJob('CTEAM:25.1')?.lastPostedRunId, 'run-2');
+});
+
+test('a held reply is posted before the turns that came after it, even when two teammates\' turns end (quiet)', async (t) => {
+  const run = await botOn(fixture(t));
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '25.1', messageTs: '25.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+  const answered = [{ role: 'user', runId: 'run-1', text: 'brief' }, { role: 'assistant', runId: 'run-1', text: 'Run pnpm release:prepare.' },
+    { role: 'user', runId: 'run-2', text: 'thanks all' }, { role: 'assistant', runId: 'run-2', text: '(quiet)' }, { role: 'user', runId: 'run-3', text: 'see you' }];
+  run.outside.add('FAIL');
+  run.script(answered, 'run-3', 'run-3');
+  await run.bot.poll();
+  run.outside.delete('FAIL');
+  run.script([...answered, { role: 'assistant', runId: 'run-3', text: '(quiet)' }], null, 'run-3');
+  for (let i = 0; i < 3; i += 1) await run.bot.poll();
+  assert.ok(run.posted.some((text) => /release:prepare/.test(text)));
+  assert.equal(run.store.getJob('CTEAM:25.1')?.lastPostedRunId, 'run-3');
+});
+
+test('a run that wrote nothing ahead of an answered one doesn\'t hide that answer', async (t) => {
+  const run = await botOn(fixture(t));
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '25.1', messageTs: '25.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+  const ran = [{ role: 'user', runId: 'run-1', text: 'brief' }, { role: 'user', runId: 'run-2', text: 'and after that?' },
+    { role: 'assistant', runId: 'run-2', text: 'Run pnpm release:prepare.' }, { role: 'assistant', runId: 'run-3', text: 'Following CI.' }];
+  run.script(ran, 'run-3', 'run-3');
+  await run.bot.poll();
+  run.script(ran, null, 'run-3');
+  for (let i = 0; i < 3; i += 1) await run.bot.poll();
+  assert.equal(run.posted.filter((text) => /release:prepare/.test(text)).length, 1);
 });
 
 test('a fresh session never sees the old question through Slack history, an older owner thread is never given a record it didn\'t earn, and the policy path survives the snapshot', async (t) => {

@@ -25,7 +25,7 @@ import { worktreeRun, type AgentBackend, type QuestionRequest, type RunKnowledge
 import { readAgentBackend } from './agent/acp-agents.ts';
 import {
   DEFAULT_USAGE_LIMIT, formatFallbackLabel, formatRetryClock, formatRetryWait, isUsageLimitCardId, nextRetryAt,
-  USAGE_LIMIT_CARD_PREFIX, type UsageLimitConfig, type UsageLimitFallback,
+  USAGE_LIMIT_CARD_PREFIX, type JobLimitRecovery, type UsageLimitConfig, type UsageLimitFallback,
 } from './agent/limit.ts';
 import { singleBackend, type AgentBackends } from './agent/pool.ts';
 import { attachedImages } from './agent/images.ts';
@@ -563,6 +563,13 @@ export const createBot = ({
     !byWorker && seenRun(job.phase)?.id !== runId && job.nextTurnWaits !== undefined ? { nextTurnWaits: undefined } : {};
 
   /**
+   * A run posted as an answer ends the usage-limit recovery that resumed the job, so a later limit gets its own. A run
+   * that failed with a recovery open never gets here: `pollJob` ends it in Needs you.
+   */
+  const recoveryOver = (job: Job): Partial<Job> =>
+    job.limitRecovery && !job.limitRecovery.done ? { limitRecovery: { ...job.limitRecovery, retryAt: undefined, done: true } } : {};
+
+  /**
    * Posts the worker's review request in the code-review channel through `deliver`: only when everyone there may hear
    * what this thread's worker was told, and whoever sees this thread now may too, checked right before it's sent.
    * Otherwise it's the owner's to check and post.
@@ -628,7 +635,7 @@ export const createBot = ({
       const cleared = await clearEyes(job);
       const { ownerFollows, ownerAskOpen } = job.delivering ?? {};
       updateJob(key, (latest) => ({ lastPostedRunId: runId, delivering: undefined, phase: replied(latest.phase, thread.activeRunId), ...withoutReactions(latest, cleared),
-        ...turnOver(latest, runId, byWorker), ...(ownerFollows === undefined ? {} : { ownerFollows }), ...(ownerAskOpen === undefined ? {} : { ownerAskOpen }),
+        ...turnOver(latest, runId, byWorker), ...recoveryOver(latest), ...(ownerFollows === undefined ? {} : { ownerFollows }), ...(ownerAskOpen === undefined ? {} : { ownerAskOpen }),
         ...(byWorker ? { statusTs: recovered } : { statusTs: undefined }), lastActivityAt: new Date(now()).toISOString() }));
       await finishLoading(key, job);
       logger.info(`The reply to ${runId} in ${key} was posted before a restart; not posting it again.`);
@@ -639,7 +646,7 @@ export const createBot = ({
     if (!replaced && QUIET.test(reply)) {
       // Nothing to say: the 👀 goes away, which tells the thread the message was seen.
       const cleared = await clearEyes(job);
-      updateJob(key, (latest) => ({ lastPostedRunId: runId, delivering: undefined, phase: replied(latest.phase, thread.activeRunId), ...turnOver(latest, runId, byWorker), ...withoutReactions(latest, cleared) }));
+      updateJob(key, (latest) => ({ lastPostedRunId: runId, delivering: undefined, phase: replied(latest.phase, thread.activeRunId), ...turnOver(latest, runId, byWorker), ...withoutReactions(latest, cleared), ...recoveryOver(latest) }));
       await finishLoading(key, job);
       events('reply', { ...measured, kind: 'quiet' });
       return;
@@ -712,6 +719,7 @@ export const createBot = ({
         lastPostedRunId: runId,
         delivering: undefined,
         ...turnOver(latest, runId, byWorker),
+        ...recoveryOver(latest),
         phase: replied(latest.phase, thread.activeRunId),
         ...(statusTs ? { statusTs } : {}),
         lastActivityAt: new Date(now()).toISOString(),
@@ -740,9 +748,7 @@ export const createBot = ({
       ...ownerAfter(told, needs, latest),
       // The next status update goes below this reply, not into a message further up.
       statusTs: undefined,
-      ...(latest.limitRecovery && !latest.limitRecovery.done
-        ? { limitRecovery: { ...latest.limitRecovery, retryAt: undefined, done: true } }
-        : {}),
+      ...recoveryOver(latest),
       lastActivityAt: new Date(now()).toISOString(),
     }));
     await finishLoading(key, job);
@@ -1033,11 +1039,7 @@ export const createBot = ({
     await clearProgress(key, job);
     try {
       if (currentAgent.id === 't3' && fallback.backend === 't3' && currentAgent.reconfigure) {
-        await currentAgent.reconfigure(job.threadId, {
-          ...(fallback.provider ? { provider: fallback.provider } : {}),
-          ...(fallback.model ? { model: fallback.model } : {}),
-        });
-        await currentAgent.send(job.threadId, RESUME_AFTER_LIMIT);
+        // Saved first, so a restart knows the retry is spent: owed again only if it never reached the agent (`reconcileJob`).
         updateJob(key, () => ({
           lastPostedRunId: runId,
           phase: { state: 'following' },
@@ -1046,6 +1048,11 @@ export const createBot = ({
           limitRecovery: { runId, mode: 'fallback', target: label, reason: error },
           lastActivityAt: new Date(now()).toISOString(),
         }));
+        await currentAgent.reconfigure(job.threadId, {
+          ...(fallback.provider ? { provider: fallback.provider } : {}),
+          ...(fallback.model ? { model: fallback.model } : {}),
+        });
+        await currentAgent.send(job.threadId, RESUME_AFTER_LIMIT);
       } else {
         const targetAgent = agents.forFallback
           ? agents.forFallback(fallback)
@@ -1382,6 +1389,8 @@ export const createBot = ({
     if (next.do === 'post' && next.missed) {
       // A reply to someone that the worker's next run (following CI, say) started before the bot saw it finish.
       await postRunResult(key, job, thread, next.text, false, next.runId);
+      // Held (the chat couldn't say who sees the thread): a later run marked posted would skip it for good.
+      if (getJob(key)?.lastPostedRunId !== next.runId) return;
       next = step(getJob(key) ?? job, observed, { missed: false });
     }
     const latest = getJob(key) ?? job;
@@ -1693,6 +1702,19 @@ export const createBot = ({
     }
   };
 
+  /** A usage-limit retry that never reached the agent: the next poll sends a wait's, a fallback's is started again now. */
+  const retryOwed = async (key: string, job: Job, recovery: JobLimitRecovery): Promise<void> => {
+    logger.info(`The usage-limit retry for ${key} never reached the agent before a restart; retrying.`);
+    if (recovery.mode === 'wait') {
+      updateJob(key, (latest) => ({ limitRecovery: { ...recovery, retryAt: new Date(now()).toISOString() }, phase: follow(latest.phase) }));
+      return;
+    }
+    const reason = recovery.reason ?? 'The agent hit its usage or rate limit.';
+    const fallback = resolveFallback(job, readUsageLimit());
+    if (fallback) await startFallbackRecovery(key, job, recovery.runId, reason, fallback);
+    else await failRateLimit(key, job, recovery.runId, `${reason} No fallback model is configured.`);
+  };
+
   const reconcileJob = async (key: string): Promise<void> => {
     const job = getJob(key);
     // A message waiting to reach the worker keeps its 👀 and loading: it is about to start a run.
@@ -1712,6 +1734,13 @@ export const createBot = ({
     // Going or waiting in T3: the poll follows it from here.
     if (thread.activeRunId || (thread.pendingRequestCount ?? 0) > 0) {
       updateJob(key, (latest) => ({ phase: follow(latest.phase) }));
+      return;
+    }
+    // The bot stopped while sending a usage-limit retry, before the agent got it: the run that hit the limit is still the
+    // latest. It is sent again; a retry that got there shows a newer run, which is followed as any other.
+    const recovery = saved.limitRecovery;
+    if (recovery && !recovery.done && !recovery.retryAt && thread.latestRunId === recovery.runId && saved.lastPostedRunId === recovery.runId) {
+      await retryOwed(key, saved, recovery);
       return;
     }
     // A finished run that was never posted is posted by the next poll, which clears the rest: always for a job the bot

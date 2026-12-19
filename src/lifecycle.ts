@@ -7,6 +7,7 @@
  * `step` is the poll's decision, from the saved job and what T3 shows, with no side effects: the bot (the shell)
  * performs what it says, through the chat port and T3, and applies the transitions below to the saved job.
  */
+import { isUsageLimitCardId } from './agent/limit.ts';
 import type { QuestionCard } from './questions.ts';
 import type { T3QuestionRequest } from './t3-questions.ts';
 import type { T3Message, T3Thread } from './types.ts';
@@ -140,19 +141,26 @@ const someoneWaits = (job: Followed, runId: string, messages: T3Message[]): bool
   return job.nextTurnWaits ?? true;
 };
 
+/** The run a usage-limit card asks the owner about: it failed, so its last line is no answer. */
+const limitedRun = (phase: Phase): string | undefined => {
+  const card = phase.state === 'waiting' ? phase.card : undefined;
+  return card && isUsageLimitCardId(card.requestId) ? card.runId ?? undefined : undefined;
+};
+
 /**
  * A run that answered someone and finished, but was never posted because the worker started another run before the
  * next poll. Runs are read in order; only those after the last posted one count.
  */
-const missedReply = (messages: T3Message[], lastPosted: string | null, current: string): { runId: string; text: string } | null => {
+const missedReply = (messages: T3Message[], lastPosted: string | null, current: string, failed: string | undefined): { runId: string; text: string } | null => {
   const runs = [...new Set(messages.flatMap((message) => (message.runId ? [message.runId] : [])))];
   const from = lastPosted === null ? -1 : runs.indexOf(lastPosted);
   // The last posted run is out of the window read: what came after it can't be told apart, so nothing is guessed.
   if (lastPosted !== null && from === -1) return null;
-  for (const runId of runs.slice(from + 1).toReversed()) {
-    if (runId === current || !messages.some((message) => message.role === 'user' && message.runId === runId)) continue;
+  // The oldest first: a reply held back (the chat couldn't say who sees the thread) stays owed until it is posted.
+  for (const runId of runs.slice(from + 1)) {
+    if (runId === current || runId === failed || !messages.some((message) => message.role === 'user' && message.runId === runId)) continue;
     const text = messages.findLast((message) => message.role === 'assistant' && message.runId === runId)?.text;
-    return text === undefined ? null : { runId, text };
+    if (text !== undefined) return { runId, text };
   }
   return null;
 };
@@ -186,7 +194,7 @@ export type PollStep =
  */
 export const step = (job: Followed, { thread, messages }: Observation, { missed: lookForMissed = true }: { missed?: boolean } = {}): PollStep => {
   const current = thread.activeRunId ?? thread.latestRunId;
-  const missed = lookForMissed && current && current !== job.lastPostedRunId ? missedReply(messages, job.lastPostedRunId, current) : null;
+  const missed = lookForMissed && current && current !== job.lastPostedRunId ? missedReply(messages, job.lastPostedRunId, current, limitedRun(job.phase)) : null;
   if (missed) return { do: 'post', runId: missed.runId, text: missed.text, byWorker: false, missed: true };
   if ((thread.pendingRequestCount ?? 0) > 0) return { do: 'wait' };
   if (thread.activeRunId) {
