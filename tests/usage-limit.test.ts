@@ -205,12 +205,25 @@ interface ScriptedState {
   messages: { role: string; runId?: string; text?: string }[];
 }
 
+const startRun = (state: ScriptedState, message: string | null): void => {
+  const runId = `run-${Number(state.latestRunId?.split('-')[1] ?? '0') + 1}`;
+  state.status = 'running';
+  state.activeRunId = runId;
+  state.latestRunId = runId;
+  state.error = undefined;
+  state.errorKind = undefined;
+  state.resetAt = undefined;
+  if (message !== null) state.messages.push({ role: 'user', runId, text: message });
+};
+
 const makeScriptedBackend = (id: 't3' | 'acp' | 'orca', key: string, label: string, supportsReconfigure = false) => {
   let seq = 0;
   const threads = new Map<string, ScriptedState>();
   const started: StartRun[] = [];
   const sent: { threadId: string; message: string }[] = [];
   const reconfigured: { threadId: string; provider?: string; model?: string }[] = [];
+  /** The daemon dies inside the next `send`: before the agent gets the message, or after. That `send` never returns. */
+  let crash: { when: 'before' | 'after'; reached: () => void } | null = null;
 
   const backend: AgentBackend = {
     id,
@@ -224,18 +237,15 @@ const makeScriptedBackend = (id: 't3' | 'acp' | 'orca', key: string, label: stri
       return tid;
     },
     send: async (threadId, message) => {
+      const dying = crash;
+      crash = null;
+      dying?.reached();
+      if (dying?.when === 'before') return new Promise<void>(() => {});
       sent.push({ threadId, message });
       const state = threads.get(threadId);
       assert.ok(state, `missing thread ${threadId}`);
-      const nextNum = Number(state.latestRunId?.split('-')[1] ?? '0') + 1;
-      const runId = `run-${nextNum}`;
-      state.status = 'running';
-      state.activeRunId = runId;
-      state.latestRunId = runId;
-      state.error = undefined;
-      state.errorKind = undefined;
-      state.resetAt = undefined;
-      state.messages.push({ role: 'user', runId, text: message });
+      startRun(state, message);
+      if (dying?.when === 'after') return new Promise<void>(() => {});
     },
     interrupt: async () => {},
     ...(supportsReconfigure ? {
@@ -300,6 +310,15 @@ const makeScriptedBackend = (id: 't3' | 'acp' | 'orca', key: string, label: stri
     setPending: (threadId: string, count: number) => {
       threads.get(threadId)!.pendingRequestCount = count;
     },
+    /** The running turn writes a line before it ends. */
+    note: (threadId: string, text: string) => {
+      const state = threads.get(threadId)!;
+      state.messages.push({ role: 'assistant', runId: state.activeRunId!, text });
+    },
+    /** The worker starts a run on its own (following CI, say), with no message from the chat. */
+    workerStartsRun: (threadId: string) => startRun(threads.get(threadId)!, null),
+    /** The daemon dies inside the next `send`; resolves once that `send` is reached. */
+    crashOnSend: (when: 'before' | 'after') => new Promise<void>((reached) => { crash = { when, reached }; }),
   };
 };
 
@@ -596,4 +615,102 @@ test('Telegram, Discord, and ClickUp render usage-limit notices', async (t) => {
   });
   await cu.chat.notice({ conversation: 'clickup:dm1', thread: null }, { kind: 'usage-limit', agent: 'Claude', outcome: 'failed', retried: true, retryTarget: 'cursor (sonnet)' });
   assert.match(cuPosted[0] ?? '', /retry on cursor \(sonnet\) also failed\. Left in Needs you\./);
+});
+
+const KEY = 'C0123456789:100.001';
+const RESUME = /Inspect git status and git diff/;
+const T3_FALLBACK: UsageLimitConfig = { action: 'fallback', fallback: { backend: 't3', provider: 'cursor', model: 'claude-sonnet-4-6' } };
+
+test('a resumed turn that ends (quiet) closes the usage-limit recovery: a later limit gets its own retry', async (t) => {
+  const f = botFixture(t, { policy: T3_FALLBACK });
+  const job = await f.start();
+  f.primary.failRateLimit(job.threadId, 'Claude hit its usage limit.');
+  await f.bot.poll();
+  assert.equal(f.primary.sent.length, 1);
+  f.primary.reply(job.threadId, '(quiet)');
+  await f.bot.poll();
+  assert.equal(f.store.getJob(KEY)?.limitRecovery?.done, true);
+
+  // Later the worker follows CI on its own and that run hits a limit: a new failure, recovered once again.
+  f.primary.workerStartsRun(job.threadId);
+  f.primary.failRateLimit(job.threadId, 'Claude hit its usage limit.');
+  await f.bot.poll();
+  assert.equal(f.primary.sent.length, 2);
+  assert.ok(!f.posts().some((text) => /also failed/.test(text)));
+});
+
+test('a scheduled usage-limit retry the daemon died sending is sent after a restart, and only once', async (t) => {
+  for (const when of ['before', 'after'] as const) {
+    await t.test(`killed ${when} the agent got it`, async (t) => {
+      const f = botFixture(t, { policy: { action: 'wait' } });
+      const job = await f.start();
+      f.primary.failRateLimit(job.threadId, 'Usage limit hit.');
+      await f.bot.poll();
+      await f.clock.advance(16 * 60_000);
+      const reached = f.primary.crashOnSend(when);
+      void f.bot.poll();
+      await reached;
+
+      const restarted = f.restart();
+      await restarted.bot.reconcile();
+      for (let i = 0; i < 3; i += 1) await restarted.bot.poll();
+      assert.equal(f.primary.sent.length, 1);
+      assert.match(f.primary.sent[0]!.message, RESUME);
+      f.primary.reply(job.threadId, 'Done after the limit.');
+      await restarted.bot.poll();
+      assert.ok(f.posts().some((text) => text.includes('Done after the limit.')));
+      assert.ok(!f.posts().some((text) => /failed/.test(text)));
+    });
+  }
+});
+
+test('a fallback retry the daemon died sending is sent after a restart, and never twice', async (t) => {
+  await t.test('killed before the agent got it: sent on the fallback after the restart', async (t) => {
+    const f = botFixture(t, { policy: T3_FALLBACK });
+    const job = await f.start();
+    f.primary.failRateLimit(job.threadId, 'Claude hit its usage limit.');
+    const reached = f.primary.crashOnSend('before');
+    void f.bot.poll();
+    await reached;
+
+    const restarted = f.restart();
+    await restarted.bot.reconcile();
+    await restarted.bot.poll();
+    assert.equal(f.primary.sent.length, 1);
+    assert.match(f.primary.sent[0]!.message, RESUME);
+    assert.deepEqual(f.primary.reconfigured.at(-1), { threadId: job.threadId, provider: 'cursor', model: 'claude-sonnet-4-6' });
+    assert.ok(!f.posts().some((text) => /also failed/.test(text)));
+  });
+
+  await t.test('killed after the agent got it: a second limit is not retried again', async (t) => {
+    const f = botFixture(t, { policy: T3_FALLBACK });
+    const job = await f.start();
+    f.primary.failRateLimit(job.threadId, 'Claude hit its usage limit.');
+    const reached = f.primary.crashOnSend('after');
+    void f.bot.poll();
+    await reached;
+    f.primary.failRateLimit(job.threadId, 'Cursor hit its usage limit.');
+
+    const restarted = f.restart();
+    await restarted.bot.reconcile();
+    await restarted.bot.poll();
+    assert.equal(f.primary.sent.length, 1, 'retries at most once');
+    assert.ok(f.posts().some((text) => /also failed\. Left in Needs you\./.test(text)));
+  });
+});
+
+test('a rate-limited run\'s half-written line is never posted as its reply while its usage-limit card is up', async (t) => {
+  const f = botFixture(t, { policy: { action: 'ask' } });
+  const job = await f.start();
+  f.primary.note(job.threadId, 'Checking the logs first.');
+  f.primary.failRateLimit(job.threadId, 'Claude hit its usage limit.');
+  await f.bot.poll();
+  assert.ok(f.posts().some((text) => /How should I handle this job/.test(text)));
+
+  // A teammate's message starts the next turn before the owner answers the card.
+  await f.bot.handle({ channel: 'C0123456789', threadTs: '100.001', messageTs: '100.002', user: SAM, text: `<@${BOT}> any news?`, direct: false });
+  await f.clock.advance(60);
+  await f.bot.poll();
+  assert.equal(f.primary.sent.length, 1);
+  assert.ok(!f.posts().some((text) => text.includes('Checking the logs first.')));
 });
