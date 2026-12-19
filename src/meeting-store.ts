@@ -318,6 +318,7 @@ export const createMeetingStore = ({ knowledgeDir, now = () => new Date(), backu
     const record = registry.meetings[id];
     if (!record) return;
     record.digest = digest;
+    if (record.state !== 'open') record.state = 'forgetting';
     writeRegistry(registry);
   });
 
@@ -524,6 +525,7 @@ export const createMeetingStore = ({ knowledgeDir, now = () => new Date(), backu
    * `forgetting` and its ID revoked, so a crash part way resumes at the next start. Then:
    * - pages: every line tagged with it, under Decisions or Replaced, its `replaced by` notes and `sources:` entries;
    *   a page it created goes with its index row when nothing else is on it;
+   * - retired pages in `archive/`, so Restore never brings it back; an archived page it created goes when empty;
    * - the approved copy, every backup's before and after text, and every snapshot that mentions it (a running
    *   thread whose snapshot is gone starts fresh on its next turn);
    * - its pending stubs and evidence.
@@ -548,6 +550,8 @@ export const createMeetingStore = ({ knowledgeDir, now = () => new Date(), backu
     const paths = [...new Set([...pagePaths(root), ...(journal.seeded() ? pagePaths(journal.approvedRoot) : [])])];
     const emptyAfter = (text: string): boolean => decisionBullets(text).length === 0 && !/^##\s+Replaced/m.test(text)
       && text.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/^#.*$/gm, '').trim() === '';
+    const createdByMeeting = (path: string, text: string | null): boolean => created.has(path)
+      || (path.startsWith('decisions/') && frontmatter(text ?? '')?.get('type')?.trim() === 'decisions');
     for (const path of paths) {
       const disk = read(path);
       const approved = journal.approvedText(path);
@@ -555,12 +559,19 @@ export const createMeetingStore = ({ knowledgeDir, now = () => new Date(), backu
       const diskAfter = disk === null ? null : scrubMeeting(disk, id);
       const approvedAfter = approved === null ? null : scrubMeeting(approved, id);
       // A page the meeting created goes, with its index row, when nothing else is left on it.
-      // Also a page an earlier, forgotten meeting created that is now empty: `type: decisions` under decisions/.
-      const meetingPage = created.has(path) || (path.startsWith('decisions/') && frontmatter(diskAfter ?? approvedAfter ?? '')?.get('type')?.trim() === 'decisions');
-      const remove = meetingPage && (diskAfter === null || emptyAfter(diskAfter)) && (approvedAfter === null || emptyAfter(approvedAfter));
+      const remove = createdByMeeting(path, diskAfter ?? approvedAfter) && (diskAfter === null || emptyAfter(diskAfter)) && (approvedAfter === null || emptyAfter(approvedAfter));
       if (remove) removedPages.push(path); else scrubbedPages.push(path);
       if (disk !== null && disk !== diskAfter) writeOne(path, remove ? null : diskAfter);
       if (approved !== null && approved !== approvedAfter) journal.record([{ path, text: remove ? null : approvedAfter }]);
+    }
+    for (const page of pagePaths(join(root, ARCHIVE_DIR))) {
+      const path = `${ARCHIVE_DIR}/${page}`;
+      const text = read(path);
+      if (text === null || !mentionsMeeting(text, id)) continue;
+      const after = scrubMeeting(text, id);
+      const remove = createdByMeeting(page, after) && emptyAfter(after);
+      (remove ? removedPages : scrubbedPages).push(path);
+      writeOne(path, remove ? null : after);
     }
     // Index rows of removed pages, on disk and in the approved copy.
     const index = read('index.md');

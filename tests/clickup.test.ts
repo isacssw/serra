@@ -10,7 +10,7 @@ import { NO_FILES } from '../src/clickup/chat.ts';
 import { createClickUpConnection } from '../src/clickup/connection.ts';
 import { copyAnswer, mentionsBot, pairingCode, translateMessage, withoutBotMention } from '../src/clickup/incoming.ts';
 import { MESSAGE_LIMIT, messageText } from '../src/clickup/markup.ts';
-import { POLL_BUDGET, POLL_MS } from '../src/clickup/poller.ts';
+import { createPoller, POLL_BUDGET, POLL_MS, type Polled } from '../src/clickup/poller.ts';
 import type { Config } from '../src/config.ts';
 import { readProfileFile } from '../src/config.ts';
 import { createDiscordApi, createDiscordRest } from '../src/discord/api.ts';
@@ -235,6 +235,39 @@ test('a channel whose newest activity is a reply is read once for it, not on eve
   const reads = clickup.requests.slice(before).filter((request) => request.path.endsWith(`/channels/${DM}/messages`) && request.method === 'GET');
   assert.equal(reads.length, 1, 'the reply moved the channel once, so it is read once');
   await adapter.connection.stop();
+});
+
+test('Serra answering in a thread while a tick reads another channel still gets the owner\'s next reply on the next tick', async (t) => {
+  const poller = createPoller(tempDir(t), WORKSPACE, () => {}, CLICKUP_BOT.id);
+  const thread = 'msg-question';
+  let clock = 0;
+  let replies = 1;
+  let duringOther: (() => void) | null = null;
+  const said: { id: string; date: number }[] = [];
+  const api = {
+    channels: async () => ({ items: [CHANNEL, 'ch-other'].map((id) => ({ id, type: 'CHANNEL' as const, latestAt: clock })), next: null }),
+    messages: async (_workspace: string, channel: string) => {
+      if (channel !== CHANNEL) { duringOther?.(); duringOther = null; return { items: [], next: null }; }
+      return { items: [{ id: thread, userId: ME, content: 'question', date: 1, parent: null, replies }], next: null };
+    },
+    replies: async () => ({ items: said.map(({ id, date }) => ({ id, userId: ME, content: 'follow-up', date, parent: thread, replies: null })), next: null }),
+  };
+  const handed: string[] = [];
+  const tick = (now: number) => (clock = now, poller.tick({ api, self: CLICKUP_BOT.id, now, budget: POLL_BUDGET, owns: () => true, pairingCode: null, hand: (polled: Polled) => handed.push(polled.message.id) }));
+
+  const start = 10 * 60 * 60_000;
+  poller.track(thread, CHANNEL, { since: 0, now: start });
+  await tick(start + 1_000);
+  await tick(start + 2_000);
+  const answered = start + 3 * 60 * 60_000;
+  duringOther = () => { replies = 2; poller.track(thread, CHANNEL, { since: answered, now: answered }); };
+  await tick(answered);
+  assert.equal(duringOther, null, 'Serra answered while the tick was reading the other channel');
+
+  said.push({ id: 'msg-owner-reply', date: answered + 5_000 });
+  replies = 3;
+  await tick(answered + POLL_MS);
+  assert.deepEqual(handed, ['msg-owner-reply'], 'the thread Serra just answered in is read on the next tick, not minutes later');
 });
 
 test('a tick stays within its request budget, a busy workspace is read in turn, and a minute stays well under ClickUp\'s 100', async (t) => {

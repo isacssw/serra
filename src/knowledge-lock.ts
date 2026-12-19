@@ -33,6 +33,36 @@ const holder = (path: string): { pid: number; at: string } | null => {
   return isRecord(value) && typeof value.pid === 'number' ? { pid: value.pid, at: stringField(value.at) ?? '' } : null;
 };
 
+const tryTakeLock = (path: string, staleMs: number): boolean => {
+  for (;;) {
+    try {
+      const fd = openSync(path, 'wx', 0o600);
+      try { writeSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() })); } finally { closeSync(fd); }
+      return true;
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') throw error;
+      const owner = holder(path);
+      const age = (() => { try { return Date.now() - statSync(path).mtimeMs; } catch { return 0; } })();
+      // Gone, too old to be live (a reused PID), or unreadable for long enough that it isn't a write in progress.
+      // Unreadable: judged on the file's own age, so a lock opened a moment ago and not yet written is never taken.
+      if (!(!owner ? age > 1000 : !processAlive(owner.pid) || age > staleMs)) return false;
+      // Taken over by renaming it away. If what was renamed isn't the lock judged abandoned (another waiter took it
+      // over and a new holder made its own in between), it's put back: link fails rather than overwrite a lock.
+      const stale = `${path}.stale-${randomBytes(4).toString('hex')}`;
+      try { renameSync(path, stale); } catch { continue; }
+      const moved = holder(stale);
+      // Judged unreadable, anything readable now is a new holder's; judged dead, anything else is.
+      const fresh = (() => { try { return Date.now() - statSync(stale).mtimeMs < 1000; } catch { return false; } })();
+      // Still unreadable but brand new: a holder caught between creating and writing it. Put back too.
+      const someoneElse = owner ? moved?.pid !== owner.pid || moved.at !== owner.at : moved !== null || fresh;
+      if (someoneElse) { try { linkSync(stale, path); } catch { /* a newer lock is there */ } }
+      rmSync(stale, { force: true });
+    }
+  }
+};
+
+const release = (path: string): void => { if (holder(path)?.pid === process.pid) rmSync(path, { force: true }); };
+
 /**
  * Run `work` holding the knowledge lock. Waits up to `timeoutMs` for another process to finish, then refuses with a
  * message the app can show. A lock left by a process that is gone (a crash) is taken over.
@@ -45,38 +75,23 @@ export const withKnowledgeLock = <T>(knowledgeDir: string, work: () => T, { time
     try { return work(); } finally { held.set(path, (held.get(path) ?? 1) - 1); }
   }
   const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    try {
-      const fd = openSync(path, 'wx', 0o600);
-      try { writeSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() })); } finally { closeSync(fd); }
-      break;
-    } catch (error) {
-      if (errorCode(error) !== 'EEXIST') throw error;
-      const owner = holder(path);
-      const age = (() => { try { return Date.now() - statSync(path).mtimeMs; } catch { return 0; } })();
-      // Gone, too old to be live (a reused PID), or unreadable for long enough that it isn't a write in progress.
-      // Unreadable: judged on the file's own age, so a lock opened a moment ago and not yet written is never taken.
-      if (!owner ? age > 1000 : !processAlive(owner.pid) || age > STALE_MS) {
-        // Taken over by renaming it away. If what was renamed isn't the lock judged abandoned (another waiter took it
-        // over and a new holder made its own in between), it's put back: link fails rather than overwrite a lock.
-        const stale = `${path}.stale-${randomBytes(4).toString('hex')}`;
-        try { renameSync(path, stale); } catch { continue; }
-        const moved = holder(stale);
-        // Judged unreadable, anything readable now is a new holder's; judged dead, anything else is.
-        const fresh = (() => { try { return Date.now() - statSync(stale).mtimeMs < 1000; } catch { return false; } })();
-        // Still unreadable but brand new: a holder caught between creating and writing it. Put back too.
-        const someoneElse = owner ? moved?.pid !== owner.pid || moved.at !== owner.at : moved !== null || fresh;
-        if (someoneElse) { try { linkSync(stale, path); } catch { /* a newer lock is there */ } }
-        rmSync(stale, { force: true });
-        continue;
-      }
-      if (Date.now() > deadline) throw new Error('Knowledge is busy with another change. Try again in a moment.');
-      Atomics.wait(sleeper, 0, 0, WAIT_MS);
-    }
+  while (!tryTakeLock(path, STALE_MS)) {
+    if (Date.now() > deadline) throw new Error('Knowledge is busy with another change. Try again in a moment.');
+    Atomics.wait(sleeper, 0, 0, WAIT_MS);
   }
   held.set(path, 1);
   try { return work(); } finally {
     held.delete(path);
-    if (holder(path)?.pid === process.pid) rmSync(path, { force: true });
+    release(path);
   }
+};
+
+/**
+ * Run async `work` holding the lock file `path`, across processes: a lock file like the knowledge lock's, waited for
+ * without blocking. One process holds a given path once at a time (its caller queues), so it doesn't nest.
+ * `staleMs` must be longer than `work` can ever take.
+ */
+export const withFileLock = async <T>(path: string, work: () => Promise<T>, { staleMs, wait }: { staleMs: number; wait: () => Promise<void> }): Promise<T> => {
+  while (!tryTakeLock(path, staleMs)) await wait();
+  try { return await work(); } finally { release(path); }
 };
