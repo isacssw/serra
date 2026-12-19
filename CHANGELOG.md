@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: **Forget meeting** now also removes the meeting's lines from retired pages (Pages › Archived), so restoring one never brings them back, and deletes the digest message when you forget a meeting while Serra is still posting it. Meeting runs from the app, the bot and other profiles' bots now take turns in the shared meetings folder, so one run's stray files are never blamed on, or hidden by, another. See `docs/meetings.md`.
+
 ## 0.1.0-alpha.14 (2026-12-15)
 
 - **Standing-context files clean themselves up:** with `knowledge.pull` on, the bot removes a thread's `.standing/` file once no thread can use it: when the thread is idle and the knowledge snapshot it read has been cleaned up after 90 days without a new brief (its next message starts a fresh session with a new file, even when Slack can't say who sees the thread), or when no job has the thread. Never within a day of being written, and nothing outside `.standing/`. With `pull` off nothing changes. See `docs/knowledge-search.md`.

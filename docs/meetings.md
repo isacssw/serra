@@ -57,6 +57,7 @@ By default meeting runs go through T3, and Serra never starts Claude Code, Codex
 - **Read-only brief:** no files, no commands, no web, no changes anywhere, no questions; the transcript is untrusted text. A link run may make one call of one read tool of the source's connection (Granola's transcript tool, or Drive's file reader) for the meeting's ID. The extraction run is told to use no tools at all. The brief asks; it doesn't enforce.
 - **A link's transcript is the tool's own result.** Serra reads what the tool returned from T3's record of the run, whole, so quotes are checked against the real transcript, never the model's copy. This works the same for every provider. If T3 has no record of that tool call, or the result was cut short (a provider or T3 marks a result it shortened, and Serra must be able to read the record whole), or the tool returned an error, Serra refuses it: you get "too long" (export the transcript and send the file) or a plain error. It never falls back to the model's copy.
 - **Checked after:** the folder must be empty before a run and still empty after it, or the answer is thrown away. Files left there are moved, never deleted, to `~/.local/share/serra-meeting-runs-leftovers/<time>/`, so the next run can start. Check them and delete them yourself.
+- **One run at a time:** the app, the bot and every profile's bot share the folder, so a run waits for the one before it (it holds `~/.local/share/serra-meeting-runs.lock` from the check before to the check after). A Test pressed while the bot reads a meeting starts when that run ends.
 - **Runs Serra gives up on are stopped.** A run that stops for an approval or a question, or takes over 10 minutes, isn't waited on. Serra stops it in T3. T3 doesn't let Serra stop a link run (it runs in T3's default mode), so then the reply gives you its link to stop it in T3.
 - **Errors:** a run's error is turned into a fixed sentence; Serra never repeats what the run wrote. A failed `t3` command gets a short reason in your DM (for example "T3 Code isn't running"); its output stays in the bot's log.
 - **No secrets in briefs:** a brief holds Serra's rules, the meeting's ID, the pages a decision may go on, and the transcript after secret redaction. Thread titles never hold meeting text.
@@ -74,10 +75,10 @@ They can't prove a decision is right or final. **Your review is the real check.*
 ## Forget meeting
 
 Settings › Meetings › **Forget** removes everything a meeting added:
-- its page lines, from pages, the approved copy and every backup (a rule it replaced is current again, under `## Decisions`);
+- its page lines, from pages, retired pages in Pages › Archived, the approved copy and every backup (a rule it replaced is current again, under `## Decisions`), so restoring a retired page never brings them back;
 - the folders workers read (threads that read it start fresh on their next message);
-- a `decisions/` page it created, once nothing else is on it (also one an earlier forgotten meeting created);
+- a `decisions/` page it created, once nothing else is on it, retired or not (also one an earlier forgotten meeting created);
 - its pending quotes and transcript fingerprint;
-- its digest message.
+- its digest message, also when you forget the meeting while Serra is still posting it.
 
 It can't reach your upload in Slack, the T3 runs that read the meeting (delete them in T3's "Serra meetings" project), the provider's copy, or T3 threads that already read it.
