@@ -1737,7 +1737,7 @@ export const createBot = ({
       return;
     }
     // The bot stopped while sending a usage-limit retry, before the agent got it: the run that hit the limit is still the
-    // latest. It is owed, once; a retry that got there shows a newer run, which is followed as any other.
+    // latest. It is sent again; a retry that got there shows a newer run, which is followed as any other.
     const recovery = saved.limitRecovery;
     if (recovery && !recovery.done && !recovery.retryAt && thread.latestRunId === recovery.runId && saved.lastPostedRunId === recovery.runId) {
       await retryOwed(key, saved, recovery);

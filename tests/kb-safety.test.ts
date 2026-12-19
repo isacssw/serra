@@ -517,7 +517,10 @@ const botOn = async (profileDir: string) => {
     activeRunId = 'run-2';
     transcript = [{ role: 'user', runId: 'run-2', text: 'brief' }, { role: 'assistant', runId: 'run-2', text: note }];
   };
-  return { bot, store, config, knowledge, started, sent, answered, bases, deleted: slack.deleted, get posted() { return slack.posted.map((post) => String(post.text)); }, updated, reviews, outside, hooks, restrict, finish, finishThenQuietRun, working, setQuestions: (list: typeof pendingQuestions) => { pendingQuestions = list; } };
+  return { bot, store, config, knowledge, started, sent, answered, bases, deleted: slack.deleted, get posted() { return slack.posted.map((post) => String(post.text)); }, updated, reviews, outside, hooks, restrict, finish, finishThenQuietRun, working,
+    /** What T3 shows next: the thread's messages, and its running and latest runs. */
+    script: (messages: typeof transcript, active: string | null, latest: string | null) => { transcript = messages; activeRunId = active; latestRunId = latest; },
+    setQuestions: (list: typeof pendingQuestions) => { pendingQuestions = list; } };
 };
 
 test('the worker opens pages from the approved copy, and writes proposals to knowledge/proposals', async (t) => {
@@ -971,6 +974,21 @@ test('a reply held while Slack can\'t say who sees the thread still posts when a
   await run.bot.poll();
   assert.ok(run.posted.some((text) => /release:prepare/.test(text)));
   assert.equal(run.store.getJob('CTEAM:25.1')?.lastPostedRunId, 'run-2');
+});
+
+test('a held reply is posted before the turns that came after it, even when two teammates\' turns end (quiet)', async (t) => {
+  const run = await botOn(fixture(t));
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '25.1', messageTs: '25.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+  const answered = [{ role: 'user', runId: 'run-1', text: 'brief' }, { role: 'assistant', runId: 'run-1', text: 'Run pnpm release:prepare.' },
+    { role: 'user', runId: 'run-2', text: 'thanks all' }, { role: 'assistant', runId: 'run-2', text: '(quiet)' }, { role: 'user', runId: 'run-3', text: 'see you' }];
+  run.outside.add('FAIL');
+  run.script(answered, 'run-3', 'run-3');
+  await run.bot.poll();
+  run.outside.delete('FAIL');
+  run.script([...answered, { role: 'assistant', runId: 'run-3', text: '(quiet)' }], null, 'run-3');
+  for (let i = 0; i < 3; i += 1) await run.bot.poll();
+  assert.ok(run.posted.some((text) => /release:prepare/.test(text)));
+  assert.equal(run.store.getJob('CTEAM:25.1')?.lastPostedRunId, 'run-3');
 });
 
 test('a fresh session never sees the old question through Slack history, an older owner thread is never given a record it didn\'t earn, and the policy path survives the snapshot', async (t) => {

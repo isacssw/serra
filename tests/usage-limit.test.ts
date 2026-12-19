@@ -222,7 +222,6 @@ const makeScriptedBackend = (id: 't3' | 'acp' | 'orca', key: string, label: stri
   const started: StartRun[] = [];
   const sent: { threadId: string; message: string }[] = [];
   const reconfigured: { threadId: string; provider?: string; model?: string }[] = [];
-  /** The daemon dies inside the next `send`: before the agent gets the message, or after. That `send` never returns. */
   let crash: { when: 'before' | 'after'; reached: () => void } | null = null;
 
   const backend: AgentBackend = {

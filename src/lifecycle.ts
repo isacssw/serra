@@ -156,7 +156,8 @@ const missedReply = (messages: T3Message[], lastPosted: string | null, current: 
   const from = lastPosted === null ? -1 : runs.indexOf(lastPosted);
   // The last posted run is out of the window read: what came after it can't be told apart, so nothing is guessed.
   if (lastPosted !== null && from === -1) return null;
-  for (const runId of runs.slice(from + 1).toReversed()) {
+  // The oldest first: a reply held back (the chat couldn't say who sees the thread) stays owed until it is posted.
+  for (const runId of runs.slice(from + 1)) {
     if (runId === current || runId === failed || !messages.some((message) => message.role === 'user' && message.runId === runId)) continue;
     const text = messages.findLast((message) => message.role === 'assistant' && message.runId === runId)?.text;
     return text === undefined ? null : { runId, text };
