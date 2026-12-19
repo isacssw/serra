@@ -456,6 +456,26 @@ test('Forget meeting reaches pages, every backup, the approved copy and snapshot
   assert.equal(createMeetingStore({ knowledgeDir }).readRegistry().meetings[first.meeting.id]!.state, 'forgotten');
 });
 
+test('Forget reaches retired pages: Restore never brings the meeting back, and an archived page it created goes', (t) => {
+  const knowledgeDir = fixture(t);
+  const { store, meeting } = record(knowledgeDir, [RETRIES, LEDGER]);
+  for (const item of store.listMeetings()[0]!.items) store.approve(meeting.id, item.id, item.reviewed!);
+  const proposals = createProposals({ knowledgeDir });
+  for (const path of ['product/webhooks.md', 'decisions/ledger-access.md']) proposals.retirePage(path, { reviewed: readFileSync(join(knowledgeDir, path), 'utf8') });
+  const result = store.forget(meeting.id);
+  assert.deepEqual(result.pages.sort(), ['archive/decisions/ledger-access.md', 'archive/product/webhooks.md']);
+  assert.ok(!existsSync(join(knowledgeDir, 'archive/decisions/ledger-access.md')), 'the page the meeting created had nothing else on it');
+  const archived = readFileSync(join(knowledgeDir, 'archive/product/webhooks.md'), 'utf8');
+  assert.doesNotMatch(archived, new RegExp(`${meeting.id}|3 attempts`));
+  assert.match(archived, /retry with exponential backoff/, 'the rest of the retired page stays');
+
+  proposals.restorePage('product/webhooks.md');
+  assert.doesNotMatch(readFileSync(join(knowledgeDir, 'product/webhooks.md'), 'utf8'), /3 attempts/);
+  const knowledge = createKnowledge(knowledgeDir);
+  assert.equal(knowledge.drift().changed.length, 0);
+  assert.doesNotMatch(readFileSync(join(knowledge.briefKnowledge('team').readDir, 'product/webhooks.md'), 'utf8'), new RegExp(`${meeting.id}|3 attempts`), 'a team worker never reads it again');
+});
+
 test('discard meeting removes every pending edit and its evidence; pending edits expire after 30 days', (t) => {
   const knowledgeDir = fixture(t);
   const { store, meeting } = record(knowledgeDir, [RETRIES, LEDGER]);

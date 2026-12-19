@@ -1,7 +1,7 @@
 // Meeting capture routing, and the T3 runs that read links and pick out decisions (SERRA-62, SERRA-69), with fakes
 // for Slack and T3. Nothing here runs a model.
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -10,12 +10,14 @@ import { createKnowledge } from '../src/knowledge.ts';
 import { COPY, createMeetingCapture, meetingsFirst, type MeetingChat } from '../src/meeting-capture.ts';
 import { createMeetingRuns, meetingRunner, type MeetingRunOptions, type MeetingT3 } from '../src/meeting-runs.ts';
 import { MEETING_NOTICE, readMeetingSettings, writeMeetingSettings } from '../src/meeting-settings.ts';
+import { createMeetingStore } from '../src/meeting-store.ts';
 import { meetingRequest, transcriptFromResult } from '../src/meeting-sources.ts';
 import { shortError } from '../src/lib/errors.ts';
 import { ensureProject, showThread, startFolderThread } from '../src/t3.ts';
 import { t3Providers } from '../src/t3-providers.ts';
 import { openT3Session, type T3Session } from '../src/t3-session.ts';
 import { fakeT3Cli } from './fakes/t3-cli.ts';
+import type { AgentBackend, RunDetail } from '../src/agent/backend.ts';
 import type { FolderThreadInput, IncomingMessage, T3ThreadDetail } from '../src/types.ts';
 
 const OWNER = 'UROBIN0001';
@@ -44,7 +46,8 @@ interface Harness {
   prompts: string[];
   fetched: string[];
   capture: ReturnType<typeof createMeetingCapture>;
-  state: { paused: boolean; busy: boolean; earlier: number; extract: () => Promise<string> };
+  state: { paused: boolean; busy: boolean; earlier: number; extract: () => Promise<string>; afterPost: (thread?: string) => Promise<void> };
+  removed: string[];
 }
 
 const harness = (t: TestContext, { enabled = true }: { enabled?: boolean } = {}): Harness => {
@@ -58,11 +61,12 @@ const harness = (t: TestContext, { enabled = true }: { enabled?: boolean } = {})
   const posts: Harness['posts'] = [];
   const prompts: string[] = [];
   const fetched: string[] = [];
-  const state: Harness['state'] = { paused: false, busy: false, earlier: 0, extract: async () => DIGEST };
+  const removed: string[] = [];
+  const state: Harness['state'] = { paused: false, busy: false, earlier: 0, extract: async () => DIGEST, afterPost: async () => {} };
   let ts = 100;
   const chat: MeetingChat = {
-    post: async (channel, text, thread) => { posts.push({ channel, text, ...(thread ? { thread } : {}) }); ts += 1; return `${ts}.0`; },
-    remove: async () => {},
+    post: async (channel, text, thread) => { posts.push({ channel, text, ...(thread ? { thread } : {}) }); ts += 1; await state.afterPost(thread); return `${ts}.0`; },
+    remove: async (_channel, id) => { removed.push(id); },
     earlierInThread: async () => state.earlier,
   };
   const capture = createMeetingCapture({
@@ -73,7 +77,7 @@ const harness = (t: TestContext, { enabled = true }: { enabled?: boolean } = {})
     paused: () => state.paused, busy: () => state.busy,
     now: () => new Date('2026-11-22T10:00:00Z'),
   });
-  return { profileDir, posts, prompts, fetched, capture, state };
+  return { profileDir, posts, prompts, fetched, capture, state, removed };
 };
 
 const message = (over: Partial<IncomingMessage> = {}): IncomingMessage => ({
@@ -249,6 +253,29 @@ test('Forget deletes the digest message through the daemon, and a deleted one co
   await h.capture.upkeep();
   assert.equal(h.capture.store.digestsToDelete().length, 0);
   assert.equal(h.capture.store.readRegistry().meetings[meeting!.id]!.state, 'forgotten');
+});
+
+test('a Forget while the digest is being posted still deletes the digest', async (t) => {
+  const h = harness(t);
+  let answerDigestPost!: () => void;
+  const slackAnswered = new Promise<void>((resolve) => { answerDigestPost = resolve; });
+  let markDigestInDm!: () => void;
+  const digestInDm = new Promise<void>((resolve) => { markDigestInDm = resolve; });
+  h.state.afterPost = async (thread) => { if (!thread) { markDigestInDm(); await slackAnswered; } };
+  const capturing = run(h, message());
+  await digestInDm;
+  const app = createMeetingStore({ knowledgeDir: join(h.profileDir, 'knowledge') });
+  const [meeting] = app.history();
+  app.forget(meeting!.id);
+  answerDigestPost();
+  await capturing;
+  await h.capture.upkeep();
+  const digest = h.posts.find((post) => post.text.includes('Update the retry config'));
+  assert.ok(digest && !digest.thread);
+  assert.deepEqual(h.removed, ['103.0'], 'upkeep deletes the digest');
+  const record = app.readRegistry().meetings[meeting!.id]!;
+  assert.equal(record.state, 'forgotten');
+  assert.equal(record.digest, undefined);
 });
 
 // --- Meeting runs on T3 ---------------------------------------------------------------------------------------------
@@ -480,6 +507,50 @@ test('runs in one meetings folder go one at a time, so a run\'s checks never see
   assert.deepEqual(await Promise.all([runs.extract('a'), runs.extract('b'), runs.checkSource('granola')]).then((done) => done.length), 3);
   const lastOfFirst = f.events.lastIndexOf('show thread-1');
   assert.ok(lastOfFirst < f.events.indexOf('start thread-2') && f.events.lastIndexOf('show thread-2') < f.events.indexOf('start thread-3'), f.events.join(', '));
+});
+
+const backendHeldUntil = (answer: string, ends: Promise<void>, onStart: () => void = () => {}) => (): AgentBackend => {
+  const detail: RunDetail = { thread: { threadId: 'thread-1', link: '', status: 'idle', latestRunId: 'run-1', activeRunId: null }, messages: [] };
+  return {
+    id: 't3', key: 't3', label: 'T3', capabilities: { steer: false, worktrees: true, persistentRuns: true, transcriptLink: true, readOnly: true, toolResults: true },
+    start: async () => { onStart(); return 'thread-1'; },
+    send: async () => {}, interrupt: async () => {}, read: async () => detail, list: async () => [], settle: async () => {}, close: async () => {},
+    wait: async () => { await ends; return { kind: 'settled', runId: 'run-1', answer, detail }; },
+    toolCall: async () => ({ input: {}, output: 'Ana: For webhook retries, three attempts and then dead-letter it.', failed: false }),
+  };
+};
+
+test('the app\'s and the daemon\'s runs share the meetings folder one at a time: a run that wrote files is thrown away whichever started first', async (t) => {
+  const separateInstance = (name: string): Promise<typeof import('../src/meeting-runs.ts')> => import(`../src/meeting-runs.ts?${name}`);
+  const [daemon, app] = [await separateInstance('daemon'), await separateInstance('app')];
+  const dir = mkdtempSync(join(tmpdir(), 'serra-runs-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const workspace = join(dir, 'serra-meeting-runs');
+  const link = { provider: 'granola' as const, id: 'not_abcdefghijklmn', url: 'https://notes.granola.ai/d/x' };
+  const settle = <T>(work: Promise<T>): Promise<{ ok: T } | { error: string }> => work.then((ok) => ({ ok }), (error: Error) => ({ error: error.message }));
+  const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+  const writes = () => writeFileSync(join(workspace, 'notes.md'), 'written by the run');
+
+  for (const first of ['daemon', 'app'] as const) {
+    const daemonEnds = deferred(); const appEnds = deferred(); const started = deferred(); const secondLookedAgain = deferred(); const secondStarted = deferred();
+    const later = first === 'daemon' ? app : daemon;
+    const options = (mine: 'daemon' | 'app') => ({ t3Bin: '/Users/you/.t3/bin/t3', workspace, ...(mine === first ? {} : { sleep: async () => { secondLookedAgain.resolve(); await new Promise((r) => { setTimeout(r, 5); }); } }) });
+    const onStart = (mine: 'daemon' | 'app') => () => { if (mine === 'daemon') writes(); (mine === first ? started : secondStarted).resolve(); };
+    const fetching = () => settle(daemon.createMeetingRuns({ ...options('daemon'), backend: backendHeldUntil('<meeting-title>Sync</meeting-title><meeting-read>done</meeting-read>', daemonEnds.promise, onStart('daemon')) }).fetchTranscript(link));
+    const testing = () => settle(app.createMeetingRuns({ ...options('app'), backend: backendHeldUntil('<meeting-source>ready</meeting-source>', appEnds.promise, onStart('app')) }).checkSource('granola'));
+    const firstRun = first === 'daemon' ? fetching() : testing();
+    await started.promise;
+    const secondRun = later === app ? testing() : fetching();
+    await Promise.race([secondLookedAgain.promise, secondStarted.promise]);
+    (first === 'daemon' ? daemonEnds : appEnds).resolve();
+    await firstRun;
+    (first === 'daemon' ? appEnds : daemonEnds).resolve();
+    const results = { daemon: await (first === 'daemon' ? firstRun : secondRun), app: await (first === 'app' ? firstRun : secondRun) };
+    assert.match('error' in results.daemon ? results.daemon.error : 'accepted', /wrote files in Serra's meetings folder, so its answer was thrown away/, `${first} first: the daemon's run wrote a file`);
+    assert.deepEqual(results.app, { ok: { provider: 'granola', state: 'ready', detail: 'Granola gives transcripts to AI tools on its Business and Enterprise plans.' } }, `${first} first: the app's Test wrote nothing`);
+    assert.deepEqual(readdirSync(workspace), []);
+  }
+  assert.ok(!existsSync(`${workspace}.lock`), 'the lock goes with the last run');
 });
 
 test('a run Serra gives up on is stopped in T3: one that asks for approval or a question, or never ends', async (t) => {
