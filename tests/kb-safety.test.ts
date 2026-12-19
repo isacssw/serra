@@ -991,6 +991,18 @@ test('a held reply is posted before the turns that came after it, even when two 
   assert.equal(run.store.getJob('CTEAM:25.1')?.lastPostedRunId, 'run-3');
 });
 
+test('a run that wrote nothing ahead of an answered one doesn\'t hide that answer', async (t) => {
+  const run = await botOn(fixture(t));
+  await run.bot.handle({ channel: 'CTEAM', threadTs: '25.1', messageTs: '25.1', user: PRIYA, text: '<@UMOSS> how do I cut a release?', direct: true });
+  const ran = [{ role: 'user', runId: 'run-1', text: 'brief' }, { role: 'user', runId: 'run-2', text: 'and after that?' },
+    { role: 'assistant', runId: 'run-2', text: 'Run pnpm release:prepare.' }, { role: 'assistant', runId: 'run-3', text: 'Following CI.' }];
+  run.script(ran, 'run-3', 'run-3');
+  await run.bot.poll();
+  run.script(ran, null, 'run-3');
+  for (let i = 0; i < 3; i += 1) await run.bot.poll();
+  assert.equal(run.posted.filter((text) => /release:prepare/.test(text)).length, 1);
+});
+
 test('a fresh session never sees the old question through Slack history, an older owner thread is never given a record it didn\'t earn, and the policy path survives the snapshot', async (t) => {
   // The old card sits in the thread's Slack history with the question as its text.
   const form = await botOn(fixture(t));

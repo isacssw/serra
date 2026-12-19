@@ -160,7 +160,7 @@ const missedReply = (messages: T3Message[], lastPosted: string | null, current: 
   for (const runId of runs.slice(from + 1)) {
     if (runId === current || runId === failed || !messages.some((message) => message.role === 'user' && message.runId === runId)) continue;
     const text = messages.findLast((message) => message.role === 'assistant' && message.runId === runId)?.text;
-    return text === undefined ? null : { runId, text };
+    if (text !== undefined) return { runId, text };
   }
   return null;
 };
