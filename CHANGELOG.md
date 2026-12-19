@@ -4,6 +4,9 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: a reply held because the chat couldn't say who sees the thread is no longer lost when the worker's next run ends `(quiet)`; it posts once the chat answers.
+- Fixed: usage-limit recovery. A rate-limited run's half-written line is no longer posted as its reply while its usage-limit card waits for the owner. A resumed turn that ends `(quiet)` now closes the recovery, so a later limit gets its own retry instead of a false "also failed". A wait or fallback retry the bot was killed while sending is sent once after the restart, never twice.
+
 ## 0.1.0-alpha.14 (2026-12-15)
 
 - **Standing-context files clean themselves up:** with `knowledge.pull` on, the bot removes a thread's `.standing/` file once no thread can use it: when the thread is idle and the knowledge snapshot it read has been cleaned up after 90 days without a new brief (its next message starts a fresh session with a new file, even when Slack can't say who sees the thread), or when no job has the thread. Never within a day of being written, and nothing outside `.standing/`. With `pull` off nothing changes. See `docs/knowledge-search.md`.
