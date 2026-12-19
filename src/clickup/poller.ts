@@ -273,7 +273,8 @@ export const createPoller = (profileDir: string, workspace: string, warn: (messa
         if (left() <= 0) break;
         const count = counts.get(id);
         if (!thread.copy && !threadBacklogs.has(id) && count !== undefined && count === thread.replies) {
-          file.threads[id] = { ...thread, polledAt: now };
+          const latest = file.threads[id];
+          if (latest) file.threads[id] = { ...latest, polledAt: now };
           continue;
         }
         let pages = 0;
