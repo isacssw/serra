@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: a voice downloaded in System Settings while Serra runs now shows in **Settings › Voice** when you come back to the window, and the bubble switches to it if the voice is on Automatic, with no restart. See `docs/voice.md`.
+
 ## 0.1.0-alpha.14 (2026-12-15)
 
 - **Standing-context files clean themselves up:** with `knowledge.pull` on, the bot removes a thread's `.standing/` file once no thread can use it: when the thread is idle and the knowledge snapshot it read has been cleaned up after 90 days without a new brief (its next message starts a fresh session with a new file, even when Slack can't say who sees the thread), or when no job has the thread. Never within a day of being written, and nothing outside `.standing/`. With `pull` off nothing changes. See `docs/knowledge-search.md`.

@@ -18,6 +18,8 @@ export type HelperEvent =
   | { type: 'spoken'; id: string; how: 'done' | 'stopped' }
   | { type: 'voices'; voices: { id: string; name: string; language: string; quality: 'premium' | 'enhanced' | 'compact' }[] }
   | { type: 'voice'; voice: string; id: string; quality: 'premium' | 'enhanced' | 'compact' }
+  /** macOS added or removed a voice (a download in System Settings finished, say). */
+  | { type: 'voicesChanged' }
   | { type: 'error'; session?: string; code: string; message: string }
   | { type: 'gone' };
 
