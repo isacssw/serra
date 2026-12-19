@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: in ClickUp, when you reply in a thread right after Serra answers there, Serra reads your reply on the next poll (about 10 seconds) again. If Serra's answer landed while a poll was still reading another channel, the poll could forget that the thread had just been active and wait up to 5 minutes.
+
 ## 0.1.0-alpha.14 (2026-12-15)
 
 - **Standing-context files clean themselves up:** with `knowledge.pull` on, the bot removes a thread's `.standing/` file once no thread can use it: when the thread is idle and the knowledge snapshot it read has been cleaned up after 90 days without a new brief (its next message starts a fresh session with a new file, even when Slack can't say who sees the thread), or when no job has the thread. Never within a day of being written, and nothing outside `.standing/`. With `pull` off nothing changes. See `docs/knowledge-search.md`.
