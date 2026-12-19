@@ -5,6 +5,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 ## Unreleased
 
 - Fixed: **Forget meeting** now also removes the meeting's lines from retired pages (Pages › Archived), so restoring one never brings them back, and deletes the digest message when you forget a meeting while Serra is still posting it. Meeting runs from the app, the bot and other profiles' bots now take turns in the shared meetings folder, so one run's stray files are never blamed on, or hidden by, another. See `docs/meetings.md`.
+- Fixed: a voice downloaded in System Settings while Serra runs now shows in **Settings › Voice** when you come back to the window, and the bubble switches to it if the voice is on Automatic, with no restart. See `docs/voice.md`.
 
 ## 0.1.0-alpha.14 (2026-12-15)
 

@@ -88,7 +88,7 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 export interface VoiceSession {
   /** The bubble's own calls, answered in this process, so every call returns at once. Settings' are start.ts's. */
   handlers: Pick<SerraApi['voice'], 'view' | 'act' | 'hover'>;
-  /** The English voices installed, as the speech helper lists them; empty when it can't run or doesn't answer. */
+  /** The English voices installed now, asked of the speech helper each time; the last list when it doesn't answer. */
   voices(): Promise<VoiceOption[]>;
   /** Speaks with `id` from now on (null: the best installed). */
   useVoice(id: string | null): void;
@@ -452,6 +452,10 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
       case 'voice':
         update({ voice: { name: event.voice, quality: event.quality } });
         return;
+      case 'voicesChanged':
+        // The voice chosen (or the best one, for automatic) may only now be installed: look it up again.
+        send({ cmd: 'voice', id: chosenVoice });
+        return;
       case 'permission':
         if (event.microphone === 'denied') update({ notice: { text: 'Serra can’t use the microphone.', tone: 'error', action: 'microphone' } });
         return;
@@ -541,7 +545,8 @@ export const createVoiceSession = (deps: VoiceSessionDeps): VoiceSession => {
 
   return {
     voices: async () => {
-      if (voiceList.length || !helper) return voiceList;
+      // A helper that gave up won't answer: keep the last list rather than make Settings wait.
+      if (!helper || (!view.available && voiceList.length)) return voiceList;
       return await new Promise<VoiceOption[]>((resolve) => {
         const done = (list: VoiceOption[]): void => { clearTimeout(timer); resolve(list); };
         const timer = setTimeout(() => { const at = voiceWaiters.indexOf(done); if (at >= 0) voiceWaiters.splice(at, 1); resolve(voiceList); }, 3000);
