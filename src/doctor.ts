@@ -99,7 +99,7 @@ export const diagnose = async (
     // An index over its cap doesn't stop jobs, so it doesn't fail doctor (or the install preflight that runs it).
     const blocking = report.problems.filter((problem) => problem !== report.indexOverCap);
     if (blocking.length) throw new Error(blocking.join('; '));
-    fillBrief(config, knowledge.loadIndex(), { request: 'Diagnostic only', requester: 'doctor', permalink: 'none', thread: 'none' });
+    fillBrief(config, knowledge.loadIndex(), { request: 'Diagnostic only', requester: 'doctor', permalink: 'none', thread: 'none', chat: null });
     const tidy = report.indexOverCap ? `. Jobs still run, but tidy it: ${report.indexOverCap}` : '';
     return `${report.pages.length} pages, ${report.unverified.length} drafts${tidy}`;
   });

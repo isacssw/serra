@@ -346,9 +346,10 @@ test('R13: an app task reads "<owner> asked:", with the configured owner name an
   const brief = fillBriefText(template, config, 'index', taskBriefInput(config, 'Fix the invoice total'));
   assert.match(brief, /^Sam Rivera \(your owner\) asked:$/m);
   assert.ok(!brief.includes('(None. The owner') && !brief.includes('asked ()'), brief.split('\n')[2]);
-  assert.match(brief, /Sam Rivera started this task in the Serra app, not in Slack/);
+  assert.match(brief, /Sam Rivera started this task in the Serra app, not in a chat/);
+  assert.doesNotMatch(brief, /Slack/);
   // A Slack job keeps its link.
-  const slack = fillBriefText(template, config, 'index', { request: 'hi', requester: 'Ada', permalink: 'https://acme.slack.com/archives/C1/p1', thread: NO_THREAD });
+  const slack = fillBriefText(template, config, 'index', { request: 'hi', requester: 'Ada', permalink: 'https://acme.slack.com/archives/C1/p1', thread: NO_THREAD, chat: 'Slack' });
   assert.match(slack, /^Ada asked \(https:\/\/acme\.slack\.com\/archives\/C1\/p1\):$/m);
 });
 

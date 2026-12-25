@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: on Telegram, Discord and ClickUp the agent no longer thinks it is in Slack. Every brief and every follow-up now names the chat the thread is in, for jobs already going too. Profiles with their own copy of the brief get this without editing it; what you wrote about Slack yourself stays.
+
 ## 0.1.0-alpha.15 (2026-12-19)
 
 - Fixed: a reply held because the chat couldn't say who sees the thread is no longer lost when the worker's next run ends `(quiet)`; it posts once the chat answers.
