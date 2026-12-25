@@ -17,6 +17,7 @@ import { addDevice, listDevices, openPairing, revokeDevice, writeGatewayRuntime 
 import type { SecretStore } from '../src/secrets.ts';
 import { createProfile } from '../src/setup.ts';
 import type { BotStatus } from '../src/contracts.ts';
+import './fakes/no-fsync.ts';
 
 const folder = (t: TestContext, prefix: string): string => {
   const dir = mkdtempSync(join(tmpdir(), prefix));

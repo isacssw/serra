@@ -11,6 +11,7 @@ import { recordKnowledgeUse } from '../src/knowledge-usage.ts';
 import { createProposals } from '../src/proposals.ts';
 import { OLD_FORMAT_PAGES } from './fakes/kb-conflicts.ts';
 import { knowledgeOverview } from '../src/knowledge-overview.ts';
+import './fakes/no-fsync.ts';
 
 const NOW = new Date('2026-11-25T12:00:00Z');
 

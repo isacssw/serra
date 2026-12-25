@@ -21,6 +21,7 @@ import { knowledgeGraph, knowledgeOverview } from '../src/knowledge-overview.ts'
 import { createKnowledge } from '../src/knowledge.ts';
 import { oldFormatKnowledge, OLD_FORMAT_PAGES } from './fakes/kb-conflicts.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
+import './fakes/no-fsync.ts';
 
 const NOW = new Date('2026-11-27T12:00:00Z');
 const TODAY = '2026-11-27';

@@ -34,6 +34,7 @@ import { serverDiagnostics, updateAction, updateEnding } from '../app/renderer/s
 import type { MoveView, ServerHealth } from '../src/api.ts';
 import type { PairedServer, ServerPairing } from '../src/gateway/pairing.ts';
 import type { ServerHealthFollower } from '../src/gateway/health.ts';
+import './fakes/no-fsync.ts';
 
 const BOT = 'xoxb-1111-2222-fixturevalue';
 const APP = 'xapp-1-A111-2222-fixturevalue';

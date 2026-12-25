@@ -34,6 +34,7 @@ import { startTestDaemon } from './fakes/daemon.ts';
 import { createFakeDiscord, DISCORD_BOT, DISCORD_TOKEN, OTHER_DISCORD_TOKEN } from './fakes/discord.ts';
 import { OWNER } from './fakes/profile.ts';
 import { createFakeTelegram, TELEGRAM_BOT, TELEGRAM_TOKEN } from './fakes/telegram.ts';
+import './fakes/no-fsync.ts';
 
 /** The owner's Discord user ID, someone else's, a DM, a server and a channel in it. Made-up snowflakes. */
 const ME = '3333333333333333333';

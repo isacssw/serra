@@ -14,6 +14,7 @@ import { BOT, OWNER, SAM, testProfile } from './fakes/profile.ts';
 import { writeMeetingSettings } from '../src/meeting-settings.ts';
 import { createFakeSlack } from './fakes/slack.ts';
 import { createSecondChat } from './fakes/second-chat.ts';
+import './fakes/no-fsync.ts';
 
 const mention = (ts: string, text: string): Record<string, unknown> => ({
   type: 'event_callback', team_id: 'THOME', api_app_id: 'A1', event_id: `Ev${ts}`, event_time: 1,

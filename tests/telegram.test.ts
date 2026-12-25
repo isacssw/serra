@@ -28,6 +28,7 @@ import { createFakeTelegram, TELEGRAM_BOT, TELEGRAM_TOKEN } from './fakes/telegr
 import { memoryPrefs } from '../app/main/prefs.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
 import { createProfile } from '../src/setup.ts';
+import './fakes/no-fsync.ts';
 
 /** The owner's Telegram user ID, and someone else's. */
 const ME = 4242;

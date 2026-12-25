@@ -17,6 +17,7 @@ import { createBriefService, proposeBriefUpdate } from '../src/brief.ts';
 import { fakeClock, type FakeClock } from './fakes/clock.ts';
 import { createFakeSlack, slackError } from './fakes/slack.ts';
 import { slackChat } from './fakes/chat.ts';
+import './fakes/no-fsync.ts';
 
 /** The fake clocks of this test's bots. `settle` moves them all, in place of sleeping for the batcher. */
 const clocks: FakeClock[] = [];

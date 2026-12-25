@@ -29,6 +29,7 @@ import { slackChat } from './fakes/chat.ts';
 import { fakeClock } from './fakes/clock.ts';
 import { BOT, OWNER, SAM, testProfile } from './fakes/profile.ts';
 import { createFakeSlack } from './fakes/slack.ts';
+import './fakes/no-fsync.ts';
 
 const NOW = Date.parse('2026-12-13T14:00:00Z');
 

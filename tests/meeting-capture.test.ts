@@ -19,6 +19,7 @@ import { openT3Session, type T3Session } from '../src/t3-session.ts';
 import { fakeT3Cli } from './fakes/t3-cli.ts';
 import type { AgentBackend, RunDetail } from '../src/agent/backend.ts';
 import type { FolderThreadInput, IncomingMessage, T3ThreadDetail } from '../src/types.ts';
+import './fakes/no-fsync.ts';
 
 const OWNER = 'UROBIN0001';
 const DM = 'D0OWNER01';
