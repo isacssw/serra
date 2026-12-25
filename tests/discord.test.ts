@@ -236,6 +236,7 @@ test('a refused token or Message Content left off stops Discord for good, with t
     await discord.drop(code, { stayDown: true });
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(discord.connects(), 1, 'no reconnect');
+    assert.equal(discord.destroyed(), 1, 'the library is told to stop, so it does not resume');
     assert.equal(states.at(-1), 'disconnected');
     assert.ok(warnings.some((line) => fix.test(line)), warnings.join('\n'));
     assert.ok(warnings.every((line) => !line.includes(DISCORD_TOKEN)));

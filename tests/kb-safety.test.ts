@@ -404,11 +404,15 @@ test('all off-limits pages together stay under one budget, so the rules that are
   const knowledgeDir = join(profileDir, 'knowledge');
   const knowledge = createKnowledge(knowledgeDir);
   const extra = '---\ntype: offlimits\ndescription: More limits\naudience: team\nwritten: 2026-11-20\nverified: 2026-11-20\nsources:\n  - Owner, 2026-11-20\n---\n' + '- Don\'t discuss the migration timeline with anyone outside the team.\n'.repeat(20);
-  writeFileSync(join(knowledgeDir, 'owner/more-offlimits.md'), extra.replace(/(- Don't[^\n]*\n){10}$/, ''));
   const page = join(knowledgeDir, 'owner/more-offlimits.md');
+  const within = extra.replace(/(- Don't[^\n]*\n){10}$/, '');
+  writeFileSync(page, within);
+  assert.doesNotMatch(knowledge.checkKnowledge().warnings.join('\n'), /Off-limits pages come to/);
   assert.throws(() => knowledge.savePage('owner/more-offlimits.md', extra), /Off-limits pages come to \d+ characters together/);
-  assert.match(knowledge.checkKnowledge().warnings.join('\n'), /Off-limits pages come to|^$/);
-  assert.ok(existsSync(page));
+  assert.equal(readFileSync(page, 'utf8'), within, 'a refused save leaves the page as it was');
+  // Edited by hand past the budget: the check warns.
+  writeFileSync(page, extra);
+  assert.match(knowledge.checkKnowledge().warnings.join('\n'), /Off-limits pages come to \d+ characters together/);
 });
 
 test('the owner chooses who may hear a page when approving it', (t) => {
