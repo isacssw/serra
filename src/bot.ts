@@ -9,7 +9,7 @@ import { freshStale, mayFollowOwner, refuseCopyPress, STALE_COPY_RETRY_MS, type 
 import { MAX_ATTACHMENTS, MessageGone, type Audience as Visibility, type ChatPort, type InboundText, type InPlaceOf, type MessageRef, type Notice, type OwnerNotify, type PersonId, type SetupProblem, type Target, type WorkerOut, t3LinkOf } from './chat/port.ts';
 import { addThreadSpeakers, stampProposalsFolder, threadProposalsFolder } from './proposals.ts';
 import type { BriefKnowledge } from './knowledge.ts';
-import { revokedAt, type Heard } from './hearing.ts';
+import { mergeRead, revokedAt, type Heard } from './hearing.ts';
 import type { Config, MessageTrigger } from './config.ts';
 import { audienceOf, createBatcher, followUpMessage, isPing, ownerNotice, speakerName, type Audience, type ThreadLine } from './conversation.ts';
 import { shareImages, type Upload } from './images.ts';
@@ -108,6 +108,12 @@ const withoutReactions = (job: Job, cleared: string[]): Partial<Job> => ({
 
 /** The job's record of chat messages it has taken in, with one more. Bounded: retries come within minutes. */
 const heardNow = (job: Job, ts: string): Partial<Job> => ({ heard: [...(job.heard ?? []).filter((seen) => seen !== ts), ts].slice(-50) });
+
+/** The most text kept for another agent to take over with. Past it, the oldest goes. */
+const UNANSWERED_LIMIT = 40_000;
+/** What the worker was sent and hasn't answered, with one more turn: a turn that hit a limit leaves its messages unanswered. */
+const alsoUnanswered = (job: Job, text: string): Partial<Job> =>
+  ({ unanswered: { ...job.unanswered, text: [job.unanswered?.text, text].filter(Boolean).join('\n\n').slice(-UNANSWERED_LIMIT) } });
 
 /** A thread message waiting for the worker, with the chat message it came from. */
 type HeardLine = ThreadLine & { ts: string };
@@ -488,6 +494,7 @@ export const createBot = ({
       ...(knowledge ? { visibility, knowledgeRead: knowledge.read, knowledgeDir: knowledge.readDir, request: summary.replace(/\s+/g, ' ').trim().slice(0, 300) } : {}),
       ...(kernel ? { standing: kernel.standingFile, followUps: 0 } : {}),
       branch: input.branch,
+      unanswered: { text: request.slice(-UNANSWERED_LIMIT), ...(trigger ? { alert: trigger.instructions } : {}) },
       createdAt: new Date(now()).toISOString(),
       lastActivityAt: new Date(now()).toISOString(),
     });
@@ -560,10 +567,11 @@ export const createBot = ({
 
   /**
    * A run that was never seen going (it started and ended between polls) answered the turn Serra sent last: that
-   * turn's `nextTurnWaits` is spent, and must not carry over to a later run started in T3.
+   * turn's `nextTurnWaits` is spent, and must not carry over to a later run started in T3. Any run that answers a turn
+   * Serra sent leaves nothing for another agent to take over.
    */
-  const turnOver = (job: Job, runId: string, byWorker: boolean): Partial<Job> =>
-    !byWorker && seenRun(job.phase)?.id !== runId && job.nextTurnWaits !== undefined ? { nextTurnWaits: undefined } : {};
+  const turnOver = (job: Job, runId: string, byWorker: boolean): Partial<Job> => byWorker ? {}
+    : { unanswered: undefined, ...(seenRun(job.phase)?.id !== runId && job.nextTurnWaits !== undefined ? { nextTurnWaits: undefined } : {}) };
 
   /**
    * A run posted as an answer ends the usage-limit recovery that resumed the job, so a later limit gets its own. A run
@@ -1060,18 +1068,26 @@ export const createBot = ({
         const targetAgent = agents.forFallback
           ? agents.forFallback(fallback)
           : agents.get(fallback.backend === 't3' ? 't3' : fallback.backend === 'orca' ? (fallback.agent ? `orca:${fallback.agent}` : 'orca') : `acp:${fallback.agent ?? ''}`);
-        const thread = await threadContext({ channel: job.channel, threadTs: job.threadTs, messageTs: job.heard?.at(-1) ?? job.threadTs, user: job.requester, text: '', direct: false });
-        const knowledge = loadKnowledge ? loadKnowledge(job.visibility ?? 'owner') : null;
+        // Briefed for who can see the thread now. The earlier agent's replies go along only while everyone there may
+        // hear every page behind them; then those pages stay tracked for this agent too.
+        const heard = loadKnowledge ? await revocation(job) : null;
+        const knowledge = heard?.knowledge ?? null;
+        const keepsReplies = !heard || (heard.revoked.length === 0 && job.knowledgeRead !== undefined);
+        const others = new Set<string>();
+        const thread = await threadContext({ channel: job.channel, threadTs: job.threadTs, messageTs: job.heard?.at(-1) ?? job.threadTs, user: job.requester, text: '', direct: false }, { withoutBot: !keepsReplies, others });
+        if (loadKnowledge && others.size) await markSpeakers(job, others);
+        const { unanswered } = job;
         const earlier = job.branch
           ? `\n\nEarlier work is on branch \`${job.branch}\`, which this worktree starts from. Inspect git status, git diff and git log first so you keep partial work.`
           : '\n\nInspect git status and git log first to continue any partial work from the previous turn.';
         const { brief, standing } = fillBriefWithStanding(config, knowledge ?? loadIndex(), {
-          request: `${RESUME_AFTER_LIMIT}${earlier}`,
-          requester: 'People in the thread',
+          request: `${RESUME_AFTER_LIMIT}${earlier}${unanswered ? `\n\nThe request to finish:\n\n${unanswered.text}` : ''}`,
+          requester: unanswered?.alert === undefined ? 'People in the thread' : 'An automated alert',
           permalink: 'link unavailable',
           thread,
           chat: chatOf(job.channel),
           ...(loadKnowledge ? { proposalsFolder: threadProposalsFolder(job.channel, job.threadTs) } : {}),
+          ...(unanswered?.alert === undefined ? {} : { triggerInstructions: unanswered.alert }),
         });
         const input = jobThreadInput(config, { summary: job.request || 'continued on fallback', brief, now: new Date(now()) });
         const kernel = kernelRun(key, knowledge, standing);
@@ -1088,6 +1104,8 @@ export const createBot = ({
           threadId: newThreadId,
           backend: targetAgent.key === 't3' ? undefined : targetAgent.key,
           branch: input.branch,
+          ...(heard ? { visibility: heard.visibility, knowledgeDir: heard.knowledge.readDir,
+            knowledgeRead: keepsReplies ? mergeRead(heard.knowledge.read, job.knowledgeRead ?? {}) : heard.knowledge.read } : {}),
           standing: kernel?.standingFile,
           followUps: kernel ? 0 : undefined,
           lastPostedRunId: null,
@@ -1550,7 +1568,7 @@ export const createBot = ({
       // The reply just posted took every 👀 with it. These messages are only now with the worker, so they get theirs back.
       const waiting = lines.filter((line) => line.audience !== 'others').map((line) => line.ts);
       for (const ts of waiting) await setEyes(job.channel, ts, true);
-      updateJob(key, (latest) => ({ phase: follow(latest.phase), loadingRequested, nextTurnWaits: loadingRequested, lastActivityAt: new Date(now()).toISOString(), pendingReactionTs: null, pendingReactions: [...new Set([...pendingReactions(latest), ...waiting])] }));
+      updateJob(key, (latest) => ({ ...alsoUnanswered(latest, followUpMessage(lines, chatOf(job.channel))), phase: follow(latest.phase), loadingRequested, nextTurnWaits: loadingRequested, lastActivityAt: new Date(now()).toISOString(), pendingReactionTs: null, pendingReactions: [...new Set([...pendingReactions(latest), ...waiting])] }));
       logger.info(`Forwarded ${lines.length} thread message(s) to T3 thread ${getJob(key)?.threadId ?? job.threadId}`);
     }),
     onError: async (key, error) => {

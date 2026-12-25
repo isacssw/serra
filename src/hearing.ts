@@ -19,6 +19,13 @@ const WIDTH: Record<Visibility, number> = { owner: 0, team: 1, external: 2 };
 /** The wider of two audiences. */
 export const wider = (a: Visibility | undefined, b: Visibility): Visibility => (a && WIDTH[a] >= WIDTH[b] ? a : b);
 
+/** The pages of two workers whose words end up in one thread, each for the narrower of the audiences they were read for. */
+export const mergeRead = (a: Record<string, Visibility>, b: Record<string, Visibility>): Record<string, Visibility> => {
+  const merged = { ...a };
+  for (const [page, audience] of Object.entries(b)) if (!merged[page] || WIDTH[audience] < WIDTH[merged[page]]) merged[page] = audience;
+  return merged;
+};
+
 /**
  * Pages the worker was told that `current` may not hear: restricted, retired or removed since. Checked for the wider of
  * who could see the thread when it started and `current`. A thread from before Serra recorded its pages was briefed with
