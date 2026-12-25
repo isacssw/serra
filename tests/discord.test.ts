@@ -34,6 +34,7 @@ import { startTestDaemon } from './fakes/daemon.ts';
 import { createFakeDiscord, DISCORD_BOT, DISCORD_TOKEN, OTHER_DISCORD_TOKEN } from './fakes/discord.ts';
 import { OWNER } from './fakes/profile.ts';
 import { createFakeTelegram, TELEGRAM_BOT, TELEGRAM_TOKEN } from './fakes/telegram.ts';
+import './fakes/no-fsync.ts';
 
 /** The owner's Discord user ID, someone else's, a DM, a server and a channel in it. Made-up snowflakes. */
 const ME = '3333333333333333333';
@@ -236,6 +237,7 @@ test('a refused token or Message Content left off stops Discord for good, with t
     await discord.drop(code, { stayDown: true });
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(discord.connects(), 1, 'no reconnect');
+    assert.equal(discord.destroyed(), 1, 'the library is told to stop, so it does not resume');
     assert.equal(states.at(-1), 'disconnected');
     assert.ok(warnings.some((line) => fix.test(line)), warnings.join('\n'));
     assert.ok(warnings.every((line) => !line.includes(DISCORD_TOKEN)));

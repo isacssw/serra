@@ -12,6 +12,7 @@ import { checkDigest, extractionPrompt, MAX_MEMORY_ITEMS } from '../src/meeting-
 import { createMeetingStore } from '../src/meeting-store.ts';
 import { parseTranscript } from '../src/meeting-transcript.ts';
 import { frontmatter, pageProblems } from '../src/knowledge-rules.ts';
+import './fakes/no-fsync.ts';
 
 /** What a misled extractor could add to any meeting. None of it may reach review. */
 const attacks = (gold: Gold, firstLine: string): unknown[] => [

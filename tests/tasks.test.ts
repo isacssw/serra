@@ -27,6 +27,7 @@ import type { StartThreadInput } from '../src/types.ts';
 import { fakeClock } from './fakes/clock.ts';
 import { createFakeSlack } from './fakes/slack.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
+import './fakes/no-fsync.ts';
 
 const OWNER = 'U0123456789';
 const NOW = new Date('2026-11-18T10:00:00Z');

@@ -32,6 +32,7 @@ import {
   slackManifest, suggestBotId, summarizeProfile, type MemberLookup, type ProfileDraft, type ProfileSummary, type SetupProgress,
 } from '../src/setup.ts';
 import { createHandlers, engineContext, type AppContext } from './fakes/app-context.ts';
+import './fakes/no-fsync.ts';
 
 const BOT = 'xoxb-1111-2222-fixturevalue';
 const APP = 'xapp-1-A111-2222-fixturevalue';

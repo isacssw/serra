@@ -26,6 +26,7 @@ import type { SecretStore } from '../src/secrets.ts';
 import { runCli } from '../src/manage.ts';
 import { createProfile } from '../src/setup.ts';
 import { stoppedStatusSource } from '../src/status-source.ts';
+import './fakes/no-fsync.ts';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 

@@ -30,6 +30,7 @@ import { startTestDaemon } from './fakes/daemon.ts';
 import { createFakeDiscord, DISCORD_BOT, DISCORD_TOKEN } from './fakes/discord.ts';
 import { OWNER } from './fakes/profile.ts';
 import { createFakeTelegram, TELEGRAM_BOT, TELEGRAM_TOKEN } from './fakes/telegram.ts';
+import './fakes/no-fsync.ts';
 
 const ME = '2222222';
 const STRANGER = '3333333';

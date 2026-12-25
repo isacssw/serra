@@ -117,10 +117,12 @@ test('an area with no page yet keeps a small, empty island', () => {
 test('800 pages lay out in well under a second, with nothing left unplaced', () => {
   const graph = fixture(800);
   assert.equal(graph.nodes.length, 800);
-  const started = performance.now();
+  // CPU time, not the clock: a busy machine must not fail it.
+  const started = process.cpuUsage();
   const { sim } = islandSim(graph);
   sim.settle();
-  const ms = performance.now() - started;
+  const { user, system } = process.cpuUsage(started);
+  const ms = (user + system) / 1000;
   assert.ok(ms < 1000, `${Math.round(ms)} ms`);
   for (let i = 0; i < 800; i++) assert.ok(Number.isFinite(sim.x[i]!) && Number.isFinite(sim.y[i]!));
   // The same simulation without islands still settles (used on its own nowhere else, kept honest here).

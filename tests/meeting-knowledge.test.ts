@@ -14,6 +14,7 @@ import { createMeetingStore, sha } from '../src/meeting-store.ts';
 import { isSensitive, locateQuote, parseTranscript, redactSecrets } from '../src/meeting-transcript.ts';
 import { frontmatter, pageProblems } from '../src/knowledge-rules.ts';
 import { createProposals } from '../src/proposals.ts';
+import './fakes/no-fsync.ts';
 
 const MEETING: MeetingStamp = { id: '7f3a01', title: 'Payments sync', date: '2026-11-20' };
 

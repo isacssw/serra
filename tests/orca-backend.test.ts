@@ -27,6 +27,7 @@ import { createFakeDiscord, DISCORD_BOT, DISCORD_TOKEN } from './fakes/discord.t
 import { OWNER, testProfile } from './fakes/profile.ts';
 import { createFakeSlack } from './fakes/slack.ts';
 import { createFakeTelegram, TELEGRAM_BOT, TELEGRAM_TOKEN } from './fakes/telegram.ts';
+import './fakes/no-fsync.ts';
 
 const okJson = (result: unknown): string => JSON.stringify({ id: 'req-1', ok: true, result });
 const errJson = (code: string, message: string): string => JSON.stringify({ id: 'req-1', ok: false, error: { code, message } });

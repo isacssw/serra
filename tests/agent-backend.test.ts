@@ -24,6 +24,7 @@ import { pollUntilSettled, worktreeRun, type AgentBackend, type RunDetail, type 
 import { createT3Backend } from '../src/agent/t3.ts';
 import type { T3Session } from '../src/t3-session.ts';
 import { createFakeT3 } from './fakes/t3.ts';
+import './fakes/no-fsync.ts';
 
 const agentChoicesAgent = (id: string): AcpAgent => KNOWN_ACP_AGENTS.find((agent) => agent.id === id)!;
 

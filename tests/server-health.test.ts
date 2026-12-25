@@ -2,6 +2,7 @@
 // (`checking`, `up`, `offline`, `not paired`), its profiles' live status, its devices, and Forget. These run a real
 // gateway on 127.0.0.1 in this process; nothing listens anywhere else.
 import assert from 'node:assert/strict';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,7 @@ import { addDevice, listDevices, openPairing, revokeDevice, writeGatewayRuntime 
 import type { SecretStore } from '../src/secrets.ts';
 import { createProfile } from '../src/setup.ts';
 import type { BotStatus } from '../src/contracts.ts';
+import './fakes/no-fsync.ts';
 
 const folder = (t: TestContext, prefix: string): string => {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -148,9 +150,17 @@ test('a revoked Mac shows not paired and stops knocking; pairing again follows t
   const [device] = listDevices(root);
   revokeDevice(root, device!.id);
   await until(() => one().state === 'unpaired', 'unpaired');
-  // Retry doesn't bring a refused key back.
+  // Nothing asks again on its own: a stream that kept trying would, after 100 ms.
+  let knocks = 0;
+  const knock = (): void => { knocks += 1; };
+  subscribe('http.client.request.start', knock);
+  t.after(() => unsubscribe('http.client.request.start', knock));
+  await new Promise((wake) => setTimeout(wake, 250));
+  assert.equal(knocks, 0);
+  // Nor does Retry bring a refused key back.
   health.retry();
-  await new Promise((wake) => setTimeout(wake, 200));
+  await new Promise((wake) => setTimeout(wake, 50));
+  assert.equal(knocks, 0);
   assert.equal(one().state, 'unpaired');
 
   const code = openPairing(root);

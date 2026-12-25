@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -519,7 +519,9 @@ test('prepare installs the release through corepack pnpm when only Corepack is o
   process.env.PATH = `${bin}:/usr/bin:/bin`;
   t.after(() => { process.env.PATH = path; });
   const lines: string[] = [];
-  const plan = await prepareRelease(f.directory, { log: (line) => lines.push(line) });
+  // Node in that folder too: prepare also looks next to the Node it is given, where this computer may have a pnpm.
+  symlinkSync(process.execPath, join(bin, 'node'));
+  const plan = await prepareRelease(f.directory, { node: join(bin, 'node'), log: (line) => lines.push(line) });
   assert.equal(readFileSync(calls, 'utf8').trim(), `0 pnpm --dir ${plan.release} install --prod --frozen-lockfile --ignore-scripts`);
   assert.ok(lines.includes('Installing production dependencies'));
 });

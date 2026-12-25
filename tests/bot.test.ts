@@ -19,6 +19,7 @@ import { addAllowedUser, PROFILE_SETTINGS, updateProfileSection } from '../src/p
 import { watchProfile } from '../src/profile-reload.ts';
 import { listJobs } from '../src/jobs.ts';
 import { followed, seenRun } from '../src/lifecycle.ts';
+import './fakes/no-fsync.ts';
 
 
 /** A bot wired to the shared recording Slack and scriptable T3 (tests/fakes), on a fake clock the test moves by hand. */

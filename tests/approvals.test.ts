@@ -16,6 +16,7 @@ import type { T3QuestionRequest } from '../src/t3-questions.ts';
 import { startTestDaemon, type DaemonHarness } from './fakes/daemon.ts';
 import { BOT, OWNER, SAM } from './fakes/profile.ts';
 import { createSecondChat, fake, FAKE } from './fakes/second-chat.ts';
+import './fakes/no-fsync.ts';
 
 const approval: T3QuestionRequest = {
   requestId: 'req-1',
