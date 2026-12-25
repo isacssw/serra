@@ -32,6 +32,7 @@ import { listJobs } from '../src/jobs.ts';
 import type { T3QuestionRequest } from '../src/t3-questions.ts';
 import { startTestDaemon, type DaemonHarness } from './fakes/daemon.ts';
 import type { SlackMethod } from './fakes/slack.ts';
+import './fakes/no-fsync.ts';
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Step = { do?: string; expect?: Expectation; [field: string]: Json | Expectation | undefined };

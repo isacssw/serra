@@ -5,6 +5,7 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 ## Unreleased
 
 - Fixed: when a usage limit moves a job to another agent, that agent now gets the request nobody answered yet; before, it was told to finish a request it never saw. Serra also checks who can see the thread and tracks the pages the new agent reads, so a page you make private later can't end up in its reply. An alert's investigate-only rules move with it.
+- Fixed: on Telegram, Discord and ClickUp the agent no longer thinks it is in Slack. Every brief and every follow-up now names the chat the thread is in, for jobs already going too. Profiles with their own copy of the brief get this without editing it; what you wrote about Slack yourself stays.
 
 ## 0.1.0-alpha.15 (2026-12-19)
 

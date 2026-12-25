@@ -15,6 +15,7 @@ import { createFakeChat, onePage } from './fakes/chat.ts';
 import { startTestDaemon } from './fakes/daemon.ts';
 import { createSecondChat, fake, FAKE, type SecondChatOptions } from './fakes/second-chat.ts';
 import { OWNER } from './fakes/profile.ts';
+import './fakes/no-fsync.ts';
 
 // --- IDs and routing ------------------------------------------------------------------------------------------------
 

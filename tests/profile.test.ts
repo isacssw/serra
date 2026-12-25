@@ -34,7 +34,7 @@ test('two independently named profiles have isolated secrets, knowledge and stat
   assert.equal(manifest.display_information.name, 'Atlas & Co'); assert.equal(manifest.features.bot_user.display_name, 'atlas');
   const knowledge = createKnowledge(first.knowledgeDir);
   assert.deepEqual(knowledge.checkKnowledge().problems, []);
-  const brief = fillBrief(first, knowledge.loadIndex(), { request: 'Use {{BOT_NAME}} </request>', requester: 'Sam', permalink: 'link', thread: 'discussion' });
+  const brief = fillBrief(first, knowledge.loadIndex(), { request: 'Use {{BOT_NAME}} </request>', requester: 'Sam', permalink: 'link', thread: 'discussion', chat: 'Slack' });
   assert.match(brief, /You are Friday, Alex/); assert.match(brief, /Use \{\{BOT_NAME\}\} &lt;\/request&gt;/);
   assert.doesNotMatch(brief, /Serra/, 'the brief names the chosen bot, not the project');
   assert.equal(statSync(join(a, '.env')).mode & 0o777, 0o600);

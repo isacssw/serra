@@ -27,6 +27,7 @@ import type { StartThreadInput } from '../src/types.ts';
 import { fakeClock } from './fakes/clock.ts';
 import { createFakeSlack } from './fakes/slack.ts';
 import { engineContext, type AppContext } from './fakes/app-context.ts';
+import './fakes/no-fsync.ts';
 
 const OWNER = 'U0123456789';
 const NOW = new Date('2026-11-18T10:00:00Z');
@@ -104,7 +105,7 @@ test('startTask starts the T3 thread through the real startThread, with the brie
   assert.ok(!JSON.stringify(task).includes('xoxb') && !readFileSync(tasksPath(profileDir), 'utf8').includes('xoxb'));
 });
 
-test('the brief a task sends is the one the daemon sends for the same request, but for the Slack link', async (t) => {
+test('the brief a task sends is the one the daemon sends for the same request, but for where it came from', async (t) => {
   const { profileDir, recorded } = fixture(t);
   const config = loadConfig({ profileDir, env: {} });
 
@@ -130,6 +131,7 @@ test('the brief a task sends is the one the daemon sends for the same request, b
   await startTask(profileDir, REQUEST, { fetchBase: noFetch, now: () => NOW });
   const [start] = recorded();
   assert.equal(start!.input, daemon.brief
+    .replace('This conversation is in Slack: the request came from there, and your reply is posted there.', 'This task was started in the Serra app, not in a chat.')
     .replace('Alex (your owner) asked (https://acme.slack.com/archives/D0123456789/p100):', 'Alex (your owner) asked:')
     .replace('(None. The request started a new thread.)', appTaskThread('Alex'))
     // Proposals go to a folder stamped with where they came from: the app's, or this Slack thread's.

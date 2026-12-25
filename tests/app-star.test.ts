@@ -159,10 +159,12 @@ test('main only moves the saved state forward, so a stale or out-of-order write 
 
 test('changes from the window run one after another, so concurrent ones never lose a write', async () => {
   const { app, saved } = prefsBridge();
-  const slow = { ...app, getPrefs: async () => { await new Promise((resolve) => setTimeout(resolve, 5)); return app.getPrefs(); } };
+  // Each change reads, then waits: changes that overlapped would all start from the same prefs, and one count be lost.
+  const slow = { ...app, getPrefs: async () => { const prefs = await app.getPrefs(); await new Promise((resolve) => setTimeout(resolve, 5)); return prefs; } };
   await Promise.all([
     updateStarPrompt(slow, (state) => startClock(state, start)),
-    updateStarPrompt(slow, (state) => countFinished(state, 2)),
+    updateStarPrompt(slow, (state) => countFinished(state, 1)),
+    updateStarPrompt(slow, (state) => countFinished(state, 1)),
     updateStarPrompt(slow, (state) => answer(state, 'never', start)),
   ]);
   assert.deepEqual(saved(), { ...fresh, since: start.toISOString(), finished: 2, done: true });

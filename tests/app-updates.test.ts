@@ -21,6 +21,7 @@ import { serviceHost, type ServiceDriver } from '../src/service.ts';
 import { createProfile } from '../src/setup.ts';
 import { acknowledgePause, pauseIntake, readPause } from '../src/intake.ts';
 import { createHandlers, engineContext, type AppContext } from './fakes/app-context.ts';
+import './fakes/no-fsync.ts';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Developer-mode logic

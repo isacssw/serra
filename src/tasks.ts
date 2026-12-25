@@ -32,9 +32,9 @@ export const APP_TASK_CHANNEL = 'app';
  */
 const APP_TASK_PERMALINK = '';
 
-/** What the brief's `{{THREAD_CONTEXT}}` says for a task, so the worker knows there is no Slack thread to read. */
+/** What the brief's `{{THREAD_CONTEXT}}` says for a task, so the worker knows there is no thread to read. */
 export const appTaskThread = (ownerName: string): string =>
-  `(None. ${ownerName} started this task in the Serra app, not in Slack, so there is no Slack thread.)`;
+  `(None. ${ownerName} started this task in the Serra app, not in a chat, so there is no thread.)`;
 
 /** The longest request the app sends, so a pasted log can't make a brief T3 refuses. */
 export const MAX_TASK_REQUEST = 20_000;
@@ -108,7 +108,7 @@ export const taskRequest = (value: unknown): string => {
 
 /** What `fillBrief` gets for a task: the owner asked, outside Slack, in no earlier thread. */
 export const taskBriefInput = (config: Pick<Config, 'ownerName'>, request: string): BriefInput =>
-  ({ request, requester: `${config.ownerName} (your owner)`, permalink: APP_TASK_PERMALINK, thread: appTaskThread(config.ownerName), proposalsFolder: APP_PROPOSALS_FOLDER });
+  ({ request, requester: `${config.ownerName} (your owner)`, permalink: APP_TASK_PERMALINK, thread: appTaskThread(config.ownerName), chat: null, proposalsFolder: APP_PROPOSALS_FOLDER });
 
 /** The brief a task's worker gets: the daemon's `fillBrief` with the profile's brief and knowledge index. */
 const taskBrief = (config: Config, request: string): string =>

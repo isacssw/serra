@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fillBriefWithStanding, needsOwner, NO_THREAD } from './brief.ts';
-import { kindOf } from './chat/connection.ts';
+import { chatName, kindOf } from './chat/connection.ts';
 import type { Deliver, Delivery, Refused } from './chat/deliver.ts';
 import { freshStale, mayFollowOwner, refuseCopyPress, STALE_COPY_RETRY_MS, type StaleCopy } from './chat/mirrors.ts';
 import { MAX_ATTACHMENTS, MessageGone, type Audience as Visibility, type ChatPort, type InboundText, type InPlaceOf, type MessageRef, type Notice, type OwnerNotify, type PersonId, type SetupProblem, type Target, type WorkerOut, t3LinkOf } from './chat/port.ts';
@@ -64,8 +64,11 @@ const ACKNOWLEDGEMENT = /^(?:thanks?|thx|ty|cheers|nvm|never ?mind|sorted|all go
 /** What the bot records for each thing it does in the chat, one JSON line each, to measure how it behaves. */
 export type BotEvents = (name: string, fields: Record<string, unknown>) => void;
 
-/** Keeps Slack text inside its <slack-thread> tags. */
-const quoteThread = (text: string): string => text.replaceAll('</slack-thread>', '&lt;/slack-thread&gt;');
+/** Keeps chat text inside its thread tags: `<chat-thread>`, written `<slack-thread>` in a profile's own brief. */
+const quoteThread = (text: string): string => text.replace(/<\/(slack|chat)-thread>/g, '&lt;/$1-thread&gt;');
+
+/** The name of the chat a conversation is in, as the worker is told it. */
+const chatOf = (conversation: string): string => chatName(kindOf(conversation));
 
 /** Keeps the newest lines that fit in the limit, oldest first. */
 const newestThatFit = (lines: string[]): string[] => {
@@ -454,7 +457,7 @@ export const createBot = ({
         logger.warn(`Could not record where ${msg.channel}:${msg.threadTs}'s proposals come from: ${errorMessage(error)}`);
       }
     }
-    const { brief, standing } = fillBriefWithStanding(config, knowledge ?? loadIndex(), { request, requester, permalink: permalink ?? 'link unavailable', thread,
+    const { brief, standing } = fillBriefWithStanding(config, knowledge ?? loadIndex(), { request, requester, permalink: permalink ?? 'link unavailable', thread, chat: chatOf(msg.channel),
       ...(proposalsFolder ? { proposalsFolder } : {}),
       ...(trigger ? { triggerInstructions: trigger.instructions } : {}) });
     const input = jobThreadInput(config, {
@@ -1082,6 +1085,7 @@ export const createBot = ({
           requester: unanswered?.alert === undefined ? 'People in the thread' : 'An automated alert',
           permalink: 'link unavailable',
           thread,
+          chat: chatOf(job.channel),
           ...(loadKnowledge ? { proposalsFolder: threadProposalsFolder(job.channel, job.threadTs) } : {}),
           ...(unanswered?.alert === undefined ? {} : { triggerInstructions: unanswered.alert }),
         });
@@ -1523,7 +1527,7 @@ export const createBot = ({
     const earlier = job.branch
       ? `\n\nEarlier work in this thread is on the branch \`${job.branch}\`, which this worktree starts from. Carry on from it, and keep using its PR if it has one.`
       : `\n\nThis thread started before Serra recorded branches, so earlier work may be on a branch this worktree doesn't start from: look for it with \`git branch --list '${config.id}/*'\` and its PR with \`gh pr list --author @me\`, and carry on from there.`;
-    const { brief, standing } = fillBriefWithStanding(config, knowledge, { proposalsFolder: threadProposalsFolder(job.channel, job.threadTs), request: `${followUpMessage(lines)}${earlier}\n\nThe thread's earlier messages from ${config.name} are left out here, because some knowledge they used is no longer available.`, requester: 'People in the thread', permalink: 'link unavailable', thread });
+    const { brief, standing } = fillBriefWithStanding(config, knowledge, { proposalsFolder: threadProposalsFolder(job.channel, job.threadTs), request: `${followUpMessage(lines, chatOf(job.channel))}${earlier}\n\nThe thread's earlier messages from ${config.name} are left out here, because some knowledge they used is no longer available.`, requester: 'People in the thread', permalink: 'link unavailable', thread, chat: chatOf(job.channel) });
     const input = jobThreadInput(config, { summary: 'continued with updated knowledge', brief, now: new Date(now()) });
     const kernel = kernelRun(key, knowledge, standing);
     const agent = agentOf(job);
@@ -1556,7 +1560,7 @@ export const createBot = ({
       if (!(await restartIfRevoked(key, job, lines))) {
         const sent = (job.followUps ?? 0) + 1;
         const standing = repeatStanding(job, sent);
-        const message = followUpMessage(lines);
+        const message = followUpMessage(lines, chatOf(job.channel));
         await agentOf(job).send(job.threadId, standing ? `${standing}\n\n${message}` : message);
         if (job.standing) updateJob(key, () => ({ followUps: sent }));
         await warnImages(agentOf(job), job.channel, job.threadTs, message);
@@ -1564,7 +1568,7 @@ export const createBot = ({
       // The reply just posted took every 👀 with it. These messages are only now with the worker, so they get theirs back.
       const waiting = lines.filter((line) => line.audience !== 'others').map((line) => line.ts);
       for (const ts of waiting) await setEyes(job.channel, ts, true);
-      updateJob(key, (latest) => ({ ...alsoUnanswered(latest, followUpMessage(lines)), phase: follow(latest.phase), loadingRequested, nextTurnWaits: loadingRequested, lastActivityAt: new Date(now()).toISOString(), pendingReactionTs: null, pendingReactions: [...new Set([...pendingReactions(latest), ...waiting])] }));
+      updateJob(key, (latest) => ({ ...alsoUnanswered(latest, followUpMessage(lines, chatOf(job.channel))), phase: follow(latest.phase), loadingRequested, nextTurnWaits: loadingRequested, lastActivityAt: new Date(now()).toISOString(), pendingReactionTs: null, pendingReactions: [...new Set([...pendingReactions(latest), ...waiting])] }));
       logger.info(`Forwarded ${lines.length} thread message(s) to T3 thread ${getJob(key)?.threadId ?? job.threadId}`);
     }),
     onError: async (key, error) => {

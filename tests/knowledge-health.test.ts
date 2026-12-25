@@ -18,6 +18,7 @@ import { createKnowledge } from '../src/knowledge.ts';
 import { changeText, fixItems, groupByDay, headline, scoreChart, scoreWord, valueLabel, valueSummary } from '../app/renderer/screens/overview.logic.ts';
 import { currentRules, groupByArea, keepRule, newerRule, replacedOn } from '../app/renderer/screens/pages.logic.ts';
 import { swapRule } from '../app/renderer/screens/proposals.logic.ts';
+import './fakes/no-fsync.ts';
 
 const NOW = new Date('2026-11-25T12:00:00Z');
 
