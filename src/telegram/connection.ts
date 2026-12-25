@@ -165,7 +165,7 @@ export const createTelegramConnection = (options: TelegramConnectionOptions): Ch
     async identify() {
       const me = await api.getMe().catch((error: unknown) => {
         if (!options.bot) throw error;
-        logger.warn(`Telegram isn't reachable yet (${errorMessage(error)}); Serra keeps trying. Slack works meanwhile.`);
+        logger.warn(`Telegram isn't reachable yet (${errorMessage(error)}); Serra keeps trying. Its other chats work meanwhile.`);
         report('disconnected');
         return { id: Number(options.bot.id), username: options.bot.username, first_name: options.bot.username };
       });

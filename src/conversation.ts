@@ -41,14 +41,15 @@ const NO_MENTION_HINT = 'Nobody @mentioned you. If none of this needs you, reply
 /**
  * One worker turn for everything said in the thread since the last one, oldest first.
  * Several quick messages become one turn and one reply, instead of a reply to each.
+ * `chat` names where the thread is ("Telegram"), so a worker told something else earlier is put right.
  */
-export const followUpMessage = (lines: ThreadLine[]): string => {
+export const followUpMessage = (lines: ThreadLine[], chat: string): string => {
   const body = lines
     .map((line) => `${line.speaker} wrote${line.audience === 'others' ? ', to someone else' : ''}:\n${quoted(line.text)}`)
     .join('\n\n');
   // Without this, a worker answers every message in the thread, including people talking to each other.
   const hint = lines.some((line) => line.audience === 'bot') ? '' : `\n\n${NO_MENTION_HINT}`;
-  return `Slack now supports native question forms with selectable options and typed thread answers. Use a question tool for clarification when available; secrets and permission approvals stay in T3.\n\nNew in the Slack thread:\n\n${body}${hint}`;
+  return `This thread is in ${chat}, which shows native question forms with selectable options and takes typed answers. Use a question tool for clarification when available; secrets and permission approvals stay in T3.\n\nNew in the ${chat} thread:\n\n${body}${hint}`;
 };
 
 /**

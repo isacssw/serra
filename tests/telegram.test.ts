@@ -204,6 +204,7 @@ test('a DM on Telegram runs a job there: 👀, the reply in that chat as a reply
   await h.clock.settle();
   assert.equal(h.t3.started.length, 1);
   assert.match(h.t3.brief(), /which plans exist\?/);
+  assert.match(h.t3.brief(), /This conversation is in Telegram:/);
   assert.deepEqual(tg.reactions, [{ chat: String(ME), id: asked, emoji: SEEN }]);
   const job = h.state()[`${TELEGRAM}:${ME}:${asked}`];
   assert.equal(job?.requester, `${TELEGRAM}:${ME}`);
@@ -225,6 +226,8 @@ test('a DM on Telegram runs a job there: 👀, the reply in that chat as a reply
   assert.equal(h.t3.started.length, 1);
   assert.equal(h.t3.sends.length, 1);
   assert.match(JSON.stringify(h.t3.sends[0]), /and the yearly ones\?/);
+  assert.match(JSON.stringify(h.t3.sends[0]), /New in the Telegram thread/);
+  assert.doesNotMatch(JSON.stringify(h.t3.sends[0]), /Slack/, 'a follow-up never says the thread is on Slack');
   assert.equal(h.slack.callsTo('chat.postMessage').length + h.slack.callsTo('reactions.add').length, 0, 'nothing went to Slack');
 });
 
