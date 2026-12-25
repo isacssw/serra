@@ -120,6 +120,11 @@ export interface Job {
   branch?: string;
   /** The start of what was asked, so Overview can show which requests each knowledge page answered. */
   request?: string;
+  /**
+   * What the worker was sent and hasn't answered yet, so another agent can take over after a usage limit: its thread
+   * starts empty. Removed once a reply is posted. `alert`: the owner's instructions, when a message trigger started it.
+   */
+  unanswered?: { text: string; alert?: string };
   /** Active or attempted usage-limit recovery state for this job. */
   limitRecovery?: JobLimitRecovery;
 }

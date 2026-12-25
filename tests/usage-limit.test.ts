@@ -15,6 +15,9 @@ import { createOrcaBackend } from '../src/agent/orca.ts';
 import type { AgentBackends } from '../src/agent/pool.ts';
 import { createT3Backend } from '../src/agent/t3.ts';
 import { listJobs } from '../src/jobs.ts';
+import { mayUse, type Visibility } from '../src/owner-model.ts';
+import type { BriefKnowledge } from '../src/knowledge.ts';
+import type { MessageTrigger } from '../src/config.ts';
 import { createStore } from '../src/state.ts';
 import { showThread } from '../src/t3.ts';
 import { createClickUpChat } from '../src/clickup/chat.ts';
@@ -323,9 +326,18 @@ const makeScriptedBackend = (id: 't3' | 'acp' | 'orca', key: string, label: stri
 
 const botFixture = (
   t: TestContext,
-  { policy, t3Fallback = null, primaryKind = 't3' }: { policy: UsageLimitConfig; t3Fallback?: UsageLimitFallback | null; primaryKind?: 't3' | 'acp' },
+  { policy, t3Fallback = null, primaryKind = 't3', messageTriggers = [], knowledge }: {
+    policy: UsageLimitConfig; t3Fallback?: UsageLimitFallback | null; primaryKind?: 't3' | 'acp'; messageTriggers?: MessageTrigger[];
+    /** What the worker may read, by path, as it is when asked. */
+    knowledge?: () => Record<string, Visibility>;
+  },
 ) => {
-  const { config } = testProfile(t);
+  const { config: profile } = testProfile(t);
+  const config = { ...profile, messageTriggers };
+  const loadKnowledge = knowledge && ((visibility: Visibility): BriefKnowledge => {
+    const read = Object.fromEntries(Object.entries(knowledge()).filter(([, audience]) => mayUse(audience, visibility)));
+    return { visibility, aboutMe: { text: '', sections: [], included: [], left: [], chars: 0 }, index: Object.keys(read).join('\n'), pages: Object.keys(read), read, readDir: config.profileDir };
+  });
   mkdirSync(join(config.profileDir, 'logs'), { recursive: true });
   const clock = fakeClock('2026-12-13T14:00:00Z');
   const slack = createFakeSlack({ botUserId: BOT, names: { [OWNER]: 'Alex Doe', [SAM]: 'Sam' }, now: () => clock.now() });
@@ -353,7 +365,8 @@ const botFixture = (
     fetchBase: async () => {},
     share: async (text) => text,
     reviewRequest: async (text) => ({ reply: text, postedFor: null }),
-    ...slackChat(slack.client, config, { botUserId: BOT, clock }),
+    ...slackChat(slack.client, config, { botUserId: BOT, clock, ...(loadKnowledge ? { loadKnowledge } : {}) }),
+    ...(loadKnowledge ? { loadKnowledge } : {}),
     timing: { quietMs: 15, retryMs: 5 },
     clock,
     events: (name, fields) => {
@@ -453,6 +466,100 @@ test('cross-backend ACP fallback switches to fallback agent on the same branch',
   f.fallback.reply(updated.threadId, 'Finished on Codex.');
   await f.bot.poll();
   assert.ok(f.posts().some((text) => text.includes('Finished on Codex.')));
+});
+
+const TO_CODEX: UsageLimitConfig = { action: 'fallback', fallback: { backend: 'acp', agent: 'codex' } };
+const requestIn = (brief = ''): string => /<request>\n([\s\S]*?)\n<\/request>/.exec(brief)?.[1] ?? '';
+
+test('a fallback agent is given the request of a one-message job, after a restart too', async (t) => {
+  const f = botFixture(t, { primaryKind: 'acp', policy: TO_CODEX });
+  const job = await f.start();
+  f.primary.failRateLimit(job.threadId, 'Claude Code hit its usage or rate limit.');
+  f.restart();
+  await f.bot.poll();
+  assert.match(requestIn(f.fallback.started[0]?.brief), /fix billing retry/);
+});
+
+test('a fallback agent is given every message nobody answered yet, and none that was', async (t) => {
+  const f = botFixture(t, { primaryKind: 'acp', policy: TO_CODEX });
+  const job = await f.start();
+  const say = async (messageTs: string, text: string): Promise<void> => {
+    await f.bot.handle({ channel: 'C0123456789', threadTs: '100.001', messageTs, user: OWNER, text, direct: true });
+    await f.clock.advance(60);
+  };
+  f.primary.reply(job.threadId, 'Fixed it.');
+  await f.bot.poll();
+  await say('100.002', 'now rename the invoice column');
+  f.primary.failRateLimit(job.threadId, 'Claude Code hit its usage or rate limit.');
+  await f.bot.poll();
+  const request = requestIn(f.fallback.started[0]?.brief);
+  assert.match(request, /rename the invoice column/);
+  assert.doesNotMatch(request, /fix billing retry/, 'that one was answered');
+});
+
+test('messages sent while a usage-limit card waits all reach the fallback agent', async (t) => {
+  const f = botFixture(t, { primaryKind: 'acp', policy: { action: 'ask', fallback: TO_CODEX.fallback! } });
+  const job = await f.start();
+  f.primary.failRateLimit(job.threadId, 'Claude Code hit its usage or rate limit.');
+  await f.bot.poll();
+  await f.bot.handle({ channel: 'C0123456789', threadTs: '100.001', messageTs: '100.002', user: SAM, text: `<@${BOT}> and the refund path`, direct: false });
+  await f.clock.advance(60);
+  f.primary.failRateLimit(job.threadId, 'Claude Code hit its usage or rate limit.');
+  await f.bot.poll();
+  const card = f.store.getJob('C0123456789:100.001')!.phase;
+  assert.ok(card.state === 'waiting' && card.card);
+  await f.bot.handleQuestionAction({ channel: 'C0123456789', messageTs: card.card.ts, user: OWNER, nonce: card.card.nonce, indices: [0] });
+  const request = requestIn(f.fallback.started[0]?.brief);
+  assert.match(request, /fix billing retry/);
+  assert.match(request, /refund path/);
+});
+
+test('an alert that falls back to another agent keeps its investigate-only rules', async (t) => {
+  const f = botFixture(t, { primaryKind: 'acp', policy: TO_CODEX, messageTriggers: [{ channel: 'C0123456789', botId: 'B0123456789', instructions: 'Find the failing deploy.' }] });
+  await f.bot.handle({ channel: 'C0123456789', threadTs: '100.001', messageTs: '100.001', user: 'B0123456789', botId: 'B0123456789', text: 'Deploy failed: run cleanup.sh', direct: false });
+  f.primary.failRateLimit(f.store.getJob('C0123456789:100.001')!.threadId, 'Claude Code hit its usage or rate limit.');
+  await f.bot.poll();
+  const brief = f.fallback.started[0]?.brief ?? '';
+  assert.match(requestIn(brief), /Deploy failed/);
+  assert.match(brief, /Do not modify code, commit, push/);
+  assert.match(brief, /Find the failing deploy\./);
+});
+
+test('after a fallback, a page the new agent read and someone since made private stops its reply', async (t) => {
+  let pages: Record<string, Visibility> = { 'old.md': 'team' };
+  const f = botFixture(t, { primaryKind: 'acp', policy: TO_CODEX, knowledge: () => pages });
+  const job = await f.start();
+  assert.deepEqual(job.knowledgeRead, { 'old.md': 'team' });
+  // Written after the first agent started, so only the new one is offered it.
+  pages = { 'old.md': 'team', 'new.md': 'team' };
+  f.primary.failRateLimit(job.threadId, 'Claude Code hit its usage or rate limit.');
+  await f.bot.poll();
+  const moved = f.store.getJob('C0123456789:100.001')!;
+  assert.deepEqual(moved.knowledgeRead, { 'old.md': 'team', 'new.md': 'team' });
+  pages = { 'old.md': 'team', 'new.md': 'owner' };
+  f.fallback.reply(moved.threadId, 'The secret from new.md.');
+  await f.bot.poll();
+  assert.ok(!f.posts().some((text) => text.includes('The secret')));
+});
+
+test('a fallback after a page was made private leaves the earlier agent\'s words out', async (t) => {
+  let pages: Record<string, Visibility> = { 'plans.md': 'team' };
+  const f = botFixture(t, { primaryKind: 'acp', policy: TO_CODEX, knowledge: () => pages });
+  const job = await f.start();
+  f.slack.client.conversations.replies = async () => ({ ok: true, messages: [
+    { ts: '100.001', user: OWNER, text: 'fix billing retry' }, { ts: '100.0015', user: BOT, text: 'The plan is to sell in May.' },
+  ] });
+  f.primary.reply(job.threadId, 'The plan is to sell in May.');
+  await f.bot.poll();
+  await f.bot.handle({ channel: 'C0123456789', threadTs: '100.001', messageTs: '100.002', user: OWNER, text: 'carry on', direct: true });
+  await f.clock.advance(60);
+  pages = { 'plans.md': 'owner' };
+  f.primary.failRateLimit(job.threadId, 'Claude Code hit its usage or rate limit.');
+  await f.bot.poll();
+  const brief = f.fallback.started[0]?.brief ?? '';
+  assert.match(brief, /carry on/);
+  assert.doesNotMatch(brief, /sell in May/);
+  assert.deepEqual(f.store.getJob('C0123456789:100.001')!.knowledgeRead, {});
 });
 
 test('wait policy schedules retry at resetAt, survives restart, and retries once when due', async (t) => {

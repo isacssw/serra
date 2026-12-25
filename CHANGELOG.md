@@ -4,6 +4,8 @@ Serra follows [Semantic Versioning](https://semver.org) once it reaches 1.0. Unt
 
 ## Unreleased
 
+- Fixed: when a usage limit moves a job to another agent, that agent now gets the request nobody answered yet; before, it was told to finish a request it never saw. Serra also checks who can see the thread and tracks the pages the new agent reads, so a page you make private later can't end up in its reply. An alert's investigate-only rules move with it.
+
 ## 0.1.0-alpha.15 (2026-12-19)
 
 - Fixed: a reply held because the chat couldn't say who sees the thread is no longer lost when the worker's next run ends `(quiet)`; it posts once the chat answers.
