@@ -94,9 +94,11 @@ test('reads the approved copy, like Overview: an edit made outside Serra is not 
 test('800 pages build in well under a second', () => {
   const dir = profile();
   writeGraphFixture(dir, { size: 800, now: NOW });
-  const started = performance.now();
+  // CPU time, not the clock: a busy machine must not fail it.
+  const started = process.cpuUsage();
   const graph = knowledgeGraph({ knowledgeDir: join(dir, 'knowledge'), profileDir: dir, now: NOW });
-  const ms = performance.now() - started;
+  const { user, system } = process.cpuUsage(started);
+  const ms = (user + system) / 1000;
   assert.equal(graph.pages.length, 800);
   assert.ok(graph.links.length > 1500, `${graph.links.length} links`);
   assert.ok(ms < 1500, `${Math.round(ms)} ms`);

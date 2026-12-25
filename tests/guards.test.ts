@@ -22,7 +22,9 @@ const shortDir = (t: TestContext): string => {
   return dir;
 };
 
-const settle = (ms = 50): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (ready: () => boolean): Promise<void> => {
+  for (const deadline = Date.now() + 5_000; !ready() && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 5));
+};
 
 const UP = { state: 'up', pid: 4242, startedAt: '2026-11-19T09:00:00.000Z', slackConnected: true, counts: { needsYou: 1, running: 2 } };
 
@@ -137,7 +139,8 @@ test('socket client: malformed lines from the daemon are skipped, and the well-f
     seen.push(message);
   }, { retryMs: 0 });
   t.after(() => subscription.close());
-  await settle();
+  // The good messages come last, so once both are here, anything let through before them is too.
+  await until(() => seen.length >= 2);
   assert.deepEqual(seen, [
     { type: 'status', status: UP },
     { type: 'event', event: { at: 'x', event: 'needs_owner', key: 'C1:1.0' } },

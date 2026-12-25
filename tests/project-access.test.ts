@@ -33,7 +33,7 @@ test('checkProjectAccess names the repository and the macOS setting when git can
 test('checkProjectAccess gives up on a git that hangs, with the same guidance', async () => {
   const dir = temp();
   const git = join(dir, 'git');
-  writeFileSync(git, '#!/bin/sh\nsleep 30\n');
+  writeFileSync(git, '#!/bin/sh\nexec sleep 30\n');
   chmodSync(git, 0o755);
   const started = Date.now();
   await assert.rejects(checkProjectAccess([dir], { git, timeoutMs: 300, platform: 'darwin' }), /timed out after 300ms.*Files and Folders/s);

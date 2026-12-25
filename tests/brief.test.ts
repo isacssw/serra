@@ -16,6 +16,7 @@ import { DOCUMENTS, emptyDraft, isDirty, loadedDraft, proposedLabel, replacesLin
 import { codeRoot, loadConfig, validateProfile } from '../src/config.ts';
 import { createKnowledge } from '../src/knowledge.ts';
 import { createHandlers, type AppContext } from './fakes/app-context.ts';
+import './fakes/no-fsync.ts';
 
 const TEMPLATE = readFileSync(join(codeRoot, 'templates/brief.md'), 'utf8');
 const POLICY = '# Owner policy\n\nOpen draft PRs.\n';
