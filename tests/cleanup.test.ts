@@ -13,6 +13,8 @@ interface FakeThread {
   branch?: string | null;
   activeRunId?: string | null;
   openPullRequestCount?: number;
+  linkedPullRequest?: null;
+  pullRequests?: { state: string }[];
   updatedAt?: string;
 }
 
@@ -95,6 +97,17 @@ test('a quiet, clean, pushed worktree without PRs would be removed, and a dry ru
   assert.deepEqual(f.calls.find((call) => call.args[2] === 'log')?.args, ['-C', path, 'log', '--oneline', 'refs/heads/serra/old', '--not', '--remotes']);
   assert.equal(readFileSync(f.statePath, 'utf8'), before, 'state.json is never written');
   assert.match(formatCleanup([verdict!], false), /^remove {2}.*old: quiet 5 days[\s\S]*1 worktree\(s\) would be removed, 0 job\(s\) kept/);
+});
+
+test('a thread T3 lists with no open PR and no count is judged by the other checks', async (t) => {
+  const f = fixture(t);
+  f.job('T1', daysAgo(5), { worktreePath: f.worktree('none'), branch: 'serra/none', openPullRequestCount: undefined, linkedPullRequest: null });
+  f.job('T2', daysAgo(5), { worktreePath: f.worktree('unknown'), branch: 'serra/unknown', openPullRequestCount: undefined });
+  f.job('T3', daysAgo(5), { worktreePath: f.worktree('merged'), branch: 'serra/merged', openPullRequestCount: undefined, pullRequests: [{ state: 'merged' }] });
+  const [none, unknown, merged] = await f.clean();
+  assert.equal(none?.removable, true);
+  assert.equal(merged?.removable, true);
+  assert.match(unknown?.reason ?? '', /didn't report open PRs/);
 });
 
 test('--apply removes with git worktree remove and never forces', async (t) => {

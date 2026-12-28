@@ -61,7 +61,10 @@ const record = (value: unknown): Record<string, unknown> =>
 const parseThread = (raw: string): ThreadFacts => {
   const thread = record(record(JSON.parse(raw)).thread);
   const text = (key: string): string | null => (typeof thread[key] === 'string' && thread[key] ? (thread[key] as string) : null);
-  const count = thread.openPullRequestCount;
+  // T3 leaves the count out when no PR is open.
+  const count = thread.openPullRequestCount ?? (Array.isArray(thread.pullRequests)
+    ? thread.pullRequests.filter((pr) => record(pr).state === 'open').length
+    : thread.linkedPullRequest === null ? 0 : undefined);
   return {
     worktreePath: text('worktreePath'),
     branch: text('branch'),
@@ -166,10 +169,10 @@ const judge = async (
   const keep = (reason: string): Verdict => verdict(false, reason, facts);
   const { worktreePath: path, branch } = facts;
   if (facts.activeRunId) return keep('a run is in progress');
+  if (path && !existsSync(path)) return keep('worktree already gone');
   if (facts.openPullRequestCount === null) return keep("T3 didn't report open PRs");
   if (facts.openPullRequestCount > 0) return keep(`${facts.openPullRequestCount} open PR(s) in T3`);
   if (!path) return keep('the thread has no worktree');
-  if (!existsSync(path)) return keep('worktree already gone');
   const real = realPath(path);
   if (!root || !real || !real.startsWith(`${root}${sep}`)) return keep('not inside the T3 worktrees folder');
   if (!branch) return keep('the thread has no branch');

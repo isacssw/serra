@@ -222,7 +222,7 @@ const worktrees = (count: number): string => `${count} worktree${count === 1 ? '
 /** The cleanup dialog's lists and summary, for the dry run (`applied` false) or after applying. */
 export const cleanupView = (verdicts: readonly CleanupVerdict[], applied: boolean): CleanupView => {
   const remove = verdicts.filter((v) => v.removable);
-  const keep = verdicts.filter((v) => !v.removable);
+  const keep = verdicts.filter((v) => !v.removable && v.reason !== 'worktree already gone');
   const failed = applied ? remove.filter((v) => v.removed !== true) : [];
   let summary: string;
   if (!applied) {

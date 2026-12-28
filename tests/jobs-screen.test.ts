@@ -109,6 +109,7 @@ test('cleanup dialog: dry run splits remove and keep; apply reports removed and 
   assert.equal(dry.summary, '1 worktree can go. 1 kept.');
   assert.equal(cleanupView([verdict({})], false).summary, 'Nothing to clean up. 1 kept.');
   assert.equal(cleanupView([], false).summary, 'Nothing to clean up. 0 kept.');
+  assert.equal(cleanupView([verdict({ reason: 'worktree already gone' })], false).summary, 'Nothing to clean up. 0 kept.');
 
   const applied = cleanupView([
     verdict({ removable: true, removed: true }),
