@@ -31,7 +31,7 @@ import { singleBackend, type AgentBackends } from './agent/pool.ts';
 import { attachedImages } from './agent/images.ts';
 import { createT3Backend } from './agent/t3.ts';
 import { OrcaError, orcaWorktreesDir } from './orca.ts';
-import { findThreads, jobThreadInput, run, sendToThread, showThread, startThread } from './t3.ts';
+import { findThreads, isThreadGone, jobThreadInput, run, sendToThread, showThread, startThread } from './t3.ts';
 import { readT3Providers } from './t3-providers.ts';
 import { answerQuestion, listQuestions, type T3QuestionRequest } from './t3-questions.ts';
 import { FOLLOW_UP_MS, follow, followed, forgetRun, looksRunning, replied, RECENT_MESSAGES, seeRun, seenRun, settle, step, stopWaiting, waitFor, waitStep, withProgress, type PollStep } from './lifecycle.ts';
@@ -1687,9 +1687,12 @@ export const createBot = ({
 
   let polling = false;
   const lastIdleCheck = new Map<string, number>();
+  /** T3 threads T3 no longer has. Not polled again until a restart. */
+  const goneThreads = new Set<string>();
 
   /** Watched jobs every poll; idle ones every IDLE_POLL_MS until FOLLOW_UP_MS after their last activity. */
   const isDue = (key: string, job: Job, now: number): boolean => {
+    if (goneThreads.has(job.threadId)) return false;
     if (job.limitRecovery?.retryAt) return true;
     if (followed(job.phase)) return true;
     if (now - Date.parse(job.lastActivityAt ?? job.createdAt) > FOLLOW_UP_MS) return false;
@@ -1717,6 +1720,9 @@ export const createBot = ({
         } catch (error: unknown) {
           logger.error(`Polling ${key} (${job.backend ?? 't3'} thread ${job.threadId}) failed: ${errorMessage(error)}`);
           await noticeOrcaDown(key, job, error);
+          if ((job.backend ?? 't3') === 't3' && isThreadGone(error)) {
+            await exclusive(key, () => dropGoneThread(key, job.threadId)).catch((failure: unknown) => logger.warn(`Couldn't clear ${key}: ${errorMessage(failure)}`));
+          }
         }
       }
     } finally {
@@ -1735,6 +1741,27 @@ export const createBot = ({
     const fallback = resolveFallback(job, readUsageLimit());
     if (fallback) await startFallbackRecovery(key, job, recovery.runId, reason, fallback);
     else await failRateLimit(key, job, recovery.runId, `${reason} No fallback model is configured.`);
+  };
+
+  /** Clears what a run nobody will finish left behind: the progress line, a card, the 👀 and loading. */
+  const clearJob = async (key: string, job: Job): Promise<void> => {
+    await clearProgress(key, job);
+    if (cardOf(job)) await clearQuestion(key, getJob(key) ?? job);
+    const cleared = await clearEyes(job);
+    await finishLoading(key, job);
+    updateJob(key, (latest) => ({ ...withoutReactions(latest, cleared), phase: settle() }));
+  };
+
+  /** A deleted T3 thread never answers again, so its job stops being followed. */
+  const dropGoneThread = async (key: string, threadId: string): Promise<void> => {
+    const job = getJob(key);
+    // A fallback picked during the failed read has already moved the job to another thread.
+    if (!job || job.threadId !== threadId) return;
+    await clearJob(key, job);
+    updateJob(key, () => ({ limitRecovery: undefined }));
+    goneThreads.add(job.threadId);
+    logger.warn(`T3 no longer has thread ${job.threadId}: stopped following ${key}.`);
+    events('job_reconciled', { key, t3ThreadId: job.threadId, gone: true });
   };
 
   const reconcileJob = async (key: string): Promise<void> => {
@@ -1772,13 +1799,8 @@ export const createBot = ({
       updateJob(key, (latest) => ({ phase: follow(latest.phase) }));
       return;
     }
-    // Nothing runs in T3 for this thread: what's left is from a run nobody followed to its end. A card still up waits
-    // for nothing any more.
-    await clearProgress(key, saved);
-    if (cardOf(saved)) await clearQuestion(key, getJob(key) ?? saved);
-    const cleared = await clearEyes(saved);
-    await finishLoading(key, saved);
-    updateJob(key, (latest) => ({ ...withoutReactions(latest, cleared), phase: settle() }));
+    // Nothing runs in T3 for this thread: what's left is from a run nobody followed to its end.
+    await clearJob(key, saved);
     logger.info(`${key} was saved as running, but its ${saved.backend ?? 't3'} thread ${saved.threadId} isn't: cleared it.`);
     events('job_reconciled', { key, t3ThreadId: saved.threadId, unposted });
   };

@@ -182,6 +182,9 @@ export const showThread = async (threadId: string, bin = T3_BIN, messages = 1, e
   return detail;
 };
 
+/** `t3 thread show` for a thread that was deleted. */
+export const isThreadGone = (error: unknown): boolean => error instanceof Error && /Thread \S+ (is no longer available|was not found)\./.test(error.message);
+
 /** A GitHub pull request URL, `https://github.com/<owner>/<repo>/pull/<n>`, and nothing after it. */
 export const GITHUB_PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 

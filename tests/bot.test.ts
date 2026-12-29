@@ -23,11 +23,12 @@ import './fakes/no-fsync.ts';
 
 
 /** A bot wired to the shared recording Slack and scriptable T3 (tests/fakes), on a fake clock the test moves by hand. */
-const fixture = (t: TestContext, receive?: typeof receiveAttachments, { allowErrors = false, failStart, statusError, failAnswer, ...profile }: { branchPattern?: string; allowErrors?: boolean; messageTriggers?: MessageTrigger[]; failStart?: () => boolean; statusError?: () => boolean; failAnswer?: () => boolean } = {}) => {
+const fixture = (t: TestContext, receive?: typeof receiveAttachments, { allowErrors = false, failStart, statusError, failAnswer, failShow, ...profile }: { branchPattern?: string; allowErrors?: boolean; messageTriggers?: MessageTrigger[]; failStart?: () => boolean; statusError?: () => boolean; failAnswer?: () => boolean; failShow?: () => Error | null } = {}) => {
   const { config } = testProfile(t, profile);
   const clock = fakeClock('2026-11-18T10:00:00Z');
   const slack = createFakeSlack({ botUserId: BOT, names: { [OWNER]: 'Alex Doe', [SAM]: 'Sam' }, now: () => clock.now() });
   const worker = createFakeT3({
+    failShow: () => failShow?.() ?? null,
     failStart: () => (failStart?.() ? new Error('Worker startup unavailable') : null),
     failAnswer: () => (failAnswer?.() ? new Error('Question service unavailable') : null),
   });
@@ -1318,6 +1319,22 @@ test('at start, a job T3 is still running, or whose finished run is unposted, is
   assert.deepEqual(f.posts.map((post) => post.text), ['Scoring works like this.']);
   assert.equal(f.eyes.size, 0);
   assert.equal(await listedGroup(f), 'done');
+});
+
+for (const said of ['is no longer available. Thread ids belong to one environment.', 'was not found.']) test(`a job whose T3 thread was deleted is cleared and not polled again ("${said}")`, async (t) => {
+  let gone: Error | null = null;
+  const f = fixture(t, undefined, { allowErrors: true, failShow: () => gone });
+  await f.say(SAM, `<@${BOT}> how does scoring work?`, true);
+  gone = new Error(`t3 thread show exited 1: Thread mcp:abc ${said}`);
+  await f.bot.poll();
+  const [key, job] = savedJob(f);
+  assert.equal(job.phase.state, 'idle');
+  assert.equal(job.loadingRequested, false);
+  assert.equal(f.eyes.size, 0);
+  assert.ok(f.recordedEvents.some((event) => event.name === 'job_reconciled' && event.fields.key === key));
+  assert.equal(await listedGroup(f), 'done');
+  await f.bot.poll();
+  assert.equal(f.errors.length, 1, 'the deleted thread is not read again');
 });
 
 test('at start, a followed job whose run finished while the bot was stopped is posted, however old the thread', async (t) => {

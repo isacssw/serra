@@ -836,3 +836,49 @@ test('a rate-limited run\'s half-written line is never posted as its reply while
   assert.equal(f.primary.sent.length, 1);
   assert.ok(!f.posts().some((text) => text.includes('Checking the logs first.')));
 });
+
+test('a fallback picked while a poll reads the deleted thread is still followed', async (t) => {
+  const f = botFixture(t, { policy: { action: 'ask', fallback: { backend: 'acp', agent: 'codex' } } });
+  const job = await f.start();
+  const key = 'C0123456789:100.001';
+  f.primary.failRateLimit(job.threadId, 'limit');
+  await f.bot.poll();
+  const { phase } = f.store.getJob(key)!;
+  assert.ok(phase.state === 'waiting' && phase.card);
+  const { card } = phase;
+  // Hold the poll's read, press the card, then let the read fail as T3 does for a deleted thread.
+  let failRead = (): void => {};
+  let polling = Promise.resolve();
+  await new Promise<void>((reading) => {
+    f.primary.backend.read = () => new Promise((_, reject) => {
+      failRead = () => reject(new Error(`t3 thread show exited 1: Thread ${job.threadId} is no longer available.`));
+      reading();
+    });
+    polling = f.bot.poll();
+  });
+  const pressed = f.bot.handleQuestionAction({
+    channel: 'C0123456789', messageTs: card.ts, nonce: card.nonce, user: OWNER,
+    indices: [card.questions[0]!.options.findIndex((option) => option.value === 'fallback')],
+  });
+  failRead();
+  await Promise.all([polling, pressed]);
+  f.fallback.reply(f.store.getJob(key)!.threadId, 'Finished on Codex');
+  await f.bot.poll();
+  assert.ok(f.posts().some((post) => post.includes('Finished on Codex')));
+});
+
+test('a finished fallback keeps its "Retried on" record when a restart clears leftovers', async (t) => {
+  const f = botFixture(t, { policy: { action: 'fallback', fallback: { backend: 't3', provider: 'codex', model: 'gpt-5' } } });
+  const job = await f.start();
+  const key = 'C0123456789:100.001';
+  f.primary.failRateLimit(job.threadId, 'limit');
+  await f.bot.poll();
+  f.primary.reply(job.threadId, 'done');
+  await f.bot.poll();
+  await f.bot.poll();
+  // The bot stopped before it cleared the loading status.
+  f.store.putJob(key, { ...f.store.getJob(key)!, loadingRequested: true });
+  const { bot, store } = f.restart();
+  await bot.reconcile();
+  assert.equal(store.getJob(key)!.limitRecovery?.done, true);
+});
